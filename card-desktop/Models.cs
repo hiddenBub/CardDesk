@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -113,6 +113,9 @@ public sealed class RecentAppItem
     public Color Accent { get; set; } = Color.FromRgb(159, 179, 200);
     public bool IsFixed { get; set; }
     public bool IsActive { get; set; }
+    /// <summary>Number of live top-level instances found for this application.</summary>
+    public int InstanceCount { get; set; }
+    public bool IsClosing { get; set; }
 }
 
 public sealed class InstalledAppInfo
@@ -1069,4 +1072,3 @@ public static class AppVisuals
         return new AppVisual("应用", IconKind.App, Color.FromRgb(159, 179, 200));
     }
 }
-

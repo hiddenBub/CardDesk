@@ -14,7 +14,7 @@ CardDesk 至少涉及五种不同语义，当前 UI 与代码没有统一命名�
 | D. 仅移除卡片绑定（应用继续运行/保持独立） | 配置归属；按策略恢复窗口为普通桌面窗口 | 不应偷偷结束用户工作 |
 | E. 退出 CardDesk 壳 | 还原它修改的原生样式/位置/可见性、任务栏、EdgeGlide；自行退出 | 默认不关闭用户应用、不清空其绑定 |
 
-当前 `CardDesk` 自绘叉号实际执行 C；没有独立可见的“只关闭该应用但保留卡”按钮；`--command closeapp` 才调用单应用关闭函数；原生标题栏关闭更接近 B，但 CardDesk 没有观察其意图，只在句柄消失后被动删 `_managed`。这就是为什么单纯说“关闭卡片会真正关闭应用”既不完整也不一致。
+当前 `CardDesk` 自绘叉号实际执行 C；没有独立可见的“只关闭该应用但保留卡”的卡头按钮；`--command closeapp` 仍调用旧的单应用关闭函数；原生标题栏关闭更接近 B，但 CardDesk 只在句柄消失后被动删 `_managed`。R20 新增的**最近应用删除**是 B 的专项实现：关闭目标应用所有实例并摘除最近项，详见 04 与本节第 8 节。
 
 ## 2. 当前所有关闭/退出入口事实表
 
@@ -63,7 +63,7 @@ CardDesk 至少涉及五种不同语义，当前 UI 与代码没有统一命名�
 - 找当前选中卡的 `_managed`；没有活动窗口就直接返回，不尝试处理该卡其他绑定。
 - `_windows.Close(managed)` 后调用 `RefreshManagedMetadata`。由于消息异步，此刻 `IsWindow` 往往仍为真，所以记录仍保留；等之后某个 Tick 发现句柄消失，`RefreshManagedMetadata` 才把该条从 `_managed`/集合移除。
 - 在这段时间没有 `Closing` 状态、没有“正在关闭/等待响应/关闭失败”固定 UI；状态栏只是短暂“正在关闭应用…”。
-- 应用真正退出后：`Cards[i].AppKey` 与 `BoundApps` **不变**。`BuildSlots` 看到无 managed 会进入“等待应用/点击重试”分支；`RefreshRecentApps` 又把所有 `BoundApps` 加入候选，即便进程已不在。最近应用点击已绑定的“当前顶部但未运行”项，`ActivateBoundApp` 的 `topChanged=false` 路径只 `SelectCard`，不会自动重试启动；而点击卡片本体空位走 `OnCardActivate` 可触发 ApplyConfig 重试。两个入口语义不一致。
+- 应用真正退出后：`Cards[i].AppKey` 与 `BoundApps` **不变**，这是持久期望归属，不等同于还开着。`BuildSlots` 看到无 managed 会进入“等待应用/点击重试”分支。R20 起 `RefreshRecentApps` 不再因绑定而保留最近项：全部实例退出后该应用从最近 dock 自动消失；重新点击卡片空位“等待应用”可重新启动。旧的 `--command closeapp` 本身仍只处理活动窗口，并未升级为“全部实例关闭”；删除全部实例请用最近应用删除入口。
 - `[建议]` 若保留绑定，应把运行实例标为 `NotRunning/ClosedByUser` 并提供明确“重新打开”；若关闭即解绑，则必须显式删除 `BoundApps/AppKey`，二者目前都没有定义清楚。
 
 ### 3.3 应用自行退出/崩溃：只有句柄探测，没有关闭协议
@@ -92,7 +92,7 @@ CardDesk 至少涉及五种不同语义，当前 UI 与代码没有统一命名�
 | C9 | 没有关闭原因/请求来源/结果日志状态机 | 无法区分用户关闭、应用崩溃、托盘隐藏、CardDesk 清理；排障只能看零散 PostMessage/Attach 日志 |
 | C10 | 只跟踪 root pid 15秒，`_launchedRootProcesses` 之后清空 | 无法证明某个运行实例由 CardDesk 启动，强制退出多进程树/共享单实例会有风险 |
 | C11 | `Forget` 只是从 `_originalStates` 删除，不会恢复 | 过早 Forget 等于放弃还原用户原始窗口；关闭失败后无法回滚 |
-| C12 | 绑定 × 打开状态分离缺失 | `BoundApps` 被当最近应用开放依据；已关闭条目仍显示可能误导 |
+| C12 | 绑定 × 打开状态分离缺失（R20 对最近应用已部分解决） | R20 最近 dock 改为运行实例驱动，绑定不再强留最近项；但尚未引入磁盘/会话级 RuntimeInstance，通用 closeapp/closecard 仍未走关闭事务 |
 | C13 | 没有全局“退出前收尾”清单/取消保护 | 用户可能在关闭保存对话框时退出 CardDesk，恢复与关闭并发 |
 | C14 | 没有安全强制结束边界 | 仅 PostMessage 无法处理无响应/拒绝关闭；若改 `TerminateProcess` 又可能丢失未保存数据或误杀共享实例其他窗口 |
 
@@ -149,3 +149,14 @@ BoundIdle ──用户打开──> Starting ──窗口匹配──> Visible(M
 ## 7. 结论
 
 当前关闭代码是 **“发消息 + 尽力清内存”**，不是完整生命周期。要达到可交付闭环，优先级应为：先定义语义与状态 → 再加确认/超时/失败保护 → 最后才做强制结束和崩溃恢复。不要先引入 `TerminateProcess` 掩盖握手缺失。
+
+## 8. R20 增量：最近应用删除（已实现并部署验证）
+
+该专项不等待全项目状态机完成，先解决用户可感知的“删除最近应用 = 关闭它全部实例；全部退出就自动摘除”：
+
+- **入口**：每个最近应用图标右上角常显小 `×`（独立命中区域，优先于图标点击；普通点击仍切换）。悬停/点击 `×` 弹自绘确认窗，显示该应用的实例数量，并说明会关闭全部实例、卡片归属不变、失败会保留。也提供 `removeconfirm:<key>`、`recentdeleteyes` / `recentdeletecancel` 自动化路径；本地 CLI `--command removerecent:<key>` 是绕过确认的直接执行测试入口。
+- **实例枚举**：`GetAppInstanceHandles` 以 `ApplicationWindowResolver` 身份匹配实时枚举的全部真实顶层实例（含未跟踪的隐藏窗口），并要求隐藏窗口具备正常窗口尺寸，排除 WinForms/GDI/IME 0×0 或 1×1 消息辅助窗；同时并入在管 `_managed` 句柄防漏。比仅在 `_bottom...`/`_backgroundMinimized` 中找更全面，覆盖同 exe 多进程、同进程多主窗、被切走/藏到托盘的真实窗口。
+- **事务**：确认后对全部实例仅发送一次 `WM_CLOSE`，每 180ms 重新枚举等待，最长 8 秒；期间条目置 `IsClosing`、图标变淡并有活动圈，其他会修改卡片/切模式/添加应用的操作被挡住。确认进程/所有目标窗口退出后，才 Forget 已销毁原始快照、清除历史项、刷新 dock/slots/布局并写 `RecentDelete: completed`。**不修改 `BoundApps/AppKey`**，所以应用仍占卡槽作为“未运行”期望配置；从卡占位重新启动会重新出现在最近应用。
+- **失败/取消**：点取消无任何关闭请求；保存确认/拒绝退出/8 秒超时则记录 `RecentDelete: failed reason=timeout-remaining=N`，目标进程和窗口保留，最近项恢复 ready 且显示失败提示；不做静默强杀。可再次删除或由用户处理应用弹窗后重试。
+- **普通关闭同步**：普通应用退出/被外部结束后，最近 dock 不再因 `BoundApps` 或 dsh/edge 固定键而保留；它只显示实际运行实例，已显示应用若只是藏到托盘仍有真实隐藏实例也保留；全部实例消失后下一次刷新（最多约1个 Tick）自动移除。`_backgroundMinimized` 的死亡句柄由 `RefreshManagedMetadata` 清理。
+- **尚未覆盖**：最近应用删除是专项闭环，不表示通用 `closeapp`、`closecard`、自绘 `×` 或 `RemoveCardAt` 的乐观删卡已修复，也不提供强制结束/完整持久化崩溃恢复；R20 测试记录见 [tests/test-results.md](../tests/test-results.md)。

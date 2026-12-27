@@ -70,6 +70,7 @@ public sealed class DeskView : FrameworkElement
     public event Action<int>? CardAddRequested;
     public event Action? MessagesRequested;
     public event Action<string>? RecentAppRequested;
+    public event Action<string>? RecentAppDeleteRequested;
     public event Action? AppCatalogRequested;
 
     private const double ModeButtonWidth = 94;
@@ -216,6 +217,13 @@ public sealed class DeskView : FrameworkElement
             else if (key == "settings") text = "设置";
             else if (key == "messages") text = "消息中心";
             else if (key == "catalog") text = "应用目录";
+            else if (key.StartsWith("removerecent:", StringComparison.Ordinal))
+            {
+                var recentKey = key.Substring("removerecent:".Length);
+                var recent = State.RecentApps?.FirstOrDefault(item => item.Key == recentKey);
+                var title = recent is not null && !string.IsNullOrWhiteSpace(recent.Title) ? recent.Title : recentKey;
+                text = recent?.IsClosing == true ? $"正在关闭“{title}”…" : $"关闭并移除“{title}”（关闭所有实例）";
+            }
             else if (key.StartsWith("recent:", StringComparison.Ordinal))
             {
                 var recentKey = key.Substring("recent:".Length);
@@ -521,13 +529,50 @@ public sealed class DeskView : FrameworkElement
         DrawIcon(dc, IconKind.Grid, catalog.Left + 12, catalog.Top + 12, 18, catalogHovered ? Accent : TextSecondary);
         foreach (var entry in GetRecentAppButtons(startX))
         {
-            var hovered = _hoverKey == $"recent:{entry.Item.Key}";
+            var removeHovered = _hoverKey == $"removerecent:{entry.Item.Key}";
+            var hovered = _hoverKey == $"recent:{entry.Item.Key}" || removeHovered;
             var active = entry.Item.IsActive;
             var fill = active ? MakeBrush(36, 47, 58) : hovered ? PillHover : PillFill;
             var border = active || hovered ? AccentPen : MakePen(PillStroke, 1);
             dc.DrawRoundedRectangle(fill, border, entry.Rect, 11, 11);
+            if (entry.Item.IsClosing)
+            {
+                dc.PushOpacity(0.45);
+            }
             DrawIcon(dc, entry.Item.Icon, entry.Rect.Left + 9, entry.Rect.Top + 9, 18, active ? Accent : new SolidColorBrush(entry.Item.Accent));
+            if (entry.Item.IsClosing)
+            {
+                dc.Pop();
+                var spinCenter = new Point(entry.Rect.Right - 4, entry.Rect.Top + 4);
+                dc.DrawEllipse(null, new Pen(Accent, 1.5), spinCenter, 5.2, 5.2);
+            }
+            else
+            {
+                // Always-visible remove affordance: small x badge at the icon's
+                // upper-right. It has its own hit target and never triggers switch.
+                var badge = GetRecentRemoveVisualRect(entry.Rect);
+                var badgeHovered = _hoverKey == $"removerecent:{entry.Item.Key}";
+                var badgeFill = badgeHovered ? MakeBrush(248, 113, 113) : MakeBrush(13, 24, 34);
+                var badgeBorder = badgeHovered ? Brushes.White : PillStroke;
+                dc.DrawEllipse(badgeFill, new Pen(badgeBorder, 1), new Point(badge.Left + badge.Width / 2, badge.Top + badge.Height / 2), badge.Width / 2, badge.Height / 2);
+                var bx = badge.Left + badge.Width / 2;
+                var by = badge.Top + badge.Height / 2;
+                var xPen = new Pen(badgeHovered ? Brushes.White : TextSecondary, 1.45) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                dc.DrawLine(xPen, new Point(bx - 2.7, by - 2.7), new Point(bx + 2.7, by + 2.7));
+                dc.DrawLine(xPen, new Point(bx + 2.7, by - 2.7), new Point(bx - 2.7, by + 2.7));
+            }
         }
+    }
+
+    private static Rect GetRecentRemoveVisualRect(Rect iconRect)
+    {
+        return new Rect(iconRect.Right - 11, iconRect.Top - 3, 14, 14);
+    }
+
+    private static Rect GetRecentRemoveHitRect(Rect iconRect)
+    {
+        // Ends just before the next 36px icon (next rect starts at +42 DIP).
+        return new Rect(iconRect.Right - 13, iconRect.Top - 6, 18, 18);
     }
 
     private List<(RecentAppItem Item, Rect Rect)> GetRecentAppButtons(double startX)
@@ -955,6 +1000,7 @@ public sealed class DeskView : FrameworkElement
             var detailDockStart = GetBottomRailStart();
             foreach (var entry in GetRecentAppButtons(detailDockStart))
             {
+                if (!entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
                 if (entry.Rect.Contains(point)) return $"recent:{entry.Item.Key}";
             }
             if (GetAppCatalogRect(detailDockStart).Contains(point)) return "catalog";
@@ -978,6 +1024,7 @@ public sealed class DeskView : FrameworkElement
         var layoutStart = GetQuickStartX();
         foreach (var entry in GetRecentAppButtons(layoutStart))
         {
+            if (!entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
             if (entry.Rect.Contains(point)) return $"recent:{entry.Item.Key}";
         }
         foreach (var entry in GetPageTabButtons(GetRecentDockRight(layoutStart) + 18))
@@ -1111,6 +1158,7 @@ public sealed class DeskView : FrameworkElement
         else if (key == "return") ReturnDesktopRequested?.Invoke();
         else if (key == "wallpaper") WallpaperRequested?.Invoke();
         else if (key == "messages") MessagesRequested?.Invoke();
+        else if (key.StartsWith("removerecent:", StringComparison.Ordinal)) RecentAppDeleteRequested?.Invoke(key.Substring("removerecent:".Length));
         else if (key.StartsWith("recent:", StringComparison.Ordinal)) RecentAppRequested?.Invoke(key.Substring("recent:".Length));
         else if (key == "catalog") AppCatalogRequested?.Invoke();
         else if (key.StartsWith("layout:", StringComparison.Ordinal)) LayoutRequested?.Invoke(key.Substring("layout:".Length));

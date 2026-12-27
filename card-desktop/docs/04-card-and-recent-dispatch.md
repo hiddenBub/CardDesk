@@ -47,7 +47,7 @@
 | 用户入口 | 控制器 | 传给规划器/处理 |
 |---|---|---|
 | 最近应用 dock 已绑定应用 | `OpenRecentApp` → `ActivateBoundApp` | 固定归属优先；不修改 `BoundApps` |
-| 最近应用 dock 未绑定应用（如固定快捷浏览器不再在任何卡） | `OpenRecentApp` → `PlaceNewApp(fromButton:false)` | 最近应用上下文，高亮卡；无 `buttonSlot` |
+| 最近应用 dock 未绑定但实际在运行的应用 | `OpenRecentApp` → `PlaceNewApp(fromButton:false)` | 最近应用上下文，高亮卡；无 `buttonSlot` |
 | 卡片头部 `+` 添加 | `OnCardAddRequested(index)` → 选图窗，保存 `_pickerSourceSlot/index`、`_pickerHighlightedSlot` 为打开时高亮 | `fromButton:true`, source=按钮卡, highlighted=打开前高亮；**不再先把按钮卡设为高亮** |
 | 卡片头部切换/当前 `switch-picker` | `OnCardSwitchApp(index)` 设定选中该卡 → picker → `PlaceNewApp` | 同一放置策略；已绑定其他卡的项在 picker 中禁用；同一卡其他绑定可选但仍只调度，不重复绑定 |
 | `--command addcard:key` | `AddCardToWorkspace` 兼容包装 | 仍走 `PlaceNewApp`，source=当前选中卡 |
@@ -73,19 +73,28 @@
 - **不改变** `BoundApps`、其他卡、卡片顺序、页内槽位（除必要切页）。
 - 绑定在另一页时，`SelectCard`/`GoToPage` 会切 `CurrentPage`；页切换是视图状态，不改归属。
 
-## 4. 最近应用 dock 的实际规则
+## 4. 最近应用 dock 的实际规则（R20 当前实现）
 
-`RefreshRecentApps`（约1174）：
+`RefreshRecentApps` 已从“固定入口 + 全部绑定/打开应用”改为**运行实例驱动**：
 
-1. `GetCandidates(true)` 枚举可见及受跟踪后台窗；所有 `AppCatalog.GetAllTargets()` 用 resolver 命中即加入 `openKeys`；在管的活动应用也加入；最后**把所有 `Cards[].BoundApps` 都加入**。
-2. 固定键顺序 `dsh, edge` 永远在最前（即使未绑定也会显示，语义是快捷入口）；应用目录由最左独立按钮绘制。
-3. 其他键按 `SemanticBucket` 去重、按 `SemanticRank` 再 key 排序，**不按点击时间重排**；最多 10 项。
-4. `IsActive`：equality 比较 `item.Key` 与当前 `_selectedCardIndex` 卡的 `AppKey`。
+1. `visibleOrTracked = GetCandidates(true)` 枚举可见/最小化及受跟踪后台窗；`allInstances = GetCandidates(true, includeUntrackedHidden:true)` 额外包含同身份的隐藏顶层真实实例，但隐藏候选必须有正常的窗口矩形；WinForms/GDI/IME 等 0×0/1×1 辅助 HWND 排除在实例和计数外。
+2. `openKeys` 只有两类：当前有可见/最小化/受跟踪候选命中，或**上一次已经在最近 dock 中且仍有隐藏真实实例**（防应用关闭主窗只藏托盘时被误判为已退出）。`BoundApps`、`AppKey` 或固定键本身**不再自动产生最近项**：关闭或删除后它们会消失，即使仍保留卡片绑定。重新从卡片占位启动后才重新出现。
+3. 最近的稳定顺序仍是：正在运行的 `dsh`、`edge` 固定优先（缺席时后面的项左移），其余按 `SemanticBucket` 去重、`SemanticRank`、`AppKey` 排序，不按点击时间；最多 10 项，应用目录独立在左。
+4. 每项 `InstanceCount` 取全部真实实例数（含隐藏、多进程/多窗口），`IsActive` 比选中卡 `AppKey`，`IsClosing` 对应删除事务中的键；刷新后只在签名变化时写 `RecentApps:` 日志便于验证。
 
-与关闭相关的缺口：
+### 4.1 删除入口与事务
 
-- 因第1步“所有绑定都加入”，已关闭的应用仍可能显示在最近 dock；只是点击行为不一致（顶部未运行时可能不重试）。应在运行态感知后仅把“实际运行/可恢复的后台”列为最近可切换，已关闭绑定在卡片占位显示“未运行，点击打开”。
-- dock 点击已绑定但未运行：`ActivateBoundApp(topChanged=false)` → `SelectCard`，无 managed 时 `SelectCard` 不会自行 `ApplyConfigurationAsync`；而点击卡片占位 `OnCardActivate` 有重试逻辑。应统一为 `EnsureRunning + Activate`。
+- 每个最近图标右上角常显小 `×`，命中区在图标本体之前判定，触发 `RecentAppDeleteRequested(key)`，不触发切换。自绘悬停/点击提示为“关闭并移除…（关闭所有实例）”。
+- `OnRecentAppDeleteRequested` 异步弹出 `RecentAppDeleteDialog`，显示名称/实例数量，提醒会关闭全部实例、卡片归属不变、保存取消或拒绝退出会保留；取消只写日志不发送关闭请求。`--command removerecent:<key>` 为直接验证入口（跳过确认）；`removeconfirm:<key>` 打开真实确认窗，`recentdeleteyes` / `recentdeletecancel` 用于自动化确认/取消。测试命令属于本地诊断，不改变普通点击的确认行为。
+- 确认后 `RemoveRecentAppCloseAllAsync`：对 `GetAppInstanceHandles` 枚举的全部真实实例各发一次 `WM_CLOSE`，每180ms重新枚举，最长8秒。期间最近项 `IsClosing`，会修改调度/卡片的入口暂时拒绝以保证一致性；不阻塞 UI/dispatcher。
+- 全部目标 HWND 退出后清理已销毁句柄快照/最近历史、刷新并 `RecentDelete: completed`；**不从卡片删除 `BoundApps/AppKey`**。如果仅隐藏到托盘或拒绝退出，窗口仍在则超时失败 `RecentDelete: failed reason=timeout-remaining=N`，条目恢复可操作，不强制结束。用户可重试。
+- 正常关闭/崩溃/外部结束后，`RefreshRecentApps` 无运行实例即移除；刷新在每 Tick 末尾，因此自动消失最迟一个 Tick。保留的绑定由 `BuildSlots` 显示“未运行”卡占位，可点击重开。
+
+### 4.2 仍存在的通用调度接缝
+
+- `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
+- dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
+- `RemoveCardAt` 的立即 `Forget`/只关活动+后台等缺口仍保留；不要把最近应用删除的优雅确认误认为整卡关闭已升级。
 
 ## 5. 分屏、聚焦、详情、分页状态
 

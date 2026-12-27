@@ -79,7 +79,8 @@
 审计时：
 
 - Git 干净：`main == origin/main == cff1c6c`，源码目录 102 文件已上传。
-- `dist/CardDesk.dll` 与 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`。因此**安装版/发行目录落后于当前源码**，至少后续离屏停放等源码改动不能用安装版行为证明；源码也含尚未部署验证的试验改动。
-- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；其中部分记录是当轮快照，不能覆盖当前日期之后的源码变化。测试过的规则逻辑不等同关闭/原生栏已闭环。
+- **初始审计时**，`dist/CardDesk.dll` 与安装 DLL hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`，因此当时安装版落后于源码。**R20 重新发布后**，`2026-12-27 09:54:38` 的安装版与 `dist` SHA256 均为 `9E44E457CABE737508BA43AF6776D544C909CE66F40C953B1E54988BEB6A7DA8`，已包含本轮最近应用删除以及先前离屏停放等源码改动。
+- 然而“已部署同一构建”不等于“全部行为已验收”：R20 验证了最近应用删除/关闭确认/自动摘除和既有37项纯规则，未重新完成全类应用的隐藏恢复像素级矩阵、原生栏全类、崩溃恢复矩阵。离屏停放/Console等仍应按 `[未验收]` 风险跟踪。
+- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R20 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的规则/最近删除专项不等同通用关闭/原生栏/恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

@@ -27,6 +27,10 @@ public sealed class DeskController : IDisposable
     private readonly Queue<DeskMessage> _messageQueue = new();
     private readonly Dictionary<IntPtr, string> _lastWindowTitles = new();
     private readonly List<string> _recentAppKeys = new();
+    private string? _removingRecentKey;
+    private RecentAppDeleteDialog? _recentDeleteDialog;
+    private string _lastRecentSignature = "";
+    private const int RecentRemovalTimeoutMs = 8000;
     private readonly System.Windows.Forms.NotifyIcon _tray;
     private DeskSettings _settings;
     private readonly DeskState _state;
@@ -522,6 +526,7 @@ public sealed class DeskController : IDisposable
         _view.CardAddRequested += OnCardAddRequested;
         _view.MessagesRequested += OpenMessageCenter;
         _view.RecentAppRequested += OpenRecentApp;
+        _view.RecentAppDeleteRequested += OnRecentAppDeleteRequested;
         _view.AppCatalogRequested += OpenAppCatalog;
     }
 
@@ -931,7 +936,7 @@ public sealed class DeskController : IDisposable
 
     private bool PlaceNewApp(string appKey, bool fromButton, int sourceSlot, int highlightedForPlacement, string origin)
     {
-        if (_modeSwitching || _exiting)
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
         {
             SetBottomStatus("正在切换应用，请稍后再试");
             return false;
@@ -998,6 +1003,11 @@ public sealed class DeskController : IDisposable
 
     private void ActivateBoundApp(int homeSlot, string appKey, bool fromRecent)
     {
+        if (!string.IsNullOrEmpty(_removingRecentKey))
+        {
+            SetBottomStatus("正在关闭应用，请稍候再试");
+            return;
+        }
         if (homeSlot < 0 || homeSlot >= _settings.Cards.Count) return;
         var card = _settings.Cards[homeSlot];
         if (!card.HasBoundApp(appKey)) return;
@@ -1171,20 +1181,170 @@ public sealed class DeskController : IDisposable
         RefreshRecentApps();
     }
 
+    private void OnRecentAppDeleteRequested(string key)
+    {
+        // Let the input/timer callback return before the nested modal loop starts,
+        // so the clock, progress feedback and verification commands keep pumping.
+        if (_exiting || _recentDeleteDialog is not null || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)) return;
+        _view.Dispatcher.BeginInvoke(new Action(() => ShowRecentAppDeleteDialog(key)));
+    }
+
+    private void ShowRecentAppDeleteDialog(string key)
+    {
+        if (_exiting) return;
+        if (_recentDeleteDialog is not null || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey))
+        {
+            SetBottomStatus("正在切换或关闭应用，请稍候再试");
+            return;
+        }
+        var target = AppCatalog.Get(key);
+        if (target is null) return;
+        var instances = GetAppInstanceHandles(key);
+        AppLog.Write($"RecentDelete: confirm-ui key={key} instances={instances.Count}");
+        if (instances.Count == 0)
+        {
+            RemoveRecentHistoryKey(key);
+            RefreshRecentApps();
+            _view.InvalidateVisual();
+            SetBottomStatus($"{target.Label} 已在最近应用中移除");
+            return;
+        }
+        var dialog = new RecentAppDeleteDialog(target.Label, instances.Count);
+        _recentDeleteDialog = dialog;
+        bool? accepted = null;
+        try
+        {
+            accepted = dialog.ShowDialog();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write("RecentDelete: dialog error " + ex.Message);
+        }
+        finally
+        {
+            _recentDeleteDialog = null;
+            RestoreBackdropOrder();
+        }
+        if (accepted == true && !_exiting)
+        {
+            AppLog.Write($"RecentDelete: confirmed key={key}");
+            _ = RemoveRecentAppCloseAllAsync(key);
+        }
+        else
+        {
+            AppLog.Write($"RecentDelete: cancelled key={key}");
+        }
+    }
+
+    private void RemoveRecentHistoryKey(string key)
+    {
+        _recentAppKeys.RemoveAll(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task RemoveRecentAppCloseAllAsync(string key)
+    {
+        if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)) return;
+        var target = AppCatalog.Get(key);
+        if (target is null) return;
+        _removingRecentKey = key;
+        var requested = new HashSet<IntPtr>();
+        var postedOk = 0;
+        var postFailed = 0;
+        var success = false;
+        var failure = "";
+        var deadline = DateTime.UtcNow.AddMilliseconds(RecentRemovalTimeoutMs);
+        AppLog.Write($"RecentDelete: begin key={key} label={target.Label}");
+        try
+        {
+            while (true)
+            {
+                if (_exiting)
+                {
+                    failure = "desktop-exiting";
+                    break;
+                }
+                RefreshManagedMetadata();
+                var handles = GetAppInstanceHandles(key);
+                if (handles.Count == 0)
+                {
+                    success = true;
+                    break;
+                }
+                foreach (var handle in handles)
+                {
+                    if (!requested.Add(handle)) continue;
+                    var posted = Native.IsWindow(handle) && Native.PostMessage(handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    if (posted) postedOk++; else postFailed++;
+                    AppLog.Write($"RecentDelete: request-close key={key} hwnd=0x{handle.ToInt64():X} posted={posted}");
+                }
+                if (DateTime.UtcNow >= deadline)
+                {
+                    failure = $"timeout-remaining={handles.Count}";
+                    break;
+                }
+                RefreshRecentApps();
+                BuildSlots();
+                _view.InvalidateVisual();
+                await Task.Delay(180);
+            }
+        }
+        catch (Exception ex)
+        {
+            failure = "exception: " + ex.Message;
+            AppLog.Write("RecentDelete: exception " + ex);
+        }
+        finally
+        {
+            if (success)
+            {
+                foreach (var handle in requested)
+                {
+                    if (!Native.IsWindow(handle)) _windows.Forget(handle);
+                }
+                RemoveRecentHistoryKey(key);
+                RefreshManagedMetadata();
+                RefreshRecentApps();
+                BuildSlots();
+                RepositionAll();
+                SetBottomStatus($"{target.Label} 的全部实例已关闭，已从最近应用移除");
+                AppLog.Write($"RecentDelete: completed key={key} requested={requested.Count} posted={postedOk} postFailed={postFailed}");
+            }
+            else
+            {
+                var remaining = GetAppInstanceHandles(key).Count;
+                RefreshRecentApps();
+                SetBottomStatus($"未能关闭 {target.Label}：仍有 {remaining} 个实例在运行，最近应用保留", 7000);
+                AppLog.Write($"RecentDelete: failed key={key} reason={failure} requested={requested.Count} remaining={remaining} posted={postedOk} postFailed={postFailed}");
+            }
+            _removingRecentKey = null;
+            RefreshRecentApps();
+            _view.InvalidateVisual();
+        }
+    }
+
     private void RefreshRecentApps()
     {
-        var candidates = _windows.GetCandidates(includeMinimized: true);
-        var openKeys = new HashSet<string>();
+        // Recently used apps are a live view of running instances. Saved card
+        // bindings and the dsh/edge shortcuts are NOT a reason to keep an entry:
+        // when the last real instance closes, the entry must disappear.
+        var visibleOrTracked = _windows.GetCandidates(includeMinimized: true);
+        var allInstances = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        var previousKeys = new HashSet<string>(_state.RecentApps.Select(item => item.Key), StringComparer.OrdinalIgnoreCase);
+        var openKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in AppCatalog.GetAllTargets())
         {
-            if (ApplicationWindowResolver.FindBest(target, candidates, Array.Empty<IntPtr>()) != IntPtr.Zero)
+            // An app that was just in the dock stays there if closing its main
+            // window only hid it to the tray (a real hidden instance still runs).
+            // Never add unrelated never-shown hidden tray helpers to the dock.
+            if (visibleOrTracked.Any(candidate => ApplicationWindowResolver.IsMatch(target, candidate))
+                || (previousKeys.Contains(target.Key) && allInstances.Any(candidate => ApplicationWindowResolver.IsMatch(target, candidate))))
             {
                 openKeys.Add(target.Key);
             }
         }
         foreach (var managed in _managed)
         {
-            if (managed.SlotIndex >= 0 && managed.SlotIndex < _settings.Cards.Count)
+            if (managed.SlotIndex >= 0 && managed.SlotIndex < _settings.Cards.Count && _windows.IsAlive(managed))
             {
                 var key = _settings.Cards[managed.SlotIndex].AppKey;
                 if (!string.IsNullOrEmpty(key))
@@ -1193,31 +1353,22 @@ public sealed class DeskController : IDisposable
                 }
             }
         }
-        foreach (var card in _settings.Cards)
-        {
-            foreach (var key in card.BoundApps ?? new List<string>())
-            {
-                if (!string.IsNullOrWhiteSpace(key)) openKeys.Add(key);
-            }
-        }
         var items = new List<RecentAppItem>();
-        // Fixed slots are always present and never move when apps are selected or opened.
-        // The catalog button is drawn separately first; these are the first two dock icons.
         var fixedKeys = new[] { "dsh", "edge" };
         var seenSemantic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in fixedKeys)
         {
-            AddRecentItem(items, key, isFixed: true, seenSemantic);
+            if (openKeys.Contains(key))
+            {
+                AddRecentItem(items, key, isFixed: true, seenSemantic);
+            }
         }
-        // Non-fixed apps use a stable sort key (semantic bucket, then AppKey), NOT
-        // enumeration order or click recency, so the dock never reshuffles every tick.
+        // Stable ordering by semantic bucket and key; deletion closes instances
+        // first, normal exit removes the row on the very next refresh.
         var extras = new List<(string Key, string Semantic)>();
         foreach (var key in openKeys)
         {
-            if (fixedKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
-            {
-                continue;
-            }
+            if (fixedKeys.Contains(key, StringComparer.OrdinalIgnoreCase)) continue;
             var target = AppCatalog.Get(key);
             if (target is null) continue;
             var semantic = SemanticBucket(target);
@@ -1231,14 +1382,54 @@ public sealed class DeskController : IDisposable
             AddRecentItem(items, entry.Key, seenSemantic: seenSemantic);
         }
         var activeKey = _selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
-            ? _settings.Cards[_selectedCardIndex].AppKey
-            : "";
+            ? _settings.Cards[_selectedCardIndex].AppKey : "";
         foreach (var item in items)
         {
             item.IsActive = !string.IsNullOrEmpty(activeKey)
                 && string.Equals(item.Key, activeKey, StringComparison.OrdinalIgnoreCase);
+            item.IsClosing = !string.IsNullOrEmpty(_removingRecentKey)
+                && string.Equals(item.Key, _removingRecentKey, StringComparison.OrdinalIgnoreCase);
+            item.InstanceCount = GetAppInstanceHandles(item.Key, allInstances).Count;
         }
         _state.RecentApps = items.Take(10).ToList();
+        var recentSignature = string.Join("|", _state.RecentApps.Select(item => $"{item.Key}#{item.InstanceCount}#{(item.IsClosing ? "closing" : "ready")}"));
+        if (!string.Equals(_lastRecentSignature, recentSignature, StringComparison.Ordinal))
+        {
+            _lastRecentSignature = recentSignature;
+            AppLog.Write("RecentApps: " + (_state.RecentApps.Count == 0 ? "(none)" : string.Join(", ", _state.RecentApps.Select(item => $"{item.Title}[{item.Key}]x{item.InstanceCount}" + (item.IsClosing ? ":closing" : "")))));
+        }
+    }
+
+    /// <summary>
+    /// Collect every live top-level window belonging to the application identity:
+    /// managed cards, parked/focus-hidden windows, tracked background windows and
+    /// untracked hidden instances of the same executable/AUMID.
+    /// </summary>
+    private List<IntPtr> GetAppInstanceHandles(string key, List<WindowCandidate>? candidates = null)
+    {
+        var target = AppCatalog.Get(key);
+        var result = new HashSet<IntPtr>();
+        if (target is null) return new List<IntPtr>();
+        candidates ??= _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        foreach (var candidate in candidates)
+        {
+            if (ApplicationWindowResolver.IsMatch(target, candidate) && Native.IsWindow(candidate.Handle))
+            {
+                result.Add(candidate.Handle);
+            }
+        }
+        // A managed handle is authoritative even if an unusual wrapper failed the
+        // generic candidate filter. Never close our own process.
+        foreach (var managed in _managed)
+        {
+            if (!_windows.IsAlive(managed) || managed.ProcessId == (uint)Environment.ProcessId) continue;
+            if (managed.SlotIndex < 0 || managed.SlotIndex >= _settings.Cards.Count) continue;
+            if (string.Equals(_settings.Cards[managed.SlotIndex].AppKey, key, StringComparison.OrdinalIgnoreCase))
+            {
+                result.Add(managed.Handle);
+            }
+        }
+        return result.ToList();
     }
 
     private static string SemanticBucket(ModeTarget target)
@@ -1292,6 +1483,11 @@ public sealed class DeskController : IDisposable
 
     private void OpenRecentApp(string key)
     {
+        if (!string.IsNullOrEmpty(_removingRecentKey))
+        {
+            SetBottomStatus("正在关闭应用，请稍候再试");
+            return;
+        }
         var target = AppCatalog.Get(key);
         if (target is null)
         {
@@ -1476,7 +1672,7 @@ public sealed class DeskController : IDisposable
 
     private void ApplyMode(string modeId)
     {
-        if (_modeSwitching || _exiting)
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
         {
             return;
         }
@@ -2003,7 +2199,7 @@ public sealed class DeskController : IDisposable
     }
     private void CloseSelectedApp()
     {
-        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey) || _settings.Cards.Count == 0)
         {
             return;
         }
@@ -2028,7 +2224,7 @@ public sealed class DeskController : IDisposable
 
     private void RemoveCardAt(int cardIndex)
     {
-        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey) || _settings.Cards.Count == 0)
         {
             return;
         }
@@ -2338,7 +2534,7 @@ public sealed class DeskController : IDisposable
     {
         _state.CycleModeEnabled = _settings.CycleModeEnabled;
         _state.CycleIntervalMinutes = _settings.CycleIntervalMinutes;
-        if (!_settings.CycleModeEnabled || _modeSwitching || _exiting)
+        if (!_settings.CycleModeEnabled || _modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey) || _recentDeleteDialog is not null)
         {
             _nextCycleAtUtc = DateTime.MinValue;
             _state.CycleRemainingSeconds = 0;
@@ -2481,6 +2677,18 @@ public sealed class DeskController : IDisposable
             else if (command.StartsWith("recentapp:", StringComparison.Ordinal))
             {
                 OpenRecentApp(command.Substring("recentapp:".Length));
+            }
+            else if (command.StartsWith("removerecent:", StringComparison.Ordinal))
+            {
+                _ = RemoveRecentAppCloseAllAsync(command.Substring("removerecent:".Length));
+            }
+            else if (command.StartsWith("removeconfirm:", StringComparison.Ordinal))
+            {
+                OnRecentAppDeleteRequested(command.Substring("removeconfirm:".Length));
+            }
+            else if (command == "recentdeleteyes" || command == "recentdeletecancel")
+            {
+                _recentDeleteDialog?.AcceptForVerification(command == "recentdeleteyes");
             }
             else if (command == "tray")
             {
@@ -2640,7 +2848,7 @@ public sealed class DeskController : IDisposable
 
     private void AdoptPendingTargets()
     {
-        if (_modeSwitching || _exiting || _managed.Count >= _settings.Cards.Count)
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey) || _managed.Count >= _settings.Cards.Count)
         {
             return;
         }
@@ -2863,6 +3071,15 @@ public sealed class DeskController : IDisposable
             }
             _windows.UpdateMetadata(managed);
         }
+        // Background windows are not in _managed; prune them here so a normally
+        // closed application disappears from recent apps on the same tick.
+        foreach (var handle in _backgroundMinimized.Where(item => !Native.IsWindow(item)).ToList())
+        {
+            _backgroundMinimized.Remove(handle);
+            _viewHidden.Remove(handle);
+            _windows.Forget(handle);
+        }
+        _viewHidden.RemoveWhere(handle => !Native.IsWindow(handle));
     }
 
     private void BuildSlots()
@@ -3398,6 +3615,13 @@ public sealed class DeskController : IDisposable
         try
         {
             _settingsWindow?.Close();
+        }
+        catch
+        {
+        }
+        try
+        {
+            _recentDeleteDialog?.Close();
         }
         catch
         {

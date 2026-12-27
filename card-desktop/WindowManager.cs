@@ -152,13 +152,15 @@ public sealed class WindowManager
         _backgroundHidden = handles;
     }
 
-    public List<WindowCandidate> GetCandidates(bool includeMinimized)
+    public List<WindowCandidate> GetCandidates(bool includeMinimized, bool includeUntrackedHidden = false)
     {
         var candidates = new List<WindowCandidate>();
         Native.EnumWindows((hWnd, _) =>
         {
             var visible = Native.IsWindowVisible(hWnd);
-            var allowedHidden = !visible && includeMinimized && _backgroundHidden is not null && _backgroundHidden.Contains(hWnd);
+            var trackedHidden = !visible && _backgroundHidden is not null && _backgroundHidden.Contains(hWnd);
+            var allowedHidden = !visible && includeMinimized
+                && (includeUntrackedHidden || (_backgroundHidden is not null && _backgroundHidden.Contains(hWnd)));
             if (!visible && !allowedHidden)
             {
                 return true;
@@ -197,9 +199,12 @@ public sealed class WindowManager
             {
                 return true;
             }
-            if (!minimized && Native.GetWindowRect(hWnd, out var rect)
-                && (rect.Width < 280 || rect.Height < 180))
+            if (Native.GetWindowRect(hWnd, out var rect)
+                && (rect.Width < 280 || rect.Height < 180)
+                && ((!minimized) || (!visible && !trackedHidden)))
             {
+                // Hidden WinForms/GDI/IME parking windows often inherit an app-like
+                // title but have a 0x0/1x1 rectangle. Do not count them as instances.
                 return true;
             }
             var processName = GetProcessName(processId);
@@ -612,12 +617,13 @@ public sealed class WindowManager
         }
     }
 
-    public void Close(ManagedWindow managed)
+    public bool Close(ManagedWindow managed)
     {
         if (Native.IsWindow(managed.Handle))
         {
-            Native.PostMessage(managed.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            return Native.PostMessage(managed.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         }
+        return false;
     }
 
     public bool IsAlive(ManagedWindow managed)

@@ -4,6 +4,22 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R20：最近应用删除与全部实例关闭验证
+
+最终安装 `CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `9E44E457CABE737508BA43AF6776D544C909CE66F40C953B1E54988BEB6A7DA8`；Release 构建 0 警告 0 错误。隔离夹具为 `tests/RecentAppFixture`（WinForms，普通模式响应 WM_CLOSE，`--ignore-close` 主动拒绝关闭）；测试前备份用户设置并在结束后恢复，恢复后 settings SHA256 前缀 `9B529BF3144D72DF` 与备份一致；测试夹具进程全部清理。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 双实例识别/计数 | PASS | 同一 `RecentAppFixture.exe` 启动两个顶层窗口，真实鼠标不可自动化但 UI 截图确认最近 dock 每图标右上角常显独立小叉；日志 `RecentApps: ...recentappfixture[... ]x2`，WinForms 0×0/1×1 的 Broadcast/GDI+/IME 辅助 HWND 不计数 |
+| 删除确认取消 | PASS | `removeconfirm:` 弹出真实自绘确认窗，截图见 150% DPI 下标题“删除最近应用”、文案“2 个运行实例”、取消/关闭并移除按钮均完整；`recentdeletecancel` 后日志 `RecentDelete: cancelled`，两个夹具 PID 仍存活、最近项仍在 |
+| 确认删除关闭全部实例 | PASS | `recentdeleteyes` 后 `RecentDelete: begin` → 两个 `request-close ... posted=True` → 两个夹具进程均退出 → `RecentDelete: completed ... requested=2 posted=2 postFailed=0`；随后 `RecentApps:` 日志不含夹具，dock 截图/日志一致；settings 中 `BoundApps` 仍保留夹具（归属不变） |
+| 普通关闭后自动摘除 | PASS | 重新启动一个夹具由 CardDesk 在空槽 `AdoptPending` 后 `RecentApps ...x1`；`--command closeapp` 后进程退出，下一次 Tick `RecentApps:` 自动不含夹具；`BoundApps/AppKey` 保留为未运行占位 |
+| 拒绝退出超时/失败保留 | PASS | `RecentAppFixture.exe --ignore-close` 被接管后直接 `removerecent:<key>`：日志 `request-close posted=True`，约8秒后 `RecentDelete: failed ... reason=timeout-remaining=1 ... remaining=1`；进程仍存活、条目仍含 `x1`；外部 Stop-Process 后再一次 Tick 自动移除 |
+| 旧规则回归 | PASS | `dotnet run --project tests/CardDeskRuleTests -c Release --no-restore`：`RULE TESTS: 37 passed, 0 failed`，覆盖容量规则、BoundApps 归属/迁移 |
+| 运行态恢复 | PASS | 结束后正常 `--exit`、还原备份 settings 并重启最终安装版；CardDesk/EdgeGlide 进程 Responding=True，原卡片 active 顺序恢复；无测试夹具残留 |
+
+边界：自动化通过受支持的 `removeconfirm/recentdeleteyes/cancel/removerecent` 命令驱动真实确认窗/关闭流程，未用物理鼠标点击确认窗按钮；删除入口的命中区域由代码与全分辨率 dock 截图核对。该专项不改变旧 `closeapp/closecard` 的其余已知缺口；应用若一直拒绝关闭/藏着弹窗，不会静默强杀，保留条目并提示失败。
+
 ## 2026-12-26 迭代记录
 
 | 用例 | 结果 | 说明 |
