@@ -73,7 +73,7 @@
 - **不改变** `BoundApps`、其他卡、卡片顺序、页内槽位（除必要切页）。
 - 绑定在另一页时，`SelectCard`/`GoToPage` 会切 `CurrentPage`；页切换是视图状态，不改归属。
 
-## 4. 最近应用 dock 的实际规则（R20 当前实现）
+## 4. 最近应用 dock 的实际规则（R20/R21 当前实现）
 
 `RefreshRecentApps` 已从“固定入口 + 全部绑定/打开应用”改为**运行实例驱动**：
 
@@ -82,9 +82,14 @@
 3. 最近的稳定顺序仍是：正在运行的 `dsh`、`edge` 固定优先（缺席时后面的项左移），其余按 `SemanticBucket` 去重、`SemanticRank`、`AppKey` 排序，不按点击时间；最多 10 项，应用目录独立在左。
 4. 每项 `InstanceCount` 取全部真实实例数（含隐藏、多进程/多窗口），`IsActive` 比选中卡 `AppKey`，`IsClosing` 对应删除事务中的键；刷新后只在签名变化时写 `RecentApps:` 日志便于验证。
 
-### 4.1 删除入口与事务
+### 4.1 长按编辑态、删除入口与事务
 
-- 每个最近图标右上角常显小 `×`，命中区在图标本体之前判定，触发 `RecentAppDeleteRequested(key)`，不触发切换。自绘悬停/点击提示为“关闭并移除…（关闭所有实例）”。
+- **平时无叉号**：普通最近按钮只有图标/边框，悬停提示“应用名 · 长按 2 秒可删除”。删除小 `×` 与 `removerecent:` 命中只在编辑态成立，普通点击仍只走切换。
+- **长按计时**：在任一非 closing 的最近应用图标上按下鼠标左键，捕获鼠标并启动 `DispatcherTimer`（30ms Tick）+ `Stopwatch` 阈值 2.0 秒；`recentpress:<key>` / `recentrelease` 是复用同一按下计时入口的本地验证命令。移动超过 8 DIP、提前松开、失去捕获或计时到点时原位置不再命中该应用都会取消；计时到点且仍命中才进入编辑态，日志 `RecentEdit: enter ... holdMs≈2000+`。
+- **全组晃动**：编辑态由 25ms 动画 Tick 驱动相位，角度为 `sin(phase) × 4°`，周期约0.414秒；`DeskView.DrawRecentDock` 对每个最近应用按钮（含背景圆角、图标、右上角叉号）用自身中心 `RotateTransform` 推入旋转，因此每个自转而非绕整栏公转。应用目录在循环之前绘制，不旋转；模式按钮、应用目录、返回/设置、消息区也不属于晃动集合。
+- **何时显示叉号**：仅 `_recentEditMode==true` 且该项不是 `IsClosing` 时绘制右上角叉号；命中区在图标本体之前判定，点击触发 `RecentAppDeleteRequested(key)`。样式/像素对比见测试记录。
+- **退出/保持**：点击任何空白/卡片区域、再次点击某个最近图标本体（只退出，不切换）、`recenteditexit` 命令、或所有最近项消失时退出；点击 `×` 后弹确认窗，取消/关闭失败保持编辑态以便重试；成功删除后若还有其他最近应用按钮则保持晃动以便连续删除，全部删空自动退出。退出时停止两枚计时器、清相位、隐藏 tooltip、恢复直立无叉号。点击应用目录或其它功能按钮先退出编辑态，再继续其原动作（应用目录始终不晃）。
+- **防冲突**：普通最近点击从原来的鼠标按下触发改为按下计时、抬起仍命中才触发 `RecentAppRequested`；长按触发编辑态后抬起不再切换；编辑态中点击最近图标本体只退出不激活；删除事务期间 `IsClosing` 的项不显示叉号，`OnTick` 刷新时若没有最近项会自动退出编辑态。
 - `OnRecentAppDeleteRequested` 异步弹出 `RecentAppDeleteDialog`，显示名称/实例数量，提醒会关闭全部实例、卡片归属不变、保存取消或拒绝退出会保留；取消只写日志不发送关闭请求。`--command removerecent:<key>` 为直接验证入口（跳过确认）；`removeconfirm:<key>` 打开真实确认窗，`recentdeleteyes` / `recentdeletecancel` 用于自动化确认/取消。测试命令属于本地诊断，不改变普通点击的确认行为。
 - 确认后 `RemoveRecentAppCloseAllAsync`：对 `GetAppInstanceHandles` 枚举的全部真实实例各发一次 `WM_CLOSE`，每180ms重新枚举，最长8秒。期间最近项 `IsClosing`，会修改调度/卡片的入口暂时拒绝以保证一致性；不阻塞 UI/dispatcher。
 - 全部目标 HWND 退出后清理已销毁句柄快照/最近历史、刷新并 `RecentDelete: completed`；**不从卡片删除 `BoundApps/AppKey`**。如果仅隐藏到托盘或拒绝退出，窗口仍在则超时失败 `RecentDelete: failed reason=timeout-remaining=N`，条目恢复可操作，不强制结束。用户可重试。

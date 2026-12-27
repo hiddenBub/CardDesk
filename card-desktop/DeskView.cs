@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -15,6 +16,16 @@ public sealed class DeskView : FrameworkElement
 {
     private readonly DispatcherTimer _tooltipTimer;
     private readonly DispatcherTimer _marqueeTimer;
+    private readonly DispatcherTimer _recentPressTimer;
+    private readonly DispatcherTimer _recentWobbleTimer;
+    private readonly Stopwatch _recentPressClock = new();
+    private string? _recentPressKey;
+    private Point _recentPressPoint;
+    private bool _recentPressSynthetic;
+    private bool _recentEditMode;
+    private double _recentWobblePhase;
+    private const double RecentLongPressSeconds = 2.0;
+    private const double RecentWobbleAmplitudeDegrees = 4.0;
     private HoverTooltipWindow? _hoverTooltip;
     private string? _pendingTooltip;
     private Point _tooltipMouse;
@@ -45,10 +56,33 @@ public sealed class DeskView : FrameworkElement
             _marqueeOffset += 1.6;
             InvalidateVisual();
         };
-        Unloaded += (_, _) => HideTooltip();
+        _recentPressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        _recentPressTimer.Tick += (_, _) => RecentPressTick();
+        _recentWobbleTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+        _recentWobbleTimer.Tick += (_, _) =>
+        {
+            if (!_recentEditMode)
+            {
+                _recentWobbleTimer.Stop();
+                return;
+            }
+            _recentWobblePhase += 0.38;
+            InvalidateVisual();
+        };
+        Unloaded += (_, _) =>
+        {
+            HideTooltip();
+            _recentPressTimer.Stop();
+            _recentWobbleTimer.Stop();
+            _recentPressClock.Reset();
+            _recentPressKey = null;
+            _recentEditMode = false;
+        };
     }
 
     public DeskState State { get; set; } = new();
+    public bool IsRecentEditMode => _recentEditMode;
+    public double RecentWobbleAngleDegrees => _recentEditMode ? Math.Sin(_recentWobblePhase) * RecentWobbleAmplitudeDegrees : 0.0;
 
     public event Action? LayoutChanged;
     public event Action? LayoutSettled;
@@ -228,9 +262,8 @@ public sealed class DeskView : FrameworkElement
             {
                 var recentKey = key.Substring("recent:".Length);
                 var recent = State.RecentApps?.FirstOrDefault(item => item.Key == recentKey);
-                text = recent is not null && !string.IsNullOrWhiteSpace(recent.Title)
-                    ? recent.Title
-                    : recentKey;
+                var recentTitle = recent is not null && !string.IsNullOrWhiteSpace(recent.Title) ? recent.Title : recentKey;
+                text = _recentEditMode ? $"{recentTitle} · 点击空白处退出编辑" : $"{recentTitle} · 长按 2 秒可删除";
             }
         }
         _pendingTooltip = text;
@@ -527,9 +560,19 @@ public sealed class DeskView : FrameworkElement
         var catalogHovered = _hoverKey == "catalog";
         dc.DrawRoundedRectangle(catalogHovered ? PillHover : PillFill, catalogHovered ? AccentPen : MakePen(PillStroke, 1), catalog, 13, 13);
         DrawIcon(dc, IconKind.Grid, catalog.Left + 12, catalog.Top + 12, 18, catalogHovered ? Accent : TextSecondary);
+        var wobbleAngle = _recentEditMode ? Math.Sin(_recentWobblePhase) * RecentWobbleAmplitudeDegrees : 0.0;
         foreach (var entry in GetRecentAppButtons(startX))
         {
-            var removeHovered = _hoverKey == $"removerecent:{entry.Item.Key}";
+            // Only the recent application buttons wobble; the app catalog above
+            // stays upright. Each button rotates around its own center, including
+            // its badge, so the whole button visibly swings clockwise/counterclockwise.
+            var rotate = _recentEditMode && Math.Abs(wobbleAngle) > 0.001;
+            if (rotate)
+            {
+                var center = new Point(entry.Rect.Left + entry.Rect.Width / 2, entry.Rect.Top + entry.Rect.Height / 2);
+                dc.PushTransform(new RotateTransform(wobbleAngle, center.X, center.Y));
+            }
+            var removeHovered = _recentEditMode && _hoverKey == $"removerecent:{entry.Item.Key}";
             var hovered = _hoverKey == $"recent:{entry.Item.Key}" || removeHovered;
             var active = entry.Item.IsActive;
             var fill = active ? MakeBrush(36, 47, 58) : hovered ? PillHover : PillFill;
@@ -546,10 +589,9 @@ public sealed class DeskView : FrameworkElement
                 var spinCenter = new Point(entry.Rect.Right - 4, entry.Rect.Top + 4);
                 dc.DrawEllipse(null, new Pen(Accent, 1.5), spinCenter, 5.2, 5.2);
             }
-            else
+            else if (_recentEditMode)
             {
-                // Always-visible remove affordance: small x badge at the icon's
-                // upper-right. It has its own hit target and never triggers switch.
+                // Delete affordance is revealed only in long-press edit mode.
                 var badge = GetRecentRemoveVisualRect(entry.Rect);
                 var badgeHovered = _hoverKey == $"removerecent:{entry.Item.Key}";
                 var badgeFill = badgeHovered ? MakeBrush(248, 113, 113) : MakeBrush(13, 24, 34);
@@ -560,6 +602,10 @@ public sealed class DeskView : FrameworkElement
                 var xPen = new Pen(badgeHovered ? Brushes.White : TextSecondary, 1.45) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
                 dc.DrawLine(xPen, new Point(bx - 2.7, by - 2.7), new Point(bx + 2.7, by + 2.7));
                 dc.DrawLine(xPen, new Point(bx + 2.7, by - 2.7), new Point(bx - 2.7, by + 2.7));
+            }
+            if (rotate)
+            {
+                dc.Pop();
             }
         }
     }
@@ -1000,7 +1046,7 @@ public sealed class DeskView : FrameworkElement
             var detailDockStart = GetBottomRailStart();
             foreach (var entry in GetRecentAppButtons(detailDockStart))
             {
-                if (!entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
+                if (_recentEditMode && !entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
                 if (entry.Rect.Contains(point)) return $"recent:{entry.Item.Key}";
             }
             if (GetAppCatalogRect(detailDockStart).Contains(point)) return "catalog";
@@ -1024,7 +1070,7 @@ public sealed class DeskView : FrameworkElement
         var layoutStart = GetQuickStartX();
         foreach (var entry in GetRecentAppButtons(layoutStart))
         {
-            if (!entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
+            if (_recentEditMode && !entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
             if (entry.Rect.Contains(point)) return $"recent:{entry.Item.Key}";
         }
         foreach (var entry in GetPageTabButtons(GetRecentDockRight(layoutStart) + 18))
@@ -1068,11 +1114,102 @@ public sealed class DeskView : FrameworkElement
         return null;
     }
 
+    private void BeginRecentPress(string hitKey, Point point, bool synthetic = false)
+    {
+        if (_recentEditMode || _recentPressKey is not null) return;
+        _recentPressKey = hitKey;
+        _recentPressPoint = point;
+        _recentPressSynthetic = synthetic;
+        _tooltipMouse = point;
+        _recentPressClock.Restart();
+        _recentPressTimer.Start();
+        HideTooltip();
+    }
+
+    private void CancelRecentPress(bool releaseCapture)
+    {
+        _recentPressTimer.Stop();
+        _recentPressClock.Reset();
+        _recentPressKey = null;
+        _recentPressSynthetic = false;
+        if (releaseCapture && IsMouseCaptured && _drag is null)
+        {
+            ReleaseMouseCapture();
+        }
+    }
+
+    private void RecentPressTick()
+    {
+        if (_recentPressKey is null || _recentEditMode)
+        {
+            _recentPressTimer.Stop();
+            return;
+        }
+        if (_recentPressClock.Elapsed < TimeSpan.FromSeconds(RecentLongPressSeconds))
+        {
+            return;
+        }
+        // Releasing or drifting away before the threshold cancels; a stationary
+        // press that is still on the same recent button enters delete edit mode.
+        if (HitKey(_recentPressPoint) != _recentPressKey)
+        {
+            CancelRecentPress(true);
+            return;
+        }
+        _recentPressTimer.Stop();
+        _recentEditMode = true;
+        _recentWobblePhase = 0;
+        _hoverKey = null;
+        HideTooltip();
+        _recentWobbleTimer.Start();
+        AppLog.Write($"RecentEdit: enter trigger={_recentPressKey} buttons={State.RecentApps?.Count ?? 0} holdMs={_recentPressClock.ElapsedMilliseconds}");
+        InvalidateVisual();
+    }
+
+    public void ExitRecentEditMode()
+    {
+        if (!_recentEditMode) return;
+        _recentPressTimer.Stop();
+        _recentWobbleTimer.Stop();
+        _recentPressClock.Reset();
+        _recentPressKey = null;
+        _recentPressSynthetic = false;
+        _recentEditMode = false;
+        _recentWobblePhase = 0;
+        _hoverKey = null;
+        HideTooltip();
+        if (IsMouseCaptured && _drag is null) ReleaseMouseCapture();
+        AppLog.Write($"RecentEdit: exit buttons={State.RecentApps?.Count ?? 0}");
+        InvalidateVisual();
+    }
+
+    /// <summary>Local verification hook: exercises the same press timer as pointer input.</summary>
+    public bool BeginRecentPressForVerification(string appKey)
+    {
+        if (_recentEditMode || _recentPressKey is not null) return false;
+        var dockStart = State.IsDetail ? GetBottomRailStart() : GetQuickStartX();
+        var entry = GetRecentAppButtons(dockStart)
+            .FirstOrDefault(item => string.Equals(item.Item.Key, appKey, StringComparison.OrdinalIgnoreCase));
+        if (entry.Item is null || entry.Item.IsClosing) return false;
+        BeginRecentPress($"recent:{entry.Item.Key}", new Point(entry.Rect.Left + entry.Rect.Width / 2, entry.Rect.Top + entry.Rect.Height / 2), synthetic: true);
+        return true;
+    }
+
+    public void CancelRecentPressForVerification()
+    {
+        if (!_recentEditMode) CancelRecentPress(true);
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
         var point = e.GetPosition(this);
         _tooltipMouse = point;
+        if (_recentPressKey is not null && !_recentPressSynthetic && !_recentEditMode
+            && (point - _recentPressPoint).Length > 8.0)
+        {
+            CancelRecentPress(true);
+        }
         if (_drag is not null)
         {
             DragTo(point);
@@ -1120,6 +1257,23 @@ public sealed class DeskView : FrameworkElement
         HideTooltip();
         var point = e.GetPosition(this);
         var key = HitKey(point);
+        if (_recentEditMode && key is null)
+        {
+            ExitRecentEditMode();
+            e.Handled = true;
+            return;
+        }
+        if (_recentEditMode && key is not null && !key.StartsWith("removerecent:", StringComparison.Ordinal))
+        {
+            ExitRecentEditMode();
+            // Clicking another recent icon only leaves edit mode; it must not
+            // accidentally switch the workspace app. Other controls stay usable.
+            if (key.StartsWith("recent:", StringComparison.Ordinal))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
         if (key is null)
         {
             return;
@@ -1146,6 +1300,16 @@ public sealed class DeskView : FrameworkElement
             e.Handled = true;
             return;
         }
+        if (key.StartsWith("recent:", StringComparison.Ordinal))
+        {
+            var recentKey = key.Substring("recent:".Length);
+            var recent = State.RecentApps?.FirstOrDefault(item => string.Equals(item.Key, recentKey, StringComparison.OrdinalIgnoreCase));
+            if (recent is null || recent.IsClosing) { e.Handled = true; return; }
+            BeginRecentPress(key, point);
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
         if (key == "settings") SettingsRequested?.Invoke();
         else if (key == "tray") TrayMenuRequested?.Invoke();
         else if (key.StartsWith("pinnedtray:", StringComparison.Ordinal)) PinnedTrayRequested?.Invoke(key.Substring("pinnedtray:".Length));
@@ -1159,7 +1323,6 @@ public sealed class DeskView : FrameworkElement
         else if (key == "wallpaper") WallpaperRequested?.Invoke();
         else if (key == "messages") MessagesRequested?.Invoke();
         else if (key.StartsWith("removerecent:", StringComparison.Ordinal)) RecentAppDeleteRequested?.Invoke(key.Substring("removerecent:".Length));
-        else if (key.StartsWith("recent:", StringComparison.Ordinal)) RecentAppRequested?.Invoke(key.Substring("recent:".Length));
         else if (key == "catalog") AppCatalogRequested?.Invoke();
         else if (key.StartsWith("layout:", StringComparison.Ordinal)) LayoutRequested?.Invoke(key.Substring("layout:".Length));
         else if (key == "reset") ResetRatiosRequested?.Invoke();
@@ -1173,6 +1336,27 @@ public sealed class DeskView : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_recentPressKey is not null)
+        {
+            var pressedKey = _recentPressKey;
+            var wasEdit = _recentEditMode;
+            var point = e.GetPosition(this);
+            var releasedKey = HitKey(point);
+            CancelRecentPress(true);
+            if (!wasEdit && string.Equals(releasedKey, pressedKey, StringComparison.Ordinal))
+            {
+                RecentAppRequested?.Invoke(pressedKey.Substring("recent:".Length));
+            }
+            _hoverKey = HitKey(point);
+            Cursor = _hoverKey?.StartsWith("split:", StringComparison.Ordinal) == true
+                ? Cursors.SizeWE
+                : _hoverKey is not null ? Cursors.Hand : Cursors.Arrow;
+            _tooltipMouse = point;
+            UpdateTooltip(_hoverKey);
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
         if (_drag is null)
         {
             return;
@@ -1189,6 +1373,19 @@ public sealed class DeskView : FrameworkElement
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
+        if (_recentPressKey is not null)
+        {
+            if (_recentEditMode)
+            {
+                _recentPressTimer.Stop();
+                _recentPressClock.Reset();
+                _recentPressKey = null;
+            }
+            else
+            {
+                CancelRecentPress(false);
+            }
+        }
         if (_drag is not null)
         {
             _drag = null;

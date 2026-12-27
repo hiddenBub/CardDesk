@@ -1392,6 +1392,10 @@ public sealed class DeskController : IDisposable
             item.InstanceCount = GetAppInstanceHandles(item.Key, allInstances).Count;
         }
         _state.RecentApps = items.Take(10).ToList();
+        if (_view.IsRecentEditMode && _state.RecentApps.Count == 0)
+        {
+            _view.ExitRecentEditMode();
+        }
         var recentSignature = string.Join("|", _state.RecentApps.Select(item => $"{item.Key}#{item.InstanceCount}#{(item.IsClosing ? "closing" : "ready")}"));
         if (!string.Equals(_lastRecentSignature, recentSignature, StringComparison.Ordinal))
         {
@@ -2689,6 +2693,23 @@ public sealed class DeskController : IDisposable
             else if (command == "recentdeleteyes" || command == "recentdeletecancel")
             {
                 _recentDeleteDialog?.AcceptForVerification(command == "recentdeleteyes");
+            }
+            else if (command.StartsWith("recentpress:", StringComparison.Ordinal))
+            {
+                var pressed = _view.BeginRecentPressForVerification(command.Substring("recentpress:".Length));
+                AppLog.Write($"RecentEdit: press-start key={command.Substring("recentpress:".Length)} accepted={pressed}");
+            }
+            else if (command == "recentrelease")
+            {
+                _view.CancelRecentPressForVerification();
+            }
+            else if (command == "recenteditexit")
+            {
+                _view.ExitRecentEditMode();
+            }
+            else if (command == "recenteditstate")
+            {
+                AppLog.Write($"RecentEditState: active={_view.IsRecentEditMode} angle={_view.RecentWobbleAngleDegrees:0.00} count={_state.RecentApps.Count}");
             }
             else if (command == "tray")
             {
