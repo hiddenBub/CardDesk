@@ -1,0 +1,3475 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace CardDesk;
+
+public sealed class DeskController : IDisposable
+{
+    private readonly DeskView _view;
+    private readonly WindowManager _windows = new();
+    private readonly DshMetricsService _dsh = new();
+    private readonly CpuSampler _cpu = new();
+    private readonly TrayService _trayService = new();
+    private readonly DispatcherTimer _timer;
+    private readonly List<ManagedWindow> _managed = new();
+    private readonly HashSet<IntPtr> _backgroundMinimized = new();
+    private readonly HashSet<IntPtr> _viewHidden = new();
+    private readonly List<DeskMessage> _messages = new();
+    private readonly Queue<DeskMessage> _messageQueue = new();
+    private readonly Dictionary<IntPtr, string> _lastWindowTitles = new();
+    private readonly List<string> _recentAppKeys = new();
+    private readonly System.Windows.Forms.NotifyIcon _tray;
+    private DeskSettings _settings;
+    private readonly DeskState _state;
+    private IntPtr _backdropHandle;
+    private bool _detailChromeActive;
+    private IntPtr _taskbarHandle;
+    private bool _taskbarHidden;
+    private SettingsWindow? _settingsWindow;
+    private AppPickerWindow? _appPicker;
+    private int _pickerSourceSlot = -1;
+    private int _pickerHighlightedSlot = -1;
+    private bool _pickerIsAdd;
+    private TrayFlyoutWindow? _trayFlyout;
+    private List<TrayItem> _trayItems = new();
+    private DshSnapshot _dshSnapshot = new();
+    private string _batteryText = "—";
+    private string _cpuText = "—";
+    private string _memoryText = "—";
+    private string _networkText = "—";
+    private int _batteryPercent = -1;
+    private bool _batteryOnline = true;
+    private bool _started;
+    private bool _modeSwitching;
+    private bool _exiting;
+    private bool _disposed;
+    private bool _loggedFirstReposition;
+    private string _lastTopSignature = "";
+    private string _lastTraySignature = "";
+    private string _lastPinnedSignature = "";
+    private DateTime _bottomStatusUntil = DateTime.MinValue;
+    private DateTime _lastTrayScanUtc = DateTime.MinValue;
+    private int _selectedCardIndex;
+    private string _viewMode = "desktop";
+    private MessageToastWindow? _messageToastWindow;
+    private MessageCenterWindow? _messageCenterWindow;
+    private AppCatalogWindow? _appCatalogWindow;
+    private DetailTopShieldWindow? _detailTopShield;
+    private CardCornerMaskWindow? _cornerMask;
+    private Process? _edgeGlideProcess;
+    private ManagedKeyboardGuard? _keyboardGuard;
+    private ManagedMouseGuard? _mouseGuard;
+    private DispatcherTimer? _windowGuardTimer;
+    private DispatcherTimer? _commandTimer;
+    private IntPtr _lastMouseClickHwnd;
+    private long _lastMouseClickTime;
+    private int _lastMouseClickX;
+    private int _lastMouseClickY;
+    private readonly Dictionary<IntPtr, int> _fullscreenExitAttempts = new();
+    private readonly Dictionary<IntPtr, DateTime> _fullscreenExitLastAttempt = new();
+    private DispatcherTimer? _repositionRetryTimer;
+    private int _unreadMessages;
+    private DateTime _lastTitleMonitorUtc = DateTime.MinValue;
+    private DateTime _selectionOverrideUntilUtc = DateTime.MinValue;
+    private IntPtr _selectionOverrideForeground;
+    private DateTime _nextCycleAtUtc = DateTime.MinValue;
+    private int _cycleIndex;
+    private readonly Dictionary<Guid, int> _launchedRootProcesses = new();
+    private readonly Dictionary<string, List<IntPtr>> _launchCandidates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<IntPtr> _launchSnapshots = new();
+    private static string CommandFile => AppPaths.CommandFile;
+
+    public event Action? ExitCompleted;
+    public bool IsExiting => _exiting;
+
+    public DeskController(DeskView view)
+    {
+        _view = view;
+        _settings = SettingsStore.Load();
+        _settings.Normalize();
+        _state = new DeskState
+        {
+            CurrentMode = _settings.CurrentMode,
+            ModeLabel = GetModeLabel(_settings.CurrentMode),
+            CurrentLayout = _settings.Layout,
+            SelectedCardIndex = 0,
+            Now = DateTime.Now,
+            CycleModeEnabled = _settings.CycleModeEnabled,
+            CycleIntervalMinutes = _settings.CycleIntervalMinutes,
+        };
+        _view.State = _state;
+        _windows.TrackHiddenBackground(_backgroundMinimized);
+        UpdateVisibleLayout(applyVisibility: false);
+        _view.SetWallpaper(_settings.WallpaperPath);
+        HookViewEvents();
+        _tray = CreateTray();
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _timer.Tick += (_, _) => OnTick();
+        _commandTimer = new DispatcherTimer(DispatcherPriority.Input)
+        {
+            Interval = TimeSpan.FromMilliseconds(350),
+        };
+        _commandTimer.Tick += (_, _) =>
+        {
+            if (!_exiting && (_settingsWindow is not null || _appPicker is not null || _appCatalogWindow is not null || _messageCenterWindow is not null))
+            {
+                ProcessCommandFile();
+            }
+        };
+        _commandTimer.Start();
+        UpdateMetrics();
+        RefreshTrayItems(force: true);
+        BuildSlots();
+    }
+
+    public void AttachHandle(IntPtr backdropHandle)
+    {
+        _backdropHandle = backdropHandle;
+    }
+
+    public void Start(IntPtr backdropHandle)
+    {
+        if (_started)
+        {
+            return;
+        }
+        _backdropHandle = backdropHandle;
+        _started = true;
+        AppLog.Write("Controller: Start");
+        AppCatalog.RefreshInstalledTargets();
+        RefreshTrayItems(force: true);
+        HideTaskbar();
+        UpdateMetrics();
+        RefreshManagedMetadata();
+        EnsureLayoutSpans();
+        UpdateVisibleLayout(applyVisibility: false);
+        _view.SetWallpaper(_settings.WallpaperPath);
+        BuildSlots();
+        _view.InvalidateVisual();
+        _timer.Start();
+        StartEdgeGlideHelper();
+        _keyboardGuard = new ManagedKeyboardGuard
+        {
+            ShouldBlockForeground = handle => _managed.Any(item => item.Handle == handle),
+        };
+        if (!_keyboardGuard.Install())
+        {
+            AppLog.Write("Keyboard guard: install failed");
+        }
+        _mouseGuard = new ManagedMouseGuard { ShouldBlock = ShouldBlockManagedMouse };
+        if (!_mouseGuard.Install())
+        {
+            AppLog.Write("Mouse guard: install failed");
+        }
+        _windowGuardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        _windowGuardTimer.Tick += (_, _) =>
+        {
+            EnforceManagedWindowState();
+            EnsureBackdropBehindApps();
+            UpdateSelectedCardFromForeground();
+        };
+        _windowGuardTimer.Start();
+        _ = ApplyConfigurationAsync("正在载入卡片…", "车机桌面已就绪");
+    }
+
+    public void RequestMode(string modeId)
+    {
+        ApplyMode(modeId);
+    }
+
+    public void RequestReset()
+    {
+        ResetGrid();
+    }
+
+    public void RequestOpenSettings()
+    {
+        OpenSettings();
+    }
+
+    public void RequestSwitchApp()
+    {
+        OpenSwitchAppPicker();
+    }
+
+    public void RequestExit()
+    {
+        Exit();
+    }
+
+    public void RepositionAll()
+    {
+        foreach (var item in _managed)
+        {
+            item.CropTitlebar = _viewMode != "detail"
+                && (IsChromiumProcess(item.ProcessName)
+                    || item.ClassName.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase)
+                    || WindowManager.IsSelfDrawnQtClassName(item.ClassName)
+                    || WindowManager.IsConsoleShellClass(item.ClassName));
+        }
+        if (_backdropHandle == IntPtr.Zero || _view.ActualWidth < 10 || _view.ActualHeight < 10)
+        {
+            return;
+        }
+        if (!Native.GetWindowRect(_backdropHandle, out var backdropRect) || backdropRect.Width <= 0 || backdropRect.Height <= 0)
+        {
+            return;
+        }
+        var scaleX = backdropRect.Width / _view.ActualWidth;
+        var scaleY = backdropRect.Height / _view.ActualHeight;
+        var columns = DeskGeometry.ColumnRects(_view.ActualWidth, _view.ActualHeight, _state.ColumnSpans);
+        if (!_loggedFirstReposition && _managed.Count > 0)
+        {
+            _loggedFirstReposition = true;
+            AppLog.Write($"Reposition: view={_view.ActualWidth:0.##}x{_view.ActualHeight:0.##} backdrop={backdropRect.Width}x{backdropRect.Height} scale={scaleX:0.###},{scaleY:0.###} managed={_managed.Count} spans={string.Join("/", _state.ColumnSpans)} card0={columns.FirstOrDefault()}");
+        }
+
+        if (_viewMode == "detail")
+        {
+            var detailManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
+            if (detailManaged is not null)
+            {
+                detailManaged.CropTitlebar = false;
+                detailManaged.ClipToCard = false;
+                if (Native.IsZoomed(detailManaged.Handle))
+                {
+                    Native.ShowWindow(detailManaged.Handle, Native.SW_RESTORE);
+                    detailManaged.IsMinimized = false;
+                }
+                _windows.Position(detailManaged, backdropRect);
+            }
+            _cornerMask?.ClearMasks();
+            return;
+        }
+
+        if (_viewMode == "focus")
+        {
+            var focusManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
+            if (focusManaged is null || focusManaged.IsMinimized || columns.Length == 0)
+            {
+                return;
+            }
+            PositionManaged(focusManaged, DeskGeometry.BodyRect(columns[0], !focusManaged.CustomChrome), backdropRect, scaleX, scaleY);
+            UpdateCornerMasks();
+            return;
+        }
+
+        var indices = _state.VisibleCardIndices ?? Array.Empty<int>();
+        for (var columnIndex = 0; columnIndex < columns.Length && columnIndex < indices.Length; columnIndex++)
+        {
+            var cardIndex = indices[columnIndex];
+            var managed = _managed.FirstOrDefault(item => item.SlotIndex == cardIndex && _windows.IsAlive(item));
+            if (managed is null || managed.IsMinimized)
+            {
+                continue;
+            }
+            PositionManaged(managed, DeskGeometry.BodyRect(columns[columnIndex], !managed.CustomChrome), backdropRect, scaleX, scaleY);
+        }
+        UpdateCornerMasks();
+    }
+
+    private void PositionManaged(ManagedWindow managed, Rect body, Native.RECT backdropRect, double scaleX, double scaleY)
+    {
+        if (managed.CustomChrome)
+        {
+            var cardDip = new Rect(
+                body.Left - DeskGeometry.WindowInset,
+                body.Top - DeskGeometry.CardHeaderHeight,
+                body.Width + DeskGeometry.WindowInset * 2,
+                body.Height + DeskGeometry.CardHeaderHeight + DeskGeometry.WindowInset);
+            managed.ClipToCard = true;
+            var innerRadius = DeskGeometry.CardRadius - DeskGeometry.WindowInset;
+            managed.ClipRect = new Native.RECT
+            {
+                Left = backdropRect.Left + (int)Math.Round(body.Left * scaleX),
+                Top = backdropRect.Top + (int)Math.Round(cardDip.Top * scaleY),
+                Right = backdropRect.Left + (int)Math.Round(body.Right * scaleX),
+                Bottom = backdropRect.Top + (int)Math.Round(body.Bottom * scaleY),
+            };
+            managed.ClipRadius = (int)Math.Round(innerRadius * scaleX);
+        }
+        else
+        {
+            // Native windows (PowerShell, Notepad, etc.) live inside the full card body.
+            // Apply the same rounded clipping so switching apps within the card never
+            // leaves unclipped corners or a stale mask.
+            managed.ClipToCard = true;
+            managed.ClipRect = new Native.RECT
+            {
+                Left = backdropRect.Left + (int)Math.Round(body.Left * scaleX),
+                Top = backdropRect.Top + (int)Math.Round(body.Top * scaleY),
+                Right = backdropRect.Left + (int)Math.Round(body.Right * scaleX),
+                Bottom = backdropRect.Top + (int)Math.Round(body.Bottom * scaleY),
+            };
+            managed.ClipRadius = (int)Math.Round((DeskGeometry.CardRadius - DeskGeometry.WindowInset) * scaleX);
+        }
+        if (Native.IsZoomed(managed.Handle))
+        {
+            Native.ShowWindow(managed.Handle, Native.SW_RESTORE);
+            managed.IsMinimized = false;
+        }
+        var left = backdropRect.Left + (int)Math.Round(body.Left * scaleX);
+        var top = backdropRect.Top + (int)Math.Round(body.Top * scaleY);
+        var target = new Native.RECT
+        {
+            Left = left,
+            Top = top,
+            Right = left + (int)Math.Round(body.Width * scaleX),
+            Bottom = top + (int)Math.Round(body.Height * scaleY),
+        };
+        _windows.Position(managed, target);
+        Native.RECT actual;
+        var hasActual = managed.CustomChrome
+            ? _windows.TryGetClientScreenRect(managed.Handle, out actual)
+            : Native.GetWindowRect(managed.Handle, out actual);
+        var actualTop = actual.Top;
+        if (managed.CropTitlebar)
+        {
+            var dpi = Native.GetDpiForWindow(managed.Handle);
+            var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+            actualTop += (int)Math.Round(42 * scale);
+        }
+        if (hasActual && !managed.IsSizeConstrained
+            && (Math.Abs(actual.Left - target.Left) > 3
+                || Math.Abs(actualTop - target.Top) > 3
+                || Math.Abs(actual.Right - target.Right) > 3
+                || Math.Abs(actual.Bottom - target.Bottom) > 3))
+        {
+            var now = DateTime.UtcNow;
+            var lastAttempt = _fullscreenExitLastAttempt.TryGetValue(managed.Handle, out var last) ? last : DateTime.MinValue;
+            if ((!_fullscreenExitAttempts.TryGetValue(managed.Handle, out var attempts) || attempts < 2)
+                && (now - lastAttempt).TotalMilliseconds > 1500)
+            {
+                _fullscreenExitAttempts[managed.Handle] = attempts + 1;
+                _fullscreenExitLastAttempt[managed.Handle] = now;
+                Native.PostMessage(managed.Handle, 0x0100, (IntPtr)0x7A, IntPtr.Zero);
+                Native.PostMessage(managed.Handle, 0x0101, (IntPtr)0x7A, IntPtr.Zero);
+                AppLog.Write($"Native fullscreen detected -> F11 exit requested hwnd=0x{managed.Handle.ToInt64():X}");
+                EnsureRepositionRetryTimer();
+            }
+        }
+        else
+        {
+            _fullscreenExitAttempts.Remove(managed.Handle);
+            _fullscreenExitLastAttempt.Remove(managed.Handle);
+        }
+    }
+
+    private void UpdateCornerMasks()
+    {
+        _cornerMask ??= new CardCornerMaskWindow();
+        if (_viewMode == "detail" || _backdropHandle == IntPtr.Zero
+            || !Native.GetWindowRect(_backdropHandle, out var backdrop)
+            || backdrop.Width <= 0 || backdrop.Height <= 0)
+        {
+            _cornerMask.ClearMasks();
+            return;
+        }
+        var scaleY = backdrop.Height / _view.ActualHeight;
+        var columns = DeskGeometry.ColumnRects(_view.ActualWidth, _view.ActualHeight, _state.ColumnSpans);
+        var indices = _state.VisibleCardIndices ?? Array.Empty<int>();
+        var masks = new List<(Rect Card, double ContentBottom)>();
+        for (var columnIndex = 0; columnIndex < columns.Length && columnIndex < indices.Length; columnIndex++)
+        {
+            var managed = _managed.FirstOrDefault(item => item.SlotIndex == indices[columnIndex] && _windows.IsAlive(item));
+            if (managed is null || managed.IsMinimized)
+            {
+                continue;
+            }
+            var hasClient = managed.CustomChrome
+                ? _windows.TryGetClientScreenRect(managed.Handle, out var client)
+                : Native.GetWindowRect(managed.Handle, out client);
+            if (!hasClient)
+            {
+                continue;
+            }
+            var contentBottom = (client.Bottom - backdrop.Top) / scaleY;
+            var card = columns[columnIndex];
+            var innerTop = managed.CustomChrome ? card.Top + DeskGeometry.CardHeaderHeight : card.Top + DeskGeometry.WindowInset;
+            var inner = new Rect(
+                card.Left + DeskGeometry.WindowInset,
+                innerTop,
+                Math.Max(0, card.Width - DeskGeometry.WindowInset * 2),
+                Math.Max(0, contentBottom - innerTop));
+            masks.Add((inner, contentBottom));
+        }
+        _cornerMask.UpdateMasks(masks);
+    }
+
+    private static bool IsChromiumProcess(string processName)
+    {
+        var name = (processName ?? "").ToLowerInvariant();
+        return name.Contains("msedge") || name.Contains("chrome") || name.Contains("brave") || name.Contains("chromium");
+    }
+
+    private void EnsureRepositionRetryTimer()
+    {
+        if (_repositionRetryTimer is null)
+        {
+            _repositionRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _repositionRetryTimer.Tick += (_, _) =>
+            {
+                _repositionRetryTimer.Stop();
+                if (!_exiting)
+                {
+                    RepositionAll();
+                }
+            };
+        }
+        _repositionRetryTimer.Stop();
+        _repositionRetryTimer.Start();
+    }
+
+    private void EnforceManagedWindowState()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        if (_viewMode == "detail")
+        {
+            var detailManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
+            if (detailManaged is not null && Native.IsZoomed(detailManaged.Handle))
+            {
+                AppLog.Write("Detail native maximize intercepted -> desktop");
+                ExitToDesktop("three");
+            }
+            return;
+        }
+        var any = false;
+        foreach (var managed in _managed)
+        {
+            if (!_windows.IsAlive(managed) || !Native.IsZoomed(managed.Handle))
+            {
+                continue;
+            }
+            Native.ShowWindow(managed.Handle, Native.SW_RESTORE);
+            managed.IsMinimized = false;
+            any = true;
+        }
+        if (any)
+        {
+            RepositionAll();
+        }
+    }
+
+    private bool ShouldBlockManagedMouse(IntPtr root, int x, int y)
+    {
+        var managed = _managed.FirstOrDefault(item => item.Handle == root && _windows.IsAlive(item));
+        if (managed is null || !Native.GetWindowRect(root, out var rect))
+        {
+            return false;
+        }
+        var dpi = Native.GetDpiForWindow(root);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        if (y < rect.Top || y > rect.Top + 44 * scale)
+        {
+            return false;
+        }
+        const double buttonPadding = 6.0;
+        if (x >= rect.Right - (92 + buttonPadding) * scale && x <= rect.Right - (46 - buttonPadding) * scale)
+        {
+            AppLog.Write($"Mouse guard: blocked maximize button hwnd=0x{root.ToInt64():X} at {x},{y} rect={rect.Left},{rect.Top},{rect.Right},{rect.Bottom} dpi={dpi}");
+            return true;
+        }
+        var now = Environment.TickCount64;
+        var isDoubleClick = _lastMouseClickHwnd == root
+            && now - _lastMouseClickTime < 500
+            && Math.Abs(x - _lastMouseClickX) < 6 * scale
+            && Math.Abs(y - _lastMouseClickY) < 6 * scale;
+        if (isDoubleClick)
+        {
+            AppLog.Write($"Mouse guard: blocked titlebar double-click hwnd=0x{root.ToInt64():X} at {x},{y} dpi={dpi}");
+            _lastMouseClickHwnd = IntPtr.Zero;
+            _lastMouseClickTime = 0;
+            return true;
+        }
+        _lastMouseClickHwnd = root;
+        _lastMouseClickTime = now;
+        _lastMouseClickX = x;
+        _lastMouseClickY = y;
+        return false;
+    }
+
+    private void HookViewEvents()
+    {
+        _view.LayoutChanged += OnLayoutChanged;
+        _view.LayoutSettled += OnLayoutSettled;
+        _view.ModeRequested += ApplyMode;
+        _view.QuickActionRequested += FocusSlot;
+        _view.ResetRatiosRequested += ResetGrid;
+        _view.SettingsRequested += OpenSettings;
+        _view.WindowControlRequested += OnWindowControl;
+        _view.CardActivateRequested += OnCardActivate;
+        _view.SelectCardRequested += SelectCard;
+        _view.TrayMenuRequested += OpenTrayFlyout;
+        _view.PinnedTrayRequested += InvokeTrayItem;
+        _view.LayoutRequested += SetLayout;
+        _view.ReturnDesktopRequested += ReturnDesktop;
+        _view.WallpaperRequested += OpenWallpaperPicker;
+        _view.PageRequested += ChangePage;
+        _view.PageSelectedRequested += GoToPage;
+        _view.CardSwitchAppRequested += OnCardSwitchApp;
+        _view.CardAddRequested += OnCardAddRequested;
+        _view.MessagesRequested += OpenMessageCenter;
+        _view.RecentAppRequested += OpenRecentApp;
+        _view.AppCatalogRequested += OpenAppCatalog;
+    }
+
+    private void EnsureLayoutSpans()
+    {
+        var threeCount = Math.Min(3, _settings.Cards.Count);
+        if (_settings.ThreeSpans is null
+            || _settings.ThreeSpans.Length != threeCount
+            || _settings.ThreeSpans.Sum() != 12
+            || _settings.ThreeSpans.Any(span => span < DeskGeometry.MinCardSpan))
+        {
+            _settings.ThreeSpans = DeskGeometry.EvenSpans(threeCount);
+        }
+        var twoCount = Math.Min(2, _settings.Cards.Count);
+        if (_settings.TwoSpans is null
+            || _settings.TwoSpans.Length != twoCount
+            || _settings.TwoSpans.Sum() != 12
+            || _settings.TwoSpans.Any(span => span < DeskGeometry.MinCardSpan))
+        {
+            _settings.TwoSpans = DeskGeometry.EvenSpans(twoCount);
+        }
+    }
+
+    private void ResetLayoutSpansForCardCount()
+    {
+        _settings.ThreeSpans = DeskGeometry.EvenSpans(Math.Min(3, _settings.Cards.Count));
+        _settings.TwoSpans = DeskGeometry.EvenSpans(Math.Min(2, _settings.Cards.Count));
+    }
+
+    private int[] ComputeVisibleIndices()
+    {
+        var count = _settings.Cards.Count;
+        if (count == 0)
+        {
+            return Array.Empty<int>();
+        }
+        var pageCount = Math.Max(1, (count + 2) / 3);
+        var currentPage = Math.Clamp(_settings.CurrentPage, 0, pageCount - 1);
+        var pageBase = currentPage * 3;
+        var pageIndices = Enumerable.Range(pageBase, Math.Min(3, count - pageBase))
+            .Where(i => !string.IsNullOrEmpty(_settings.Cards[i].AppKey))
+            .ToArray();
+        if (pageIndices.Length == 0)
+        {
+            return new[] { pageBase };
+        }
+        if (_viewMode != "desktop")
+        {
+            if (_selectedCardIndex >= 0 && _selectedCardIndex < count
+                && !string.IsNullOrEmpty(_settings.Cards[_selectedCardIndex].AppKey))
+            {
+                return new[] { _selectedCardIndex };
+            }
+            return new[] { pageIndices[0] };
+        }
+        var requested = _settings.Layout == "one" ? 1 : _settings.Layout == "two" ? 2 : 3;
+        var visibleCount = Math.Min(requested, pageIndices.Length);
+        if (visibleCount >= pageIndices.Length)
+        {
+            return pageIndices;
+        }
+        var localSelected = Array.FindIndex(pageIndices, i => i == _selectedCardIndex);
+        if (localSelected < 0)
+        {
+            localSelected = 0;
+        }
+        var start = _settings.Layout == "one"
+            ? localSelected
+            : Math.Clamp(localSelected - (visibleCount - 1) / 2, 0, pageIndices.Length - visibleCount);
+        return pageIndices.Skip(start).Take(visibleCount).ToArray();
+    }
+
+    private void UpdateVisibleLayout(bool applyVisibility)
+    {
+        if (_viewMode != "focus" && _viewMode != "detail")
+        {
+            _viewMode = "desktop";
+        }
+        _state.ViewMode = _viewMode;
+        _state.CurrentLayout = _settings.Layout;
+        var pageCount = Math.Max(1, (_settings.Cards.Count + 2) / 3);
+        _settings.CurrentPage = Math.Clamp(_settings.CurrentPage, 0, pageCount - 1);
+        _state.CurrentPage = _settings.CurrentPage;
+        _state.PageCount = pageCount;
+        var pageBase = _settings.CurrentPage * 3;
+        _state.PageCardIndices = Enumerable.Range(pageBase, Math.Min(3, _settings.Cards.Count - pageBase))
+            .Where(i => !string.IsNullOrEmpty(_settings.Cards[i].AppKey))
+            .ToArray();
+        EnsureLayoutSpans();
+        var indices = ComputeVisibleIndices();
+        _state.VisibleCardIndices = indices;
+        _state.SelectedCardIndex = _selectedCardIndex;
+        _state.ColumnSpans = _viewMode != "desktop"
+            ? new[] { 12 }
+            : indices.Length <= 1
+                ? new[] { 12 }
+                : indices.Length == 2
+                    ? _settings.TwoSpans.Take(2).ToArray()
+                    : _settings.ThreeSpans.Take(3).ToArray();
+        _state.QuickActions = BuildQuickActions();
+        if (applyVisibility)
+        {
+            ApplyViewVisibility();
+        }
+    }
+
+    private void ApplyViewVisibility()
+    {
+        var visibleHandles = new HashSet<IntPtr>();
+        if (_viewMode == "focus" || _viewMode == "detail")
+        {
+            var selected = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex);
+            if (selected is not null)
+            {
+                visibleHandles.Add(selected.Handle);
+            }
+        }
+        else
+        {
+            foreach (var cardIndex in _state.VisibleCardIndices ?? Array.Empty<int>())
+            {
+                var managed = _managed.FirstOrDefault(item => item.SlotIndex == cardIndex);
+                if (managed is not null)
+                {
+                    visibleHandles.Add(managed.Handle);
+                }
+            }
+        }
+
+        foreach (var managed in _managed.ToList())
+        {
+            if (!_windows.IsAlive(managed))
+            {
+                continue;
+            }
+            if (visibleHandles.Contains(managed.Handle))
+            {
+                if (_viewHidden.Remove(managed.Handle))
+                {
+                    _windows.Unpark(managed);
+                }
+            }
+            else if (!Native.IsIconic(managed.Handle))
+            {
+                _windows.ParkOffscreen(managed);
+                _viewHidden.Add(managed.Handle);
+                managed.IsMinimized = true;
+            }
+        }
+    }
+
+    private void SetDetailChrome(bool detail)
+    {
+        if (_backdropHandle == IntPtr.Zero)
+        {
+            return;
+        }
+        if (detail)
+        {
+            if (!Native.GetWindowRect(_backdropHandle, out var rect) || rect.Width <= 0 || rect.Height <= 0)
+            {
+                return;
+            }
+            var scaleX = rect.Width / Math.Max(1.0, _view.ActualWidth);
+            var scaleY = rect.Height / Math.Max(1.0, _view.ActualHeight);
+            var overlayRects = _view.GetDetailOverlayRects();
+            var combined = Native.CreateRectRgn(0, 0, 0, 0);
+            foreach (var overlay in overlayRects)
+            {
+                var left = Math.Max(0, (int)Math.Floor(overlay.Left * scaleX) - 2);
+                var top = Math.Max(0, (int)Math.Floor(overlay.Top * scaleY) - 2);
+                var right = Math.Min(rect.Width, (int)Math.Ceiling(overlay.Right * scaleX) + 2);
+                var bottom = Math.Min(rect.Height, (int)Math.Ceiling(overlay.Bottom * scaleY) + 2);
+                var part = Native.CreateRectRgn(left, top, right, bottom);
+                var next = Native.CreateRectRgn(0, 0, 0, 0);
+                Native.CombineRgn(next, combined, part, Native.RGN_OR);
+                Native.DeleteObject(combined);
+                Native.DeleteObject(part);
+                combined = next;
+            }
+            if (Native.SetWindowRgn(_backdropHandle, combined, true) == 0)
+            {
+                Native.DeleteObject(combined);
+            }
+            Native.SetWindowPos(
+                _backdropHandle,
+                Native.HWND_TOPMOST,
+                0, 0, 0, 0,
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+            AppLog.Write("Detail chrome: overlay on");
+            _detailTopShield ??= new DetailTopShieldWindow
+            {
+                Clicked = () =>
+                {
+                    if (_viewMode == "detail")
+                    {
+                        ExitToDesktop("three");
+                    }
+                },
+            };
+            _detailTopShield.Show();
+            _detailTopShield.Topmost = true;
+            _detailChromeActive = true;
+        }
+        else
+        {
+            if (!_detailChromeActive)
+            {
+                return;
+            }
+            _detailChromeActive = false;
+            _detailTopShield?.Hide();
+            Native.SetWindowRgn(_backdropHandle, IntPtr.Zero, true);
+            Native.SetWindowPos(
+                _backdropHandle,
+                Native.HWND_BOTTOM,
+                0, 0, 0, 0,
+                Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+            AppLog.Write("Detail chrome: overlay off");
+        }
+    }
+
+    private void EnterFocus(int cardIndex)
+    {
+        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        {
+            return;
+        }
+        if (_viewMode == "detail")
+        {
+            return;
+        }
+        _selectedCardIndex = Math.Clamp(cardIndex, 0, _settings.Cards.Count - 1);
+        TouchRecentApp(_settings.Cards[_selectedCardIndex].AppKey);
+        _viewMode = "focus";
+        UpdateVisibleLayout(applyVisibility: true);
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex);
+        if (managed is not null && _windows.IsAlive(managed))
+        {
+            if (Native.IsIconic(managed.Handle) || !Native.IsWindowVisible(managed.Handle))
+            {
+                Native.ShowWindow(managed.Handle, Native.SW_RESTORE);
+                managed.IsMinimized = false;
+            }
+            _windows.Activate(managed);
+        }
+        BuildSlots();
+        RepositionAll();
+        SetBottomStatus("卡片聚焦 · 点击标题返回三屏卡片", 8000);
+        _view.InvalidateVisual();
+    }
+
+    private void EnterDetail(int cardIndex)
+    {
+        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        {
+            return;
+        }
+        _selectedCardIndex = Math.Clamp(cardIndex, 0, _settings.Cards.Count - 1);
+        TouchRecentApp(_settings.Cards[_selectedCardIndex].AppKey);
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
+        if (managed is null)
+        {
+            SetBottomStatus("应用尚未启动，无法进入详情");
+            return;
+        }
+        _viewMode = "detail";
+        UpdateVisibleLayout(applyVisibility: false);
+        if (Native.IsIconic(managed.Handle) || !Native.IsWindowVisible(managed.Handle))
+        {
+            Native.ShowWindow(managed.Handle, Native.SW_RESTORE);
+            managed.IsMinimized = false;
+        }
+        ApplyViewVisibility();
+        BuildSlots();
+        RepositionAll();
+        SetDetailChrome(true);
+        _windows.Activate(managed);
+        Native.SetForegroundWindow(managed.Handle);
+        SetBottomStatus("应用详情 · 返回桌面恢复三分屏", 8000);
+        _view.InvalidateVisual();
+    }
+
+    private void ExitToDesktop(string layout)
+    {
+        if (layout != "three" && layout != "two" && layout != "one")
+        {
+            layout = "three";
+        }
+        SetDetailChrome(false);
+        _settings.Layout = layout;
+        _viewMode = "desktop";
+        UpdateVisibleLayout(applyVisibility: true);
+        SettingsStore.Save(_settings);
+        BuildSlots();
+        RepositionAll();
+        SetBottomStatus(layout == "three" ? "已返回三分屏桌面" : "已切换分屏布局");
+        _view.InvalidateVisual();
+    }
+
+    private void SetLayout(string layout)
+    {
+        if (layout != "three" && layout != "two" && layout != "one")
+        {
+            return;
+        }
+        if (_viewMode != "desktop")
+        {
+            ExitToDesktop(layout);
+            return;
+        }
+        _settings.Layout = layout;
+        SettingsStore.Save(_settings);
+        UpdateVisibleLayout(applyVisibility: true);
+        BuildSlots();
+        RepositionAll();
+        SetBottomStatus(layout == "three" ? "三分屏布局" : layout == "two" ? "两分屏布局" : "单卡一屏布局");
+        _view.InvalidateVisual();
+    }
+
+    private void ReturnDesktop()
+    {
+        ExitToDesktop("three");
+    }
+
+    private void CycleLayout()
+    {
+        var next = _settings.Layout == "three" ? "two" : _settings.Layout == "two" ? "one" : "three";
+        // The user explicitly cycled the layout; keep their selected card as the
+        // layout anchor until they actually move to another foreground window.
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(8);
+        SetLayout(next);
+    }
+
+    private void ChangePage(int delta)
+    {
+        if (_viewMode == "detail") return;
+        var pageCount = Math.Max(1, _settings.Cards.Count / 3);
+        var step = delta >= 0 ? 1 : -1;
+        var next = ((Math.Clamp(_settings.CurrentPage, 0, pageCount - 1) + step) % pageCount + pageCount) % pageCount;
+        GoToPage(next);
+    }
+
+    private void GoToPage(int next)
+    {
+        if (_viewMode == "detail") return;
+        var pageCount = Math.Max(1, _settings.Cards.Count / 3);
+        if (next < 0 || next >= pageCount || next == _settings.CurrentPage && _viewMode == "desktop") return;
+        _settings.CurrentPage = next;
+        _viewMode = "desktop";
+        SetDetailChrome(false);
+        var baseIndex = next * 3;
+        var selected = baseIndex;
+        var found = false;
+        for (var i = 0; i < 3 && baseIndex + i < _settings.Cards.Count; i++)
+        {
+            if (!string.IsNullOrEmpty(_settings.Cards[baseIndex + i].AppKey))
+            {
+                selected = baseIndex + i;
+                found = true;
+                break;
+            }
+        }
+        _selectedCardIndex = selected;
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _selectionOverrideForeground = Native.GetForegroundWindow();
+        UpdateVisibleLayout(applyVisibility: true);
+        SettingsStore.Save(_settings);
+        BuildSlots();
+        RepositionAll();
+        if (!found)
+        {
+            // Empty new screen becomes visible for its first placement.
+        }
+        else
+        {
+            var active = _managed.FirstOrDefault(item => item.SlotIndex == selected && _windows.IsAlive(item));
+            if (active is not null) _windows.Activate(active);
+        }
+        var label = next < 4 ? new[] { "屏幕一", "屏幕二", "屏幕三", "屏幕四" }[next] : $"屏幕{next + 1}";
+        SetBottomStatus($"{label}（{next + 1}/{pageCount}）");
+        AppLog.Write($"Page: {label} index={next} pageCount={pageCount} selected={_selectedCardIndex} cards=[{CardsSummary()}]");
+        _view.InvalidateVisual();
+    }
+    private void AddCardToWorkspace(string appKey)
+    {
+        // Legacy automation entry; UI add/recent flows use the same capacity policy.
+        PlaceNewApp(appKey, fromButton: true,
+            sourceSlot: Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1)),
+            highlightedForPlacement: _selectedCardIndex, origin: "addcard-command");
+    }
+
+    private int FindHomeCard(string appKey)
+    {
+        for (var i = 0; i < _settings.Cards.Count; i++)
+        {
+            if (_settings.Cards[i].HasBoundApp(appKey)) return i;
+        }
+        return -1;
+    }
+
+    private string CardsSummary()
+    {
+        return string.Join(" | ", _settings.Cards.Select((card, index) =>
+            $"C{index + 1}[" + string.Join(",", card.BoundApps ?? new List<string>()) + "]=>" + card.AppKey));
+    }
+
+    private bool PlaceNewApp(string appKey, bool fromButton, int sourceSlot, int highlightedForPlacement, string origin)
+    {
+        if (_modeSwitching || _exiting)
+        {
+            SetBottomStatus("正在切换应用，请稍后再试");
+            return false;
+        }
+        var targetApp = AppCatalog.Get(appKey);
+        if (targetApp is null) return false;
+        var normalized = CanonicalAppKey(appKey);
+
+        // An application already bound to a card is never added again or moved:
+        // dispatch it to the top of its fixed home card instead.
+        var existingHome = FindHomeCard(normalized);
+        if (existingHome >= 0)
+        {
+            AppLog.Write($"PlaceApp: key={normalized} already-bound-home={existingHome} origin={origin} -> dispatch");
+            ActivateBoundApp(existingHome, normalized, fromRecent: false);
+            return true;
+        }
+
+        var page = Math.Clamp(_settings.CurrentPage, 0, Math.Max(0, _settings.Cards.Count / 3 - 1));
+        _settings.CurrentPage = page;
+        var highlighted = Math.Clamp(highlightedForPlacement, 0, Math.Max(0, _settings.Cards.Count - 1));
+        int? buttonSlot = fromButton && sourceSlot >= 0 && sourceSlot < _settings.Cards.Count ? sourceSlot : null;
+        var decision = CardPlacementPlanner.Plan(_settings.Cards, page, highlighted, buttonSlot);
+        if (decision is null)
+        {
+            SetBottomStatus("所有屏幕的卡片已满（每卡最多 3 个应用）", 5000);
+            AppLog.Write($"PlaceApp: key={normalized} origin={origin} highlighted={highlighted} button={buttonSlot?.ToString() ?? "-"} rejected=full pages={_settings.Cards.Count / 3}");
+            return false;
+        }
+        if (decision.NeedsNewPage)
+        {
+            for (var i = 0; i < CardPlacementPlanner.CardsPerPage; i++)
+            {
+                _settings.Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0, BoundApps = new List<string>() });
+            }
+        }
+        while (_settings.Cards.Count <= decision.Slot)
+        {
+            _settings.Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0, BoundApps = new List<string>() });
+        }
+        if (!_settings.Cards[decision.Slot].TryAddBoundApp(normalized, CardPlacementPlanner.AppsPerCard))
+        {
+            AppLog.Write($"PlaceApp: failed bind key={normalized} slot={decision.Slot} count={_settings.Cards[decision.Slot].BoundCount()}");
+            SetBottomStatus("该卡片暂时无法添加应用");
+            return false;
+        }
+
+        _selectedCardIndex = decision.Slot;
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _selectionOverrideForeground = Native.GetForegroundWindow();
+        _settings.CurrentPage = decision.Page;
+        SetDetailChrome(false);
+        _viewMode = "desktop";
+        MarkCustom();
+        EnsureLayoutSpans();
+        TouchRecentApp(normalized);
+        UpdateVisibleLayout(applyVisibility: false);
+        SettingsStore.Save(_settings);
+        _view.InvalidateVisual();
+        AppLog.Write($"PlaceApp: key={normalized} origin={origin} highlighted={highlighted} button={buttonSlot?.ToString() ?? "-"} -> slot={decision.Slot} page={decision.Page} count={_settings.Cards[decision.Slot].BoundCount()} reason={decision.Reason} needsNewPage={decision.NeedsNewPage} pages={decision.PageCountAfter} cards=[{CardsSummary()}]");
+        _ = ApplyConfigurationAsync("正在打开应用…", "应用已打开", activateSelected: true);
+        return true;
+    }
+
+    private void ActivateBoundApp(int homeSlot, string appKey, bool fromRecent)
+    {
+        if (homeSlot < 0 || homeSlot >= _settings.Cards.Count) return;
+        var card = _settings.Cards[homeSlot];
+        if (!card.HasBoundApp(appKey)) return;
+        var normalized = card.BoundApps!.First(item => string.Equals(item, appKey, StringComparison.OrdinalIgnoreCase));
+        var topChanged = !string.Equals(card.AppKey, normalized, StringComparison.OrdinalIgnoreCase);
+        if (topChanged)
+        {
+            if (_modeSwitching || _exiting)
+            {
+                SetBottomStatus("正在切换应用，请稍后再试");
+                return;
+            }
+            if (_viewMode == "detail") ExitToDesktop("three");
+            card.ActivateBoundApp(normalized);
+            _selectedCardIndex = homeSlot;
+            _settings.CurrentPage = homeSlot / 3;
+            _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+            _selectionOverrideForeground = Native.GetForegroundWindow();
+            TouchRecentApp(normalized);
+            UpdateVisibleLayout(applyVisibility: false);
+            SettingsStore.Save(_settings);
+            _view.InvalidateVisual();
+            AppLog.Write($"BoundActivate: key={normalized} homeSlot={homeSlot} topChanged=true selected={_selectedCardIndex} page={_settings.CurrentPage} view={_viewMode} cards=[{CardsSummary()}]");
+            _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true);
+            return;
+        }
+
+        if (fromRecent && _viewMode != "detail" && _selectedCardIndex == homeSlot && _settings.CurrentPage == homeSlot / 3)
+        {
+            // Re-clicking the recent icon of the already-active/top app keeps the
+            // existing zoom behavior; it never changes card ownership.
+            _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+            EnterFocus(homeSlot);
+            return;
+        }
+        if (_viewMode == "detail") ExitToDesktop("three");
+        _selectedCardIndex = homeSlot;
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _selectionOverrideForeground = Native.GetForegroundWindow();
+        AppLog.Write($"BoundActivate: key={normalized} homeSlot={homeSlot} topChanged=false action=select cards=[{CardsSummary()}]");
+        SelectCard(homeSlot);
+    }
+
+    private void OpenWallpaperPicker()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        OpenSettings();
+    }
+
+    private void ApplyWallpaper(string? path)
+    {
+        _settings.WallpaperPath = path ?? "";
+        SettingsStore.Save(_settings);
+        _view.SetWallpaper(_settings.WallpaperPath);
+        SetBottomStatus(string.IsNullOrWhiteSpace(_settings.WallpaperPath) ? "已清除壁纸" : "壁纸已更新");
+        AppLog.Write("Wallpaper: " + _settings.WallpaperPath);
+        _view.InvalidateVisual();
+    }
+
+    private async Task ApplyOnlineWallpaperAsync(string provider)
+    {
+        SetBottomStatus("正在下载壁纸…", 30000);
+        try
+        {
+            var path = await WallpaperProviderService.DownloadRandomAsync(provider);
+            ApplyWallpaper(path);
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Online wallpaper error: " + error.Message);
+            SetBottomStatus("壁纸下载失败：" + error.Message, 8000);
+        }
+    }
+
+    private void AddMessage(string source, string text)
+    {
+        text = (text ?? "").Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+        var message = new DeskMessage
+        {
+            Time = DateTime.Now,
+            Source = string.IsNullOrWhiteSpace(source) ? "应用" : source.Trim(),
+            Text = text,
+        };
+        _messages.Insert(0, message);
+        if (_messages.Count > 100)
+        {
+            _messages.RemoveAt(_messages.Count - 1);
+        }
+        _unreadMessages++;
+        _state.MessageCount = _messages.Count;
+        _state.UnreadMessages = _unreadMessages;
+        _state.LatestMessage = text;
+        _state.BottomStatus = "";
+        _bottomStatusUntil = DateTime.MinValue;
+        _view.InvalidateVisual();
+        AppLog.Write($"Message: {message.Source} | {text}");
+        EnqueueMessageToast(message);
+    }
+
+    private void EnqueueMessageToast(DeskMessage message)
+    {
+        _messageQueue.Enqueue(message);
+        if (_messageToastWindow is null)
+        {
+            ShowNextMessageToast();
+        }
+    }
+
+    private void ShowNextMessageToast()
+    {
+        if (_exiting || _messageToastWindow is not null || _messageQueue.Count == 0)
+        {
+            return;
+        }
+        var message = _messageQueue.Dequeue();
+        var window = new MessageToastWindow(message);
+        _messageToastWindow = window;
+        window.Closed += (_, _) =>
+        {
+            _messageToastWindow = null;
+            ShowNextMessageToast();
+        };
+        window.Show();
+    }
+
+    private void OpenMessageCenter()
+    {
+        if (_messageCenterWindow is not null)
+        {
+            _messageCenterWindow.Activate();
+            return;
+        }
+        _unreadMessages = 0;
+        _state.UnreadMessages = 0;
+        _view.InvalidateVisual();
+        var window = new MessageCenterWindow(() => _messages.ToList(), ClearMessages);
+        _messageCenterWindow = window;
+        window.Closed += (_, _) => _messageCenterWindow = null;
+        window.Show();
+    }
+
+    private void ClearMessages()
+    {
+        _messages.Clear();
+        _unreadMessages = 0;
+        _state.MessageCount = 0;
+        _state.UnreadMessages = 0;
+        _state.LatestMessage = "";
+        _view.InvalidateVisual();
+    }
+
+    private void TouchRecentApp(string key)
+    {
+        if (AppCatalog.Get(key) is null)
+        {
+            return;
+        }
+        _recentAppKeys.Remove(key);
+        _recentAppKeys.Insert(0, key);
+        if (_recentAppKeys.Count > 30)
+        {
+            _recentAppKeys.RemoveRange(30, _recentAppKeys.Count - 30);
+        }
+        RefreshRecentApps();
+    }
+
+    private void RefreshRecentApps()
+    {
+        var candidates = _windows.GetCandidates(includeMinimized: true);
+        var openKeys = new HashSet<string>();
+        foreach (var target in AppCatalog.GetAllTargets())
+        {
+            if (ApplicationWindowResolver.FindBest(target, candidates, Array.Empty<IntPtr>()) != IntPtr.Zero)
+            {
+                openKeys.Add(target.Key);
+            }
+        }
+        foreach (var managed in _managed)
+        {
+            if (managed.SlotIndex >= 0 && managed.SlotIndex < _settings.Cards.Count)
+            {
+                var key = _settings.Cards[managed.SlotIndex].AppKey;
+                if (!string.IsNullOrEmpty(key))
+                {
+                    openKeys.Add(key);
+                }
+            }
+        }
+        foreach (var card in _settings.Cards)
+        {
+            foreach (var key in card.BoundApps ?? new List<string>())
+            {
+                if (!string.IsNullOrWhiteSpace(key)) openKeys.Add(key);
+            }
+        }
+        var items = new List<RecentAppItem>();
+        // Fixed slots are always present and never move when apps are selected or opened.
+        // The catalog button is drawn separately first; these are the first two dock icons.
+        var fixedKeys = new[] { "dsh", "edge" };
+        var seenSemantic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in fixedKeys)
+        {
+            AddRecentItem(items, key, isFixed: true, seenSemantic);
+        }
+        // Non-fixed apps use a stable sort key (semantic bucket, then AppKey), NOT
+        // enumeration order or click recency, so the dock never reshuffles every tick.
+        var extras = new List<(string Key, string Semantic)>();
+        foreach (var key in openKeys)
+        {
+            if (fixedKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var target = AppCatalog.Get(key);
+            if (target is null) continue;
+            var semantic = SemanticBucket(target);
+            if (!seenSemantic.Contains(semantic))
+            {
+                extras.Add((key, semantic));
+            }
+        }
+        foreach (var entry in extras.OrderBy(e => SemanticRank(e.Semantic)).ThenBy(e => e.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            AddRecentItem(items, entry.Key, seenSemantic: seenSemantic);
+        }
+        var activeKey = _selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
+            ? _settings.Cards[_selectedCardIndex].AppKey
+            : "";
+        foreach (var item in items)
+        {
+            item.IsActive = !string.IsNullOrEmpty(activeKey)
+                && string.Equals(item.Key, activeKey, StringComparison.OrdinalIgnoreCase);
+        }
+        _state.RecentApps = items.Take(10).ToList();
+    }
+
+    private static string SemanticBucket(ModeTarget target)
+    {
+        var semantic = target.ProcessPatterns.FirstOrDefault() ?? target.Key;
+        if (semantic.Contains("msedge", StringComparison.OrdinalIgnoreCase)) return "edge";
+        if (semantic.Contains("deepseek", StringComparison.OrdinalIgnoreCase)) return "dsh";
+        if (semantic.Contains("clash", StringComparison.OrdinalIgnoreCase) || semantic.Contains("verge", StringComparison.OrdinalIgnoreCase)) return "clash";
+        if (semantic.Contains("explorer", StringComparison.OrdinalIgnoreCase)) return "explorer";
+        if (semantic.Contains("code", StringComparison.OrdinalIgnoreCase)) return "code";
+        if (semantic.Contains("notepad", StringComparison.OrdinalIgnoreCase)) return "notepad";
+        if (semantic.Contains("powershell", StringComparison.OrdinalIgnoreCase) || semantic.Contains("cmd", StringComparison.OrdinalIgnoreCase)) return "terminal";
+        return semantic.ToLowerInvariant();
+    }
+
+    private static int SemanticRank(string semantic) => semantic switch
+    {
+        "clash" => 0,
+        "explorer" => 1,
+        "terminal" => 2,
+        "code" => 3,
+        "notepad" => 4,
+        _ => 10,
+    };
+
+    private static void AddRecentItem(List<RecentAppItem> items, string key, bool isFixed = false, HashSet<string>? seenSemantic = null)
+    {
+        var target = AppCatalog.Get(key);
+        if (target is null)
+        {
+            return;
+        }
+        var visual = AppVisuals.Describe(target.ProcessPatterns.FirstOrDefault() ?? "", "");
+        if (seenSemantic is not null)
+        {
+            var semantic = SemanticBucket(target);
+            if (!seenSemantic.Add(semantic))
+            {
+                return;
+            }
+        }
+        items.Add(new RecentAppItem
+        {
+            Key = target.Key,
+            Title = target.Label,
+            Icon = target.Icon,
+            Accent = visual.Accent,
+            IsFixed = isFixed,
+        });
+    }
+
+    private void OpenRecentApp(string key)
+    {
+        var target = AppCatalog.Get(key);
+        if (target is null)
+        {
+            return;
+        }
+        AppLog.Write($"RecentApp: key={key} selected={_selectedCardIndex} view={_viewMode} page={_settings.CurrentPage} cards=[{CardsSummary()}]");
+        var homeIndex = FindHomeCard(key);
+        if (homeIndex >= 0)
+        {
+            AppLog.Write($"RecentApp: key={key} homeSlot={homeIndex} action=dispatch");
+            ActivateBoundApp(homeIndex, key, fromRecent: true);
+            return;
+        }
+        // Opening a running/fixed application that has no card yet follows the
+        // capacity policy in the highlighted card context of the current screen.
+        AppLog.Write($"RecentApp: key={key} homeSlot=-1 action=place-from-recent highlighted={_selectedCardIndex} page={_settings.CurrentPage}");
+        PlaceNewApp(key, fromButton: false, sourceSlot: -1, highlightedForPlacement: _selectedCardIndex, origin: "recent");
+    }
+    private void OpenAppCatalog()
+    {
+        if (_appCatalogWindow is not null)
+        {
+            _appCatalogWindow.Activate();
+            return;
+        }
+        var apps = InstalledAppService.GetAll();
+        var window = new AppCatalogWindow(apps, app =>
+        {
+            AppLog.Write("AppCatalog: " + app.Name + " | " + app.AppId);
+            try
+            {
+                InstalledAppService.Launch(app);
+            }
+            catch (Exception error)
+            {
+                AppLog.Write("AppCatalog launch error: " + error.Message);
+            }
+        });
+        _appCatalogWindow = window;
+        window.Closed += (_, _) => _appCatalogWindow = null;
+        window.Show();
+    }
+
+    private void MonitorAppMessages()
+    {
+        if ((DateTime.UtcNow - _lastTitleMonitorUtc).TotalSeconds < 2)
+        {
+            return;
+        }
+        _lastTitleMonitorUtc = DateTime.UtcNow;
+        var candidates = _windows.GetCandidates(includeMinimized: false);
+        var alive = new HashSet<IntPtr>();
+        foreach (var candidate in candidates)
+        {
+            var process = (candidate.ProcessName ?? "").ToLowerInvariant();
+            var isWechat = process.Contains("wechat") || process.Contains("weixin");
+            var isQq = process == "qq" || process == "qqnt";
+            if (!isWechat && !isQq)
+            {
+                continue;
+            }
+            alive.Add(candidate.Handle);
+            if (_lastWindowTitles.TryGetValue(candidate.Handle, out var oldTitle) && oldTitle == candidate.Title)
+            {
+                continue;
+            }
+            _lastWindowTitles[candidate.Handle] = candidate.Title;
+            if (string.IsNullOrWhiteSpace(candidate.Title)
+                || !Regex.IsMatch(candidate.Title, @"[\(\[]\s*\d+\s*[\)\]]|\d+\s*条|未读|新消息"))
+            {
+                continue;
+            }
+            AddMessage(isWechat ? "微信" : "QQ", candidate.Title.Trim());
+        }
+        if (_lastWindowTitles.Count > 128)
+        {
+            foreach (var handle in _lastWindowTitles.Keys.Where(handle => !alive.Contains(handle)).ToList())
+            {
+                _lastWindowTitles.Remove(handle);
+            }
+        }
+    }
+
+    private void OnLayoutChanged()
+    {
+        RepositionAll();
+        _view.InvalidateVisual();
+    }
+
+    private void OnLayoutSettled()
+    {
+        if (_viewMode != "desktop" || _state.ColumnSpans.Length != _state.VisibleCardIndices.Length)
+        {
+            return;
+        }
+        var visibleCount = _state.ColumnSpans.Length;
+        if (visibleCount == 3)
+        {
+            _settings.ThreeSpans = _state.ColumnSpans.ToArray();
+        }
+        else if (visibleCount == 2)
+        {
+            _settings.TwoSpans = _state.ColumnSpans.ToArray();
+        }
+        else
+        {
+            return;
+        }
+        SettingsStore.Save(_settings);
+        SetBottomStatus("卡片宽度：" + string.Join(" / ", _state.ColumnSpans) + " 列（12 列网格）", 5000);
+        _view.InvalidateVisual();
+    }
+
+    private void ResetGrid()
+    {
+        if (_modeSwitching || _exiting || _viewMode != "desktop" || _settings.Layout == "one")
+        {
+            return;
+        }
+        var visibleCount = _state.ColumnSpans.Length;
+        var even = DeskGeometry.EvenSpans(visibleCount);
+        if (visibleCount == 3)
+        {
+            _settings.ThreeSpans = even;
+        }
+        else if (visibleCount == 2)
+        {
+            _settings.TwoSpans = even;
+        }
+        else
+        {
+            return;
+        }
+        _state.ColumnSpans = even;
+        SettingsStore.Save(_settings);
+        RepositionAll();
+        SetBottomStatus("已均分卡片：" + string.Join(" / ", even) + " 列");
+        _view.InvalidateVisual();
+    }
+
+    private void SelectCard(int index)
+    {
+        if (_settings.Cards.Count == 0 || _viewMode == "detail")
+        {
+            return;
+        }
+        _selectedCardIndex = Math.Clamp(index, 0, _settings.Cards.Count - 1);
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _selectionOverrideForeground = Native.GetForegroundWindow();
+        AppLog.Write($"SelectCard: index={_selectedCardIndex} mode={_viewMode} layout={_settings.Layout}");
+        var targetPage = _selectedCardIndex / 3;
+        if (_settings.CurrentPage != targetPage)
+        {
+            _settings.CurrentPage = targetPage;
+            SettingsStore.Save(_settings);
+        }
+        TouchRecentApp(_settings.Cards[_selectedCardIndex].AppKey);
+        _state.SelectedCardIndex = _selectedCardIndex;
+        UpdateVisibleLayout(applyVisibility: true);
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex);
+        if (managed is not null && _windows.IsAlive(managed))
+        {
+            if (Native.IsIconic(managed.Handle) || !Native.IsWindowVisible(managed.Handle))
+            {
+                Native.ShowWindow(managed.Handle, Native.SW_RESTORE);
+                managed.IsMinimized = false;
+            }
+            _viewHidden.Remove(managed.Handle);
+            _backgroundMinimized.Remove(managed.Handle);
+        }
+        BuildSlots();
+        RepositionAll();
+        if (managed is not null && _windows.IsAlive(managed) && _viewMode != "detail")
+        {
+            // Selecting a card (including from the recent dock) brings that card's
+            // actual application window to the foreground instead of only changing
+            // the colored border behind another overlapping window.
+            _windows.Activate(managed);
+        }
+        _view.InvalidateVisual();
+    }
+
+    private void ApplyMode(string modeId)
+    {
+        if (_modeSwitching || _exiting)
+        {
+            return;
+        }
+        var mode = ScenarioModes.Get(modeId);
+        if (_viewMode != "desktop")
+        {
+            _viewMode = "desktop";
+            _settings.Layout = "three";
+            SetDetailChrome(false);
+        }
+        var resetSpans = false;
+        if (_settings.Cards.Count == 3)
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                _settings.Cards[i].SetSingleApp(mode.Targets[i].Key);
+            }
+        }
+        else
+        {
+            _settings.Cards = mode.Targets.Select(target => new CardConfig
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                AppKey = target.Key,
+                BoundApps = new List<string> { target.Key },
+                Span = 4,
+            }).ToList();
+            resetSpans = true;
+        }
+        _selectedCardIndex = 0;
+        _state.SelectedCardIndex = 0;
+        _settings.CurrentMode = mode.Id;
+        _state.CurrentMode = mode.Id;
+        _state.ModeLabel = mode.Label;
+        if (resetSpans)
+        {
+            ResetLayoutSpansForCardCount();
+        }
+        else
+        {
+            EnsureLayoutSpans();
+        }
+        UpdateVisibleLayout(applyVisibility: true);
+        SettingsStore.Save(_settings);
+        _view.InvalidateVisual();
+        _ = ApplyConfigurationAsync($"正在切换到{mode.Label}模式…", $"已切换到{mode.Label}模式");
+    }
+
+    private async Task ApplyConfigurationAsync(string workingStatus, string doneStatus, bool activateSelected = false)
+    {
+        if (_modeSwitching || _exiting)
+        {
+            return;
+        }
+        _modeSwitching = true;
+        AppLog.Write($"ApplyConfig: begin cards={_settings.Cards.Count} mode={_settings.CurrentMode}");
+        _state.BottomStatus = workingStatus;
+        _bottomStatusUntil = DateTime.MinValue;
+        _view.InvalidateVisual();
+        try
+        {
+            var cards = _settings.Cards;
+            var targets = cards.Select(card => AppCatalog.Get(card.AppKey)).ToArray();
+            var candidates = _windows.GetCandidates(includeMinimized: true);
+            var handles = new IntPtr[cards.Count];
+            for (var i = 0; i < cards.Count; i++)
+            {
+                if (targets[i] is not null)
+                {
+                    handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
+                }
+            }
+            AppLog.Write("ApplyConfig: handles=" + string.Join(",", handles.Select(handle => handle == IntPtr.Zero ? "missing" : "0x" + handle.ToInt64().ToString("X"))));
+            // Remember windows that existed before a cold launch so that a new
+            // top-level window produced by a launcher/helper process can be
+            // attributed to the card that requested it.
+            _launchSnapshots.Clear();
+            foreach (var c in candidates) _launchSnapshots.Add(c.Handle);
+            _launchCandidates.Clear();
+            var launchToken = Guid.NewGuid();
+            for (var i = 0; i < cards.Count; i++)
+            {
+                if (targets[i] is not null && handles[i] == IntPtr.Zero)
+                {
+                    TryLaunch(targets[i]!, launchToken);
+                }
+            }
+
+            // Chromium/UWP launchers may take more than 8 seconds to publish their first
+            // top-level window (cold Windows Security, Electron shells, browser first-run).
+            // Keep waiting long enough for slow system sandboxed apps, but poll often
+            // enough to bind ordinary Win32 windows immediately.
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < deadline)
+            {
+                var missing = false;
+                for (var i = 0; i < cards.Count; i++)
+                {
+                    if (targets[i] is not null && handles[i] == IntPtr.Zero)
+                    {
+                        missing = true;
+                        break;
+                    }
+                }
+                if (!missing)
+                {
+                    break;
+                }
+                await Task.Delay(200);
+                candidates = _windows.GetCandidates(includeMinimized: true);
+                RefreshLaunchCandidates(candidates);
+                for (var i = 0; i < cards.Count; i++)
+                {
+                    if (targets[i] is not null && handles[i] == IntPtr.Zero)
+                    {
+                        handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
+                    }
+                }
+            }
+
+            foreach (var managed in _managed.ToList())
+            {
+                if (handles.Contains(managed.Handle))
+                {
+                    continue;
+                }
+                _windows.Detach(managed, minimize: true);
+                _backgroundMinimized.Add(managed.Handle);
+                _managed.Remove(managed);
+            }
+
+            for (var i = 0; i < cards.Count; i++)
+            {
+                if (handles[i] == IntPtr.Zero)
+                {
+                    continue;
+                }
+                var existing = _managed.FirstOrDefault(item => item.Handle == handles[i]);
+                if (existing is not null)
+                {
+                    existing.SlotIndex = i;
+                    if (Native.IsIconic(existing.Handle) || !Native.IsWindowVisible(existing.Handle))
+                    {
+                        Native.ShowWindow(existing.Handle, Native.SW_RESTORE);
+                    }
+                    _backgroundMinimized.Remove(existing.Handle);
+                    continue;
+                }
+                var candidate = candidates.FirstOrDefault(item => item.Handle == handles[i]);
+                if (candidate is null)
+                {
+                    continue;
+                }
+                var managed = _windows.Attach(candidate, i);
+                _managed.Add(managed);
+                _backgroundMinimized.Remove(managed.Handle);
+            }
+
+            var visibleOthers = _windows.GetCandidates(includeMinimized: false);
+            foreach (var candidate in visibleOthers)
+            {
+                if (handles.Contains(candidate.Handle) || _managed.Any(item => item.Handle == candidate.Handle))
+                {
+                    continue;
+                }
+                _windows.MinimizeWindow(candidate.Handle);
+                _backgroundMinimized.Add(candidate.Handle);
+            }
+
+            SettingsStore.Save(_settings);
+            var missingLabels = cards.Select((card, index) => targets[index] is not null && handles[index] == IntPtr.Zero ? targets[index]!.Label : null)
+                .Where(label => label is not null)
+                .ToArray();
+            SetBottomStatus(missingLabels.Length == 0 ? doneStatus : $"{doneStatus}，未找到：{string.Join("、", missingLabels)}", 8000);
+            AppLog.Write("ApplyConfig: completed " + doneStatus);
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("ApplyConfig error: " + error);
+            SetBottomStatus($"更新卡片失败：{error.Message}", 8000);
+        }
+        finally
+        {
+            _modeSwitching = false;
+            // Launch ancestry is only needed while this apply pass is polling.
+            _launchedRootProcesses.Clear();
+            _launchCandidates.Clear();
+            _launchSnapshots.Clear();
+            RefreshManagedMetadata();
+            EnsureLayoutSpans();
+            UpdateVisibleLayout(applyVisibility: true);
+            BuildSlots();
+            RepositionAll();
+            if (_viewMode == "detail" && !_managed.Any(item => item.SlotIndex == _selectedCardIndex))
+            {
+                ExitToDesktop("three");
+            }
+            _view.InvalidateVisual();
+            if (activateSelected && !_exiting && _viewMode != "detail")
+            {
+                var activeWindow = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
+                if (activeWindow is not null)
+                {
+                    _windows.Activate(activeWindow);
+                    AppLog.Write($"ApplyConfig: activated slot={_selectedCardIndex} app={_settings.Cards[Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1)].AppKey} hwnd=0x{activeWindow.Handle.ToInt64():X}");
+                }
+            }
+        }
+    }
+
+    private IntPtr FindTargetCandidate(ModeTarget target, List<WindowCandidate> candidates, IntPtr[] used)
+    {
+        var best = ApplicationWindowResolver.FindBest(target, candidates, used);
+        if (best != IntPtr.Zero) return best;
+        if (_launchCandidates.TryGetValue(target.Key, out var launched))
+        {
+            foreach (var handle in launched)
+            {
+                if (!used.Contains(handle) && candidates.Any(item => item.Handle == handle))
+                    return handle;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void TryLaunch(ModeTarget target, Guid? launchToken = null)
+    {
+        try
+        {
+            var path = target.LaunchPath;
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+            if (Path.IsPathRooted(path) && !File.Exists(path))
+            {
+                AppLog.Write("Launch: path missing " + path);
+                return;
+            }
+            if (path.StartsWith("aumid:", StringComparison.OrdinalIgnoreCase))
+            {
+                var aumid = path.Substring("aumid:".Length);
+                AppLog.Write("Launch: shell AppsFolder " + aumid);
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "explorer.exe",
+                    Arguments = "shell:AppsFolder\\" + aumid,
+                    UseShellExecute = true,
+                });
+                return;
+            }
+            var workspace = GetWorkspace();
+            var arguments = (target.ArgumentsTemplate ?? "").Replace("{workspace}", workspace);
+            var start = new ProcessStartInfo
+            {
+                FileName = path,
+                Arguments = arguments,
+                UseShellExecute = false,
+            };
+            start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+            start.WorkingDirectory = Directory.Exists(workspace) ? workspace : Environment.CurrentDirectory;
+            AppLog.Write("Launch: " + path + " " + arguments);
+            var process = Process.Start(start);
+            AppLog.Write("Launch: pid=" + (process is null ? "null" : process.Id.ToString()));
+            if (process is not null && launchToken.HasValue)
+            {
+                _launchedRootProcesses[launchToken.Value] = process.Id;
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Launch error: " + error);
+        }
+    }
+
+    private bool IsLaunchDescendant(uint processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById((int)processId);
+            var current = process;
+            var depth = 0;
+            while (current is not null && depth++ < 8)
+            {
+                var parentPid = WindowIdentityReader.GetParentProcessId(current.Id);
+                if (parentPid <= 0 || parentPid == current.Id) break;
+                if (_launchedRootProcesses.Values.Any(pid => pid == parentPid)) return true;
+                current = parentPid == Environment.ProcessId ? null : Process.GetProcessById((int)parentPid);
+            }
+        }
+        catch
+        {
+        }
+        return false;
+    }
+
+    private void RefreshLaunchCandidates(List<WindowCandidate> candidates)
+    {
+        if (_launchedRootProcesses.Count == 0)
+        {
+            return;
+        }
+        foreach (var candidate in candidates)
+        {
+            if (_launchSnapshots.Contains(candidate.Handle) || _managed.Any(item => item.Handle == candidate.Handle))
+            {
+                continue;
+            }
+            if (!IsLaunchDescendant(candidate.ProcessId))
+            {
+                continue;
+            }
+            foreach (var target in _settings.Cards.Select(card => AppCatalog.Get(card.AppKey)).Where(target => target is not null))
+            {
+                if (ApplicationWindowResolver.IsMatch(target!, candidate))
+                {
+                    AppLog.Write($"LaunchTracked: app={target!.Key} hwnd=0x{candidate.Handle.ToInt64():X} pid={candidate.ProcessId}");
+                    _launchCandidates[target.Key] = new List<IntPtr> { candidate.Handle };
+                    return;
+                }
+            }
+            // A cold Windows shell/UWP launcher may pass work through a broker
+            // process with a different image name. If exactly one unclaimed new
+            // top-level window appeared while we were waiting, attribute it to
+            // the single unresolved native/shell request.
+            var unresolved = _settings.Cards
+                .Select((card, index) => AppCatalog.Get(card.AppKey))
+                .Where(target => target is not null)
+                .Where(target => FindTargetCandidate(target!, candidates, Array.Empty<IntPtr>()) == IntPtr.Zero)
+                .ToList();
+            if (unresolved.Count == 1 && unresolved[0] is not null)
+            {
+                _launchCandidates[unresolved[0]!.Key] = new List<IntPtr> { candidate.Handle };
+                AppLog.Write($"LaunchOrphanWindow: app={unresolved[0]!.Key} hwnd=0x{candidate.Handle.ToInt64():X} pid={candidate.ProcessId}");
+            }
+        }
+    }
+
+    private string GetWorkspace()
+    {
+        if (!string.IsNullOrWhiteSpace(_dshSnapshot.Workspace) && Directory.Exists(_dshSnapshot.Workspace))
+        {
+            return _dshSnapshot.Workspace;
+        }
+        var current = Environment.CurrentDirectory;
+        if (!string.IsNullOrWhiteSpace(current) && Directory.Exists(current))
+        {
+            return current;
+        }
+        return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    }
+
+    private static string CanonicalAppKey(string appKey)
+    {
+        return appKey.ToLowerInvariant();
+    }
+
+    private void FocusSlot(int slotIndex)
+    {
+        if (_viewMode == "detail" || slotIndex < 0 || slotIndex >= _settings.Cards.Count)
+        {
+            return;
+        }
+        if (_viewMode == "desktop" && _settings.Layout == "one")
+        {
+            OnCardActivate(slotIndex);
+            return;
+        }
+        EnterFocus(slotIndex);
+    }
+
+    private void OnWindowControl(int slotIndex, WindowAction action)
+    {
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == slotIndex);
+        if (managed is null)
+        {
+            return;
+        }
+        if (action == WindowAction.Minimize)
+        {
+            _windows.MinimizeWindow(managed.Handle);
+        }
+        else
+        {
+            RemoveCardAt(slotIndex);
+            return;
+        }
+        RefreshManagedMetadata();
+        BuildSlots();
+        RepositionAll();
+        _view.InvalidateVisual();
+    }
+
+    private void OnCardActivate(int slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= _settings.Cards.Count || _viewMode == "detail")
+        {
+            return;
+        }
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == slotIndex);
+        if (_viewMode == "focus")
+        {
+            if (managed is not null)
+            {
+                ExitToDesktop("three");
+                return;
+            }
+            var focusCard = _settings.Cards[slotIndex];
+            if (string.IsNullOrEmpty(focusCard.AppKey))
+            {
+                OpenAppPickerForCard(slotIndex, adding: false);
+            }
+            else if (!_modeSwitching)
+            {
+                _ = ApplyConfigurationAsync("正在启动应用…", "应用已启动");
+            }
+            return;
+        }
+
+        _selectedCardIndex = Math.Clamp(slotIndex, 0, _settings.Cards.Count - 1);
+        _state.SelectedCardIndex = _selectedCardIndex;
+        if (managed is not null)
+        {
+            if (_settings.Layout == "one")
+            {
+                EnterDetail(slotIndex);
+            }
+            else
+            {
+                EnterFocus(slotIndex);
+            }
+            return;
+        }
+
+        var card = _settings.Cards[slotIndex];
+        if (string.IsNullOrEmpty(card.AppKey))
+        {
+            OpenAppPickerForCard(slotIndex, adding: false);
+            return;
+        }
+        if (!_modeSwitching)
+        {
+            UpdateVisibleLayout(applyVisibility: true);
+            BuildSlots();
+            RepositionAll();
+            _ = ApplyConfigurationAsync("正在启动应用…", "应用已启动");
+        }
+    }
+
+    private void OpenSwitchAppPicker()
+    {
+        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        {
+            return;
+        }
+        OpenAppPickerForCard(Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1), adding: false);
+    }
+
+    private void OnCardSwitchApp(int index)
+    {
+        if (_modeSwitching || _exiting || index < 0 || index >= _settings.Cards.Count)
+        {
+            return;
+        }
+        _selectedCardIndex = index;
+        _state.SelectedCardIndex = index;
+        OpenAppPickerForCard(index, adding: false);
+    }
+
+    private void OnCardAddRequested(int index)
+    {
+        if (_modeSwitching || _exiting)
+        {
+            return;
+        }
+        // The button's card and the highlighted card can differ. Do not make the
+        // clicked card highlighted before routing the new application.
+        if (index < 0 || index >= _settings.Cards.Count) return;
+        OpenAppPickerForCard(index, adding: true);
+    }
+
+    private void OpenAddCardPicker()
+    {
+        if (_modeSwitching || _exiting) return;
+        OpenAppPickerForCard(Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1)), adding: true);
+    }
+
+    private void OpenAppPickerForCard(int index, bool adding)
+    {
+        if (_exiting || _modeSwitching) return;
+        var sourceIndex = index >= 0 && index < _settings.Cards.Count
+            ? index
+            : Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1));
+        var highlightedAtOpen = Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1));
+        // "Put into this card" pickers must allow apps already stored in this card
+        // (to bring them to the top); only bindings owned by other cards are disabled.
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var cardIndex = 0; cardIndex < _settings.Cards.Count; cardIndex++)
+        {
+            if (cardIndex == sourceIndex) continue;
+            foreach (var bound in _settings.Cards[cardIndex].BoundApps ?? new List<string>()) used.Add(bound);
+        }
+        var current = sourceIndex >= 0 && sourceIndex < _settings.Cards.Count ? _settings.Cards[sourceIndex].AppKey : "";
+        var title = adding
+            ? $"添加应用 · 卡片 {Math.Min(sourceIndex + 1, 3)}"
+            : $"切换应用 · 卡片 {Math.Min(sourceIndex + 1, 3)}";
+        var dialog = new AppPickerWindow(title, current, used, allowEmpty: false);
+        _appPicker = dialog;
+        _pickerSourceSlot = sourceIndex;
+        _pickerHighlightedSlot = highlightedAtOpen;
+        _pickerIsAdd = adding;
+        AppLog.Write($"PickerOpen: kind={(adding ? "add" : "switch")} sourceSlot={sourceIndex} highlighted={highlightedAtOpen} cards=[{CardsSummary()}]");
+        var accepted = dialog.ShowDialog();
+        _appPicker = null;
+        var result = dialog.Result;
+        var picked = accepted == true && result is not null;
+        var origin = adding ? "add-picker" : "switch-picker";
+        _pickerSourceSlot = -1;
+        _pickerHighlightedSlot = -1;
+        RestoreBackdropOrder();
+        if (!picked || _exiting || string.IsNullOrWhiteSpace(result)) return;
+        AppLog.Write($"PickerResult: kind={(adding ? "add" : "switch")} sourceSlot={sourceIndex} highlighted={highlightedAtOpen} picked={result}");
+        PlaceNewApp(result, fromButton: true, sourceSlot: sourceIndex, highlightedForPlacement: highlightedAtOpen, origin: origin);
+    }
+    private void CloseSelectedApp()
+    {
+        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        {
+            return;
+        }
+        var index = Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1);
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == index);
+        if (managed is null)
+        {
+            return;
+        }
+        _windows.Close(managed);
+        SetBottomStatus("正在关闭应用…");
+        RefreshManagedMetadata();
+        BuildSlots();
+        RepositionAll();
+        _view.InvalidateVisual();
+    }
+
+    private void RemoveSelectedCard()
+    {
+        RemoveCardAt(_selectedCardIndex);
+    }
+
+    private void RemoveCardAt(int cardIndex)
+    {
+        if (_modeSwitching || _exiting || _settings.Cards.Count == 0)
+        {
+            return;
+        }
+        var index = Math.Clamp(cardIndex, 0, _settings.Cards.Count - 1);
+        var pageBase = index / 3 * 3;
+        var local = index - pageBase;
+        var removed = _settings.Cards[index];
+        var managed = _managed.FirstOrDefault(item => item.SlotIndex == index);
+        if (managed is not null)
+        {
+            _windows.Close(managed);
+            _managed.Remove(managed);
+            _viewHidden.Remove(managed.Handle);
+            _backgroundMinimized.Remove(managed.Handle);
+            _windows.Forget(managed.Handle);
+        }
+        CloseOtherBoundApps(removed, index);
+        foreach (var item in _managed)
+        {
+            if (item.SlotIndex > index && item.SlotIndex <= pageBase + 2)
+            {
+                item.SlotIndex--;
+            }
+        }
+        for (var i = local; i < 2; i++)
+        {
+            _settings.Cards[pageBase + i] = _settings.Cards[pageBase + i + 1];
+        }
+        _settings.Cards[pageBase + 2] = new CardConfig
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            AppKey = "",
+            Span = 0,
+            BoundApps = new List<string>(),
+        };
+        if (_selectedCardIndex == index)
+        {
+            _selectedCardIndex = Math.Min(index, pageBase + 2);
+        }
+        else if (_selectedCardIndex > index && _selectedCardIndex <= pageBase + 2)
+        {
+            _selectedCardIndex--;
+        }
+        if (_selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
+            && string.IsNullOrEmpty(_settings.Cards[_selectedCardIndex].AppKey))
+        {
+            var activeIndices = Enumerable.Range(pageBase, Math.Min(3, _settings.Cards.Count - pageBase))
+                .Where(i => !string.IsNullOrEmpty(_settings.Cards[i].AppKey))
+                .ToArray();
+            _selectedCardIndex = activeIndices.Length > 0
+                ? activeIndices[Math.Clamp(_selectedCardIndex - pageBase, 0, activeIndices.Length - 1)]
+                : pageBase;
+        }
+        if (_viewMode != "desktop")
+        {
+            SetDetailChrome(false);
+            _viewMode = "desktop";
+        }
+        MarkCustom();
+        SettingsStore.Save(_settings);
+        RefreshManagedMetadata();
+        EnsureLayoutSpans();
+        UpdateVisibleLayout(applyVisibility: true);
+        BuildSlots();
+        RepositionAll();
+        var activeTarget = AppCatalog.Get(removed.AppKey);
+        var closedCount = Math.Max(1, removed.BoundApps?.Count ?? 0);
+        SetBottomStatus(activeTarget is null ? "已关闭卡片" : $"已关闭卡片：{activeTarget.Label}" + (closedCount > 1 ? $" 等 {closedCount} 个应用" : ""), 8000);
+        _view.InvalidateVisual();
+    }
+
+    private void CloseOtherBoundApps(CardConfig removed, int removedSlot)
+    {
+        var others = (removed.BoundApps ?? new List<string>())
+            .Where(key => !string.Equals(key, removed.AppKey, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (others.Count == 0) return;
+        var candidates = _windows.GetCandidates(includeMinimized: true);
+        foreach (var key in others)
+        {
+            var target = AppCatalog.Get(key);
+            if (target is null) continue;
+            foreach (var candidate in candidates.Where(item =>
+                         _backgroundMinimized.Contains(item.Handle) && ApplicationWindowResolver.IsMatch(target, item)))
+            {
+                Native.PostMessage(candidate.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                _backgroundMinimized.Remove(candidate.Handle);
+                _windows.Forget(candidate.Handle);
+                AppLog.Write($"RemoveCard: closing stored background key={key} hwnd=0x{candidate.Handle.ToInt64():X} from slot={removedSlot}");
+            }
+        }
+    }
+
+    private void MarkCustom()
+    {
+        _settings.CurrentMode = "custom";
+        _state.CurrentMode = "custom";
+        _state.ModeLabel = "自定义";
+        _state.SelectedCardIndex = _selectedCardIndex;
+    }
+
+    private static string GetModeLabel(string modeId)
+    {
+        return modeId == "custom" ? "自定义" : ScenarioModes.Get(modeId).Label;
+    }
+
+    private void OpenSettings()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        if (_settingsWindow is not null)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+        try
+        {
+            var dialog = new SettingsWindow(_settings);
+            _settingsWindow = dialog;
+            AppLog.Write("Settings: dialog open");
+            var accepted = dialog.ShowDialog();
+            AppLog.Write($"Settings: dialog closed accepted={accepted?.ToString() ?? "null"}");
+            _settingsWindow = null;
+            if (accepted == true && !_exiting && dialog.Result is not null)
+            {
+                _settings = dialog.Result;
+                _settings.Normalize();
+                _state.CurrentMode = _settings.CurrentMode;
+                _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
+                _state.CycleModeEnabled = _settings.CycleModeEnabled;
+                _state.CycleIntervalMinutes = _settings.CycleIntervalMinutes;
+                _nextCycleAtUtc = DateTime.MinValue;
+                SettingsStore.Save(_settings);
+                UpdateTopItems();
+                RefreshTrayItems(force: true);
+                _view.SetWallpaper(_settings.WallpaperPath);
+                EnsureLayoutSpans();
+                UpdateVisibleLayout(applyVisibility: true);
+                BuildSlots();
+                RepositionAll();
+                SetBottomStatus("设置已保存");
+                _view.InvalidateVisual();
+                AppLog.Write("Settings: applied");
+            }
+            // Always repaint the backdrop after the modal dialog closes. The
+            // previous build only invalidated when settings were saved, which
+            // could leave a layered window black after Cancel/close.
+            _view.InvalidateVisual();
+            _view.UpdateLayout();
+            RestoreBackdropOrder();
+        }
+        catch (Exception error)
+        {
+            _settingsWindow = null;
+            AppLog.Write("Settings error: " + error);
+            SetBottomStatus("打开设置失败");
+        }
+    }
+
+    private void RestoreBackdropOrder()
+    {
+        if (_viewMode == "detail" || _detailChromeActive || _backdropHandle == IntPtr.Zero)
+        {
+            return;
+        }
+        Native.SetWindowPos(
+            _backdropHandle,
+            Native.HWND_BOTTOM,
+            0,
+            0,
+            0,
+            0,
+            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        _view.InvalidateVisual();
+    }
+
+    private void EnsureBackdropBehindApps()
+    {
+        if (_exiting || _viewMode == "detail" || _detailChromeActive)
+        {
+            return;
+        }
+        if (_settingsWindow is not null || _appPicker is not null || _appCatalogWindow is not null || _messageCenterWindow is not null)
+        {
+            return;
+        }
+        foreach (var managed in _managed)
+        {
+            if (!_windows.IsAlive(managed) || _viewHidden.Contains(managed.Handle)
+                || Native.IsIconic(managed.Handle) || !Native.IsWindowVisible(managed.Handle))
+            {
+                continue;
+            }
+            if (!Native.GetWindowRect(managed.Handle, out var rect) || rect.Width < 10 || rect.Height < 10)
+            {
+                continue;
+            }
+            var point = new Native.POINT
+            {
+                X = rect.Left + rect.Width / 2,
+                Y = rect.Top + rect.Height / 2,
+            };
+            var root = Native.GetAncestor(Native.WindowFromPoint(point), 2);
+            if (root == _backdropHandle)
+            {
+                AppLog.Write("Backdrop order guard: main window was above app; restoring bottom");
+                RestoreBackdropOrder();
+                return;
+            }
+        }
+    }
+
+    private void UpdateSelectedCardFromForeground()
+    {
+        if (_exiting || _viewMode == "detail")
+        {
+            return;
+        }
+        if (DateTime.UtcNow < _selectionOverrideUntilUtc)
+        {
+            return;
+        }
+        var foreground = Native.GetForegroundWindow();
+        if (_selectionOverrideForeground != IntPtr.Zero && foreground == _selectionOverrideForeground)
+        {
+            // The caller explicitly selected a card while the system still reports the
+            // previous foreground window. Do not undo that selection until focus really moves.
+            return;
+        }
+        _selectionOverrideForeground = IntPtr.Zero;
+        if (foreground == IntPtr.Zero)
+        {
+            return;
+        }
+        Native.GetWindowThreadProcessId(foreground, out var processId);
+        if (processId == (uint)Environment.ProcessId)
+        {
+            return;
+        }
+        var managed = _managed.FirstOrDefault(item => _windows.IsAlive(item) && item.ProcessId == processId);
+        if (managed is null || managed.SlotIndex == _selectedCardIndex)
+        {
+            return;
+        }
+        var visible = _state.VisibleCardIndices;
+        if (visible is not null && !visible.Contains(managed.SlotIndex))
+        {
+            return;
+        }
+        _selectedCardIndex = managed.SlotIndex;
+        _state.SelectedCardIndex = _selectedCardIndex;
+        RefreshRecentApps();
+        _view.InvalidateVisual();
+    }
+
+    private void OnTick()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        if (ProcessCommandFile())
+        {
+            return;
+        }
+        _state.Now = DateTime.Now;
+        TickCycleMode();
+        UpdateMetrics();
+        RefreshTrayItems();
+        RefreshManagedMetadata();
+        AdoptPendingTargets();
+        CleanupOrphanManagedWindows();
+        MonitorAppMessages();
+        if (_viewMode == "detail")
+        {
+            var detailManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
+            if (detailManaged is not null && Native.IsZoomed(detailManaged.Handle))
+            {
+                AppLog.Write("Detail native maximize intercepted -> desktop");
+                ExitToDesktop("three");
+            }
+        }
+        if (_viewMode == "detail"
+            && !_managed.Any(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item)))
+        {
+            ExitToDesktop("three");
+        }
+        ApplyViewVisibility();
+        BuildSlots();
+        RepositionAll();
+        if (!_taskbarHidden)
+        {
+            HideTaskbar();
+        }
+        if (_bottomStatusUntil != DateTime.MinValue && DateTime.Now > _bottomStatusUntil)
+        {
+            _bottomStatusUntil = DateTime.MinValue;
+            _state.BottomStatus = "";
+        }
+        RefreshRecentApps();
+        _view.InvalidateVisual();
+    }
+
+    private void TickCycleMode()
+    {
+        _state.CycleModeEnabled = _settings.CycleModeEnabled;
+        _state.CycleIntervalMinutes = _settings.CycleIntervalMinutes;
+        if (!_settings.CycleModeEnabled || _modeSwitching || _exiting)
+        {
+            _nextCycleAtUtc = DateTime.MinValue;
+            _state.CycleRemainingSeconds = 0;
+            return;
+        }
+        if (_nextCycleAtUtc == DateTime.MinValue)
+        {
+            _nextCycleAtUtc = DateTime.UtcNow.AddMinutes(_settings.CycleIntervalMinutes);
+        }
+        var remaining = _nextCycleAtUtc - DateTime.UtcNow;
+        _state.CycleRemainingSeconds = Math.Max(0, (int)Math.Ceiling(remaining.TotalSeconds));
+        if (remaining.TotalSeconds > 0)
+        {
+            return;
+        }
+        _nextCycleAtUtc = DateTime.UtcNow.AddMinutes(_settings.CycleIntervalMinutes);
+        if (_viewMode != "desktop")
+        {
+            ExitToDesktop("three");
+        }
+        var modes = ScenarioModes.All;
+        var current = Array.FindIndex(modes, mode => mode.Id == _settings.CurrentMode);
+        var next = modes[(Math.Max(0, current) + 1) % modes.Length];
+        _cycleIndex++;
+        AppLog.Write($"CycleMode: rotate mode {_settings.CurrentMode} -> {next.Id} interval={_settings.CycleIntervalMinutes}m");
+        ApplyMode(next.Id);
+    }
+
+    private bool ProcessCommandFile()
+    {
+        try
+        {
+            if (!File.Exists(CommandFile))
+            {
+                return false;
+            }
+            var rawCommand = File.ReadAllText(CommandFile).Trim();
+            var command = rawCommand.ToLowerInvariant();
+            File.Delete(CommandFile);
+            if (command == "exit")
+            {
+                try { _appCatalogWindow?.Close(); } catch { }
+                try { _settingsWindow?.Close(); } catch { }
+                Exit();
+                return true;
+            }
+            if (command == "reset")
+            {
+                ResetGrid();
+            }
+            else if (command == "settings")
+            {
+                OpenSettings();
+            }
+            else if (command == "closesettings")
+            {
+                try { _settingsWindow?.Close(); } catch { }
+            }
+            else if (command == "closepicker")
+            {
+                try { _appPicker?.Close(); } catch { }
+            }
+            else if (command == "pickerscrolltest")
+            {
+                _appPicker?.ScrollToEndForVerification();
+            }
+            else if (command == "openaddpicker")
+            {
+                OpenAppPickerForCard(Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1)), adding: true);
+            }
+            else if (command.StartsWith("openaddcard:", StringComparison.Ordinal) && int.TryParse(command.Substring("openaddcard:".Length), out var addSource))
+            {
+                OpenAppPickerForCard(addSource, adding: true);
+            }
+            else if (command.StartsWith("pickerfilter:", StringComparison.Ordinal))
+            {
+                _appPicker?.FilterForVerification(rawCommand.Substring("pickerfilter:".Length).Trim());
+            }
+            else if (command.StartsWith("pickerchoose:", StringComparison.Ordinal))
+            {
+                _appPicker?.AcceptTargetForVerification(rawCommand.Substring("pickerchoose:".Length).Trim());
+            }
+            else if (command == "return")
+            {
+                ReturnDesktop();
+            }
+            else if (command.StartsWith("layout:", StringComparison.Ordinal))
+            {
+                SetLayout(command.Substring("layout:".Length));
+            }
+            else if (command.StartsWith("focus:", StringComparison.Ordinal) && int.TryParse(command.Substring("focus:".Length), out var focusIndex))
+            {
+                EnterFocus(focusIndex);
+            }
+            else if (command.StartsWith("detail:", StringComparison.Ordinal) && int.TryParse(command.Substring("detail:".Length), out var detailIndex))
+            {
+                EnterDetail(detailIndex);
+            }
+            else if (command.StartsWith("clickcard:", StringComparison.Ordinal) && int.TryParse(command.Substring("clickcard:".Length), out var clickIndex))
+            {
+                OnCardActivate(clickIndex);
+            }
+            else if (command.StartsWith("wallpaper:", StringComparison.Ordinal))
+            {
+                ApplyWallpaper(rawCommand.Substring("wallpaper:".Length).Trim());
+            }
+            else if (command.StartsWith("onlinewallpaper:", StringComparison.Ordinal))
+            {
+                _ = ApplyOnlineWallpaperAsync(command.Substring("onlinewallpaper:".Length).Trim());
+            }
+            else if (command.StartsWith("message:", StringComparison.Ordinal))
+            {
+                var rawMessage = rawCommand.Substring("message:".Length).Trim();
+                var separator = rawMessage.IndexOf('|');
+                if (separator > 0)
+                {
+                    AddMessage(rawMessage.Substring(0, separator), rawMessage.Substring(separator + 1));
+                }
+                else
+                {
+                    AddMessage("应用", rawMessage);
+                }
+            }
+            else if (command == "messages")
+            {
+                OpenMessageCenter();
+            }
+            else if (command == "appcatalog")
+            {
+                OpenAppCatalog();
+            }
+            else if (command == "switchapp")
+            {
+                OpenSwitchAppPicker();
+            }
+            else if (command == "closeappcatalog")
+            {
+                try { _appCatalogWindow?.Close(); } catch { }
+            }
+            else if (command.StartsWith("recentapp:", StringComparison.Ordinal))
+            {
+                OpenRecentApp(command.Substring("recentapp:".Length));
+            }
+            else if (command == "tray")
+            {
+                OpenTrayFlyout();
+            }
+            else if (command == "closetray")
+            {
+                try { _trayFlyout?.Close(); } catch { }
+                _trayFlyout = null;
+            }
+            else if (command == "closeapp")
+            {
+                CloseSelectedApp();
+            }
+            else if (command == "closecard")
+            {
+                RemoveSelectedCard();
+            }
+            else if (command.StartsWith("mode:", StringComparison.Ordinal))
+            {
+                ApplyMode(command.Substring("mode:".Length));
+            }
+            else if (command.StartsWith("selectcard:", StringComparison.Ordinal) && int.TryParse(command.Substring("selectcard:".Length), out var cardIndex))
+            {
+                SelectCard(cardIndex);
+            }
+            else if (command.StartsWith("switchapp:", StringComparison.Ordinal))
+            {
+                var key = command.Substring("switchapp:".Length);
+                if (_settings.Cards.Count > 0)
+                {
+                    AppLog.Write($"SwitchApp: key={key} selected={_selectedCardIndex} cards=" +
+                        string.Join(",", _settings.Cards.Select(card => string.IsNullOrEmpty(card.AppKey) ? "_" : card.AppKey)));
+                    // Explicit test/configuration hook keeps legacy replace semantics and
+                    // replaces the selected card's owned-app set with one explicit app.
+                    _settings.Cards[Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1)]
+                        .SetSingleApp(key == "empty" ? "" : CanonicalAppKey(key));
+                    MarkCustom();
+                    SettingsStore.Save(_settings);
+                    _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换");
+                }
+            }
+            else if (command.StartsWith("addcard:", StringComparison.Ordinal))
+            {
+                var key = command.Substring("addcard:".Length);
+                AddCardToWorkspace(key);
+            }
+            else if (command == "raisebackdrop")
+            {
+                var previous = Native.SetActiveWindow(_backdropHandle);
+                AppLog.Write($"Test: raised backdrop, previous active=0x{previous.ToInt64():X}");
+            }
+            else if (command == "nextpage")
+            {
+                ChangePage(1);
+            }
+            else if (command == "prevpage")
+            {
+                ChangePage(-1);
+            }
+            else if (command.StartsWith("page:", StringComparison.Ordinal) && int.TryParse(command.Substring("page:".Length), out var pageNumber))
+            {
+                GoToPage(pageNumber);
+            }
+            else if (command == "cyclelayout")
+            {
+                CycleLayout();
+            }
+            else if (command.StartsWith("cyclemode:", StringComparison.Ordinal))
+            {
+                var value = command.Substring("cyclemode:".Length);
+                if (value == "on" || value == "true")
+                {
+                    _settings.CycleModeEnabled = true;
+                    _nextCycleAtUtc = DateTime.MinValue;
+                }
+                else if (value == "off" || value == "false")
+                {
+                    _settings.CycleModeEnabled = false;
+                    _nextCycleAtUtc = DateTime.MinValue;
+                }
+                else if (int.TryParse(value, out var minutes))
+                {
+                    _settings.CycleModeEnabled = true;
+                    _settings.CycleIntervalMinutes = Math.Clamp(minutes, 1, 240);
+                    _nextCycleAtUtc = DateTime.MinValue;
+                }
+                _state.CycleModeEnabled = _settings.CycleModeEnabled;
+                _state.CycleIntervalMinutes = _settings.CycleIntervalMinutes;
+                SettingsStore.Save(_settings);
+                SetBottomStatus(_settings.CycleModeEnabled ? $"循环模式已开启 · {_settings.CycleIntervalMinutes} 分钟" : "循环模式已关闭");
+                _view.InvalidateVisual();
+            }
+            else if (command.StartsWith("volume:", StringComparison.Ordinal) && int.TryParse(command.Substring("volume:".Length), out var volumeValue))
+            {
+                volumeValue = Math.Clamp(volumeValue, 0, 100);
+                CoreAudioService.SetVolume(volumeValue / 100f);
+                SetBottomStatus("音量：" + volumeValue + "%");
+                AppLog.Write("Volume: " + volumeValue);
+            }
+            else if (command == "mute")
+            {
+                CoreAudioService.ToggleMute();
+                AppLog.Write("Mute: " + CoreAudioService.IsMuted());
+            }
+            else if (command == "networkinfo")
+            {
+                AppLog.Write("Network: " + NetworkService.GetSummary());
+            }
+            else if (command.StartsWith("pin:", StringComparison.Ordinal))
+            {
+                ToggleTrayPin(command.Substring("pin:".Length));
+            }
+            else if (command.StartsWith("unpin:", StringComparison.Ordinal))
+            {
+                ToggleTrayPin(command.Substring("unpin:".Length));
+            }
+            else if (command.StartsWith("invoketray:", StringComparison.Ordinal))
+            {
+                InvokeTrayItem(command.Substring("invoketray:".Length));
+            }
+            else if (command.StartsWith("spans:", StringComparison.Ordinal))
+            {
+                var parts = command.Substring("spans:".Length).Split(',');
+                var parsed = parts.Select(part => int.TryParse(part, out var value) ? value : -1).ToArray();
+                if (_viewMode == "desktop"
+                    && parsed.Length == _state.ColumnSpans.Length
+                    && parsed.Sum() == 12
+                    && parsed.All(span => span >= DeskGeometry.MinCardSpan))
+                {
+                    if (_settings.Layout == "three")
+                    {
+                        _settings.ThreeSpans = parsed;
+                    }
+                    else if (_settings.Layout == "two")
+                    {
+                        _settings.TwoSpans = parsed;
+                    }
+                    else
+                    {
+                        return false;
+                    }
+                    _state.ColumnSpans = parsed;
+                    SettingsStore.Save(_settings);
+                    RepositionAll();
+                    SetBottomStatus("卡片宽度：" + string.Join(" / ", parsed) + " 列（12 列网格）");
+                    _view.InvalidateVisual();
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Command error: " + error);
+        }
+        return false;
+    }
+
+    private void AdoptPendingTargets()
+    {
+        if (_modeSwitching || _exiting || _managed.Count >= _settings.Cards.Count)
+        {
+            return;
+        }
+        var candidates = _windows.GetCandidates(includeMinimized: true);
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+        var used = new HashSet<IntPtr>(_managed.Select(item => item.Handle));
+        for (var i = 0; i < _settings.Cards.Count; i++)
+        {
+            if (_managed.Any(item => item.SlotIndex == i))
+            {
+                continue;
+            }
+            var target = AppCatalog.Get(_settings.Cards[i].AppKey);
+            if (target is null)
+            {
+                continue;
+            }
+            var candidate = ApplicationWindowResolver.FindBestCandidate(target, candidates, used);
+            if (candidate is null)
+            {
+                continue;
+            }
+            var managed = _windows.Attach(candidate, i);
+            _managed.Add(managed);
+            used.Add(candidate.Handle);
+            _backgroundMinimized.Remove(candidate.Handle);
+            AppLog.Write($"AdoptPending: slot={i} app={target.Key} hwnd=0x{candidate.Handle.ToInt64():X}");
+        }
+    }
+
+    private void CleanupOrphanManagedWindows()
+    {
+        if (_modeSwitching || _exiting)
+        {
+            return;
+        }
+        foreach (var group in _managed.GroupBy(item => item.SlotIndex).Where(group => group.Count() > 1).ToList())
+        {
+            var ordered = group
+                .OrderByDescending(item =>
+                {
+                    if (item.SlotIndex < 0 || item.SlotIndex >= _settings.Cards.Count)
+                    {
+                        return false;
+                    }
+                    var target = AppCatalog.Get(_settings.Cards[item.SlotIndex].AppKey);
+            return target is not null && ApplicationWindowResolver.IsMatch(target, new WindowCandidate
+            {
+                Handle = item.Handle,
+                ProcessId = item.ProcessId,
+                ProcessName = item.ProcessName,
+                Title = item.Title,
+                ClassName = item.ClassName,
+                AppUserModelId = WindowIdentityReader.GetAppUserModelId(item.Handle),
+                ImagePath = WindowIdentityReader.GetProcessPath(item.ProcessId),
+            });
+                })
+                .ToList();
+            foreach (var extra in ordered.Skip(1))
+            {
+                try
+                {
+                    Native.ShowWindow(extra.Handle, 0);
+                }
+                catch
+                {
+                }
+                _windows.Forget(extra.Handle);
+                _managed.Remove(extra);
+                _viewHidden.Remove(extra.Handle);
+                _backgroundMinimized.Remove(extra.Handle);
+                AppLog.Write($"Managed duplicate hidden: slot={extra.SlotIndex} hwnd=0x{extra.Handle.ToInt64():X}");
+            }
+        }
+        foreach (var managed in _managed.ToList())
+        {
+            if (managed.SlotIndex >= 0 && managed.SlotIndex < _settings.Cards.Count
+                && !string.IsNullOrEmpty(_settings.Cards[managed.SlotIndex].AppKey))
+            {
+                continue;
+            }
+            try
+            {
+                Native.ShowWindow(managed.Handle, 0);
+            }
+            catch
+            {
+            }
+            _windows.Forget(managed.Handle);
+            _managed.Remove(managed);
+            _viewHidden.Remove(managed.Handle);
+            _backgroundMinimized.Remove(managed.Handle);
+            AppLog.Write($"Managed orphan hidden: slot={managed.SlotIndex} hwnd=0x{managed.Handle.ToInt64():X}");
+        }
+    }
+
+    private void UpdateMetrics()
+    {
+        _batteryText = SystemMetrics.BatteryText(out _batteryPercent, out _batteryOnline);
+        _cpuText = _cpu.Sample() is int cpu ? $"{cpu}%" : "—";
+        _memoryText = $"{SystemMetrics.MemoryUsagePercent()}%";
+        _networkText = SystemMetrics.NetworkOnline() ? "在线" : "离线";
+        _dsh.Update();
+        _dshSnapshot = _dsh.Snapshot;
+        UpdateTopItems();
+    }
+
+    private void UpdateTopItems()
+    {
+        var left = new List<TopStatusItem>();
+        var right = new List<TopStatusItem>();
+        foreach (var setting in _settings.TopItems)
+        {
+            if (!setting.Visible)
+            {
+                continue;
+            }
+            var definition = StatusItemCatalog.Get(setting.Id);
+            var item = new TopStatusItem
+            {
+                Id = setting.Id,
+                Title = definition.ShortTitle,
+                Icon = definition.Icon,
+                Value = "",
+                Accent = Color.FromRgb(159, 179, 200),
+                Tooltip = definition.Title,
+            };
+            switch (setting.Id)
+            {
+                case "battery":
+                    item.Value = _batteryPercent >= 0 ? _batteryPercent + "%" : "—";
+                    item.Tooltip = "电量：" + _batteryText;
+                    item.Accent = _batteryPercent >= 0 && _batteryPercent <= 20 ? Color.FromRgb(248, 113, 113) : Color.FromRgb(74, 222, 128);
+                    break;
+                case "cpu":
+                    item.Value = _cpuText;
+                    item.Tooltip = "CPU 占用：" + _cpuText;
+                    item.Accent = Color.FromRgb(255, 180, 84);
+                    break;
+                case "memory":
+                    item.Value = _memoryText;
+                    item.Tooltip = "内存占用：" + _memoryText;
+                    item.Accent = Color.FromRgb(77, 163, 255);
+                    break;
+                case "agent":
+                    item.Value = "";
+                    item.Tooltip = "Agent：" + _dshSnapshot.AgentStatus;
+                    item.Accent = _dshSnapshot.AgentStatus switch
+                    {
+                        "工作中" => Color.FromRgb(74, 222, 128),
+                        "等待授权" => Color.FromRgb(255, 180, 84),
+                        "待命" => Color.FromRgb(77, 163, 255),
+                        _ => Color.FromRgb(147, 168, 186),
+                    };
+                    break;
+                case "tokens":
+                    item.Value = _dshSnapshot.TotalTokens > 0 ? FormatTokens(_dshSnapshot.TotalTokens) : "—";
+                    item.Tooltip = "Token 用量：" + item.Value;
+                    item.Accent = Color.FromRgb(181, 156, 255);
+                    break;
+                case "clock":
+                    item.Value = _state.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
+                    item.Tooltip = "时间：" + item.Value;
+                    item.Accent = Color.FromRgb(77, 163, 255);
+                    break;
+                case "network":
+                    item.Value = "";
+                    item.Tooltip = "网络：" + _networkText;
+                    item.Accent = _networkText == "在线" ? Color.FromRgb(74, 222, 128) : Color.FromRgb(248, 113, 113);
+                    break;
+                default:
+                    continue;
+            }
+            if (setting.Side == Side.Left)
+            {
+                left.Add(item);
+            }
+            else
+            {
+                right.Add(item);
+            }
+        }
+        _state.LeftItems = left;
+        _state.RightItems = right;
+        var signature = "L[" + string.Join(",", left.Select(item => item.Id)) + "] R[" + string.Join(",", right.Select(item => item.Id)) + "]";
+        if (signature != _lastTopSignature)
+        {
+            _lastTopSignature = signature;
+            AppLog.Write("TopItems: " + signature);
+        }
+    }
+
+    private static string FormatTokens(long value)
+    {
+        if (value >= 1_000_000)
+        {
+            return (value / 1_000_000.0).ToString("0.##", CultureInfo.InvariantCulture) + "M";
+        }
+        if (value >= 1_000)
+        {
+            return (value / 1_000.0).ToString("0.#", CultureInfo.InvariantCulture) + "K";
+        }
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void RefreshManagedMetadata()
+    {
+        foreach (var managed in _managed.ToList())
+        {
+            if (!_windows.IsAlive(managed))
+            {
+                _managed.Remove(managed);
+                _backgroundMinimized.Remove(managed.Handle);
+                _viewHidden.Remove(managed.Handle);
+                _windows.Forget(managed.Handle);
+                continue;
+            }
+            _windows.UpdateMetadata(managed);
+        }
+    }
+
+    private void BuildSlots()
+    {
+        var cards = _settings.Cards;
+        var slots = new DeskSlot[cards.Count];
+        for (var i = 0; i < cards.Count; i++)
+        {
+            var card = cards[i];
+            var target = AppCatalog.Get(card.AppKey);
+            var managed = _managed.FirstOrDefault(item => item.SlotIndex == i && _windows.IsAlive(item));
+            if (managed is not null)
+            {
+                var visual = AppVisuals.Describe(managed.ProcessName, managed.Title);
+                slots[i] = new DeskSlot
+                {
+                    HasWindow = true,
+                    Handle = managed.Handle,
+                    AppKey = card.AppKey,
+                    Title = managed.Title,
+                    Category = visual.Category == "应用" && target is not null ? target.Label : visual.Category,
+                    Icon = visual.Icon,
+                    AppIcon = target is null ? null : AppCatalog.GetInstalledIconSource(target.Key),
+                    Accent = visual.Accent,
+                    Minimized = managed.IsMinimized,
+                    NativeChrome = !managed.CustomChrome,
+                    Span = card.Span,
+                    Selected = i == _selectedCardIndex,
+                };
+            }
+            else if (target is not null)
+            {
+                var visual = AppVisuals.Describe(target.ProcessPatterns.FirstOrDefault() ?? "", "");
+                slots[i] = new DeskSlot
+                {
+                    HasWindow = false,
+                    AppKey = card.AppKey,
+                    Title = target.Label,
+                    Category = _modeSwitching ? "正在启动" : "等待应用",
+                    Subtitle = _modeSwitching ? "正在启动…" : "点击重试或切换应用",
+                    Icon = visual.Icon,
+                    AppIcon = AppCatalog.GetInstalledIconSource(card.AppKey),
+                    Accent = visual.Accent,
+                    Span = card.Span,
+                    Selected = i == _selectedCardIndex,
+                };
+            }
+            else
+            {
+                slots[i] = new DeskSlot
+                {
+                    HasWindow = false,
+                    AppKey = "",
+                    Title = "空闲卡片",
+                    Category = "可切换应用",
+                    Subtitle = "点击选择应用",
+                    Icon = IconKind.Add,
+                    Accent = Color.FromRgb(159, 179, 200),
+                    Span = card.Span,
+                    Selected = i == _selectedCardIndex,
+                };
+            }
+        }
+        _state.Slots = slots;
+        _state.SelectedCardIndex = _selectedCardIndex;
+        _state.ManagedCount = _managed.Count;
+    }
+
+    private List<BottomQuickAction> BuildQuickActions()
+    {
+        var actions = new List<BottomQuickAction>();
+        foreach (var key in new[] { "dsh", "edge" })
+        {
+            var target = AppCatalog.Get(key);
+            if (target is null)
+            {
+                continue;
+            }
+            var index = -1;
+            for (var i = 0; i < _settings.Cards.Count; i++)
+            {
+                if (_settings.Cards[i].HasBoundApp(key))
+                {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0)
+            {
+                continue;
+            }
+            var visual = AppVisuals.Describe(target.ProcessPatterns.FirstOrDefault() ?? "", "");
+            actions.Add(new BottomQuickAction
+            {
+                Label = target.Label,
+                SlotIndex = index,
+                Icon = target.Icon,
+                Accent = visual.Accent,
+            });
+        }
+        return actions;
+    }
+
+    private void SetBottomStatus(string text, int milliseconds = 6000)
+    {
+        _state.BottomStatus = text;
+        _bottomStatusUntil = DateTime.Now.AddMilliseconds(milliseconds);
+        _view.InvalidateVisual();
+    }
+
+    private void RefreshTrayItems(bool force = false)
+    {
+        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 8)
+        {
+            return;
+        }
+        _lastTrayScanUtc = DateTime.UtcNow;
+        try
+        {
+            var scanned = _trayService.Scan();
+            if (scanned.Count > 0 || _trayItems.Count == 0)
+            {
+                _trayItems = scanned;
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Tray scan error: " + error);
+        }
+        foreach (var item in _trayItems)
+        {
+            item.Pinned = _settings.PinnedTrayIds.Contains(item.Id);
+        }
+        var pinned = new List<TopTrayItem>();
+        foreach (var id in _settings.PinnedTrayIds)
+        {
+            var item = _trayItems.FirstOrDefault(candidate => candidate.Id == id);
+            if (item is null || pinned.Count >= 4)
+            {
+                continue;
+            }
+            pinned.Add(new TopTrayItem { Id = item.Id, Title = item.Title, Icon = item.Icon, Accent = item.Accent });
+        }
+        _state.PinnedTrayItems = pinned;
+        var pinnedSignature = string.Join(",", _settings.PinnedTrayIds);
+        if (pinnedSignature != _lastPinnedSignature)
+        {
+            _lastPinnedSignature = pinnedSignature;
+            AppLog.Write("TrayPinned: " + pinnedSignature);
+        }
+        var signature = string.Join(",", _trayItems.Select(item => item.Id));
+        if (signature != _lastTraySignature)
+        {
+            _lastTraySignature = signature;
+            AppLog.Write("Tray: " + signature);
+        }
+    }
+
+    private void ToggleTrayPin(string id)
+    {
+        if (_settings.PinnedTrayIds.Contains(id))
+        {
+            _settings.PinnedTrayIds.Remove(id);
+        }
+        else
+        {
+            if (_settings.PinnedTrayIds.Count >= 4)
+            {
+                SetBottomStatus("顶部最多固定 4 个托盘项，请先取消一个固定");
+                return;
+            }
+            _settings.PinnedTrayIds.Add(id);
+        }
+        SettingsStore.Save(_settings);
+        RefreshTrayItems(force: true);
+        _view.InvalidateVisual();
+    }
+
+    private void OpenTrayFlyout()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        RefreshTrayItems(force: true);
+        if (_trayFlyout is not null)
+        {
+            _trayFlyout.Activate();
+            return;
+        }
+        var flyout = new TrayFlyoutWindow(
+            () => _trayItems.ToList(),
+            InvokeTrayItem,
+            ToggleTrayPin,
+            Exit);
+        _trayFlyout = flyout;
+        flyout.Closed += (_, _) =>
+        {
+            _trayFlyout = null;
+            _view.InvalidateVisual();
+            AppLog.Write("TrayFlyout: closed");
+        };
+        AppLog.Write("TrayFlyout: show");
+        flyout.Show();
+        flyout.Activate();
+        AppLog.Write("TrayFlyout: shown active=" + flyout.IsActive);
+    }
+
+    private void InvokeTrayItem(string id)
+    {
+        var item = _trayItems.FirstOrDefault(candidate => candidate.Id == id);
+        if (item is null)
+        {
+            return;
+        }
+        AppLog.Write("Tray invoke: " + item.Id);
+        switch (item.Id)
+        {
+            case "onedrive":
+                OpenOneDrive();
+                break;
+            case "updates":
+                OpenUri("ms-settings:windowsupdate");
+                break;
+            case "battery":
+                OpenUri("ms-settings:batterysaver");
+                break;
+            case "network":
+                OpenSettings();
+                break;
+            case "volume":
+                OpenSettings();
+                break;
+            case "nvidia":
+                OpenNvidia();
+                break;
+            case "bluetooth":
+                OpenUri("ms-settings:bluetooth");
+                break;
+            case "security":
+            case "defender":
+                OpenUri("windowsdefender:");
+                break;
+            case "everything":
+                OpenEverything();
+                break;
+            case "clash":
+                FocusOrLaunchApp("clash");
+                break;
+            case "dsh":
+                FocusOrLaunchApp("dsh");
+                break;
+            case "carddesk":
+                OpenSettings();
+                break;
+            default:
+                SetBottomStatus("这个系统托盘项暂未配置动作：" + item.Title);
+                break;
+        }
+    }
+
+    private void OpenOneDrive()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "OneDrive");
+        if (Directory.Exists(folder))
+        {
+            OpenTarget("explorer.exe", "\"" + folder + "\"");
+            return;
+        }
+        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "OneDrive", "OneDrive.exe");
+        if (File.Exists(exe))
+        {
+            OpenTarget(exe, "");
+        }
+        else
+        {
+            SetBottomStatus("未找到 OneDrive 客户端");
+        }
+    }
+
+    private void OpenVolume()
+    {
+        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "sndvol.exe");
+        if (File.Exists(exe))
+        {
+            OpenTarget(exe, "");
+        }
+        else
+        {
+            OpenUri("ms-settings:sound");
+        }
+    }
+
+    private void OpenNvidia()
+    {
+        var exe = @"C:\Program Files\NVIDIA Corporation\Control Panel Client\nvcplui.exe";
+        if (File.Exists(exe))
+        {
+            OpenTarget(exe, "");
+        }
+        else
+        {
+            OpenUri("ms-settings:display");
+        }
+    }
+
+    private void OpenEverything()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("everything.exe") { UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Everything launch error: " + error.Message);
+            OpenUri("ms-settings:appsfeatures");
+        }
+    }
+
+    private void FocusOrLaunchApp(string appKey)
+    {
+        var target = AppCatalog.Get(appKey);
+        if (target is null)
+        {
+            return;
+        }
+        TouchRecentApp(appKey);
+        var candidates = _windows.GetCandidates(includeMinimized: true);
+        var candidate = ApplicationWindowResolver.FindBestCandidate(target, candidates, Array.Empty<IntPtr>());
+        if (candidate is not null)
+        {
+            if (Native.IsIconic(candidate.Handle) || !Native.IsWindowVisible(candidate.Handle))
+            {
+                Native.ShowWindow(candidate.Handle, Native.SW_RESTORE);
+            }
+            Native.SetForegroundWindow(candidate.Handle);
+            return;
+        }
+        TryLaunch(target);
+    }
+
+    private void OpenUri(string uri)
+    {
+        OpenTarget(uri, "");
+    }
+
+    private void OpenTarget(string fileName, string arguments)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("OpenTarget error: " + error.Message);
+            SetBottomStatus("无法打开：" + error.Message);
+        }
+    }
+
+    private void HideTaskbar()
+    {
+        if (_taskbarHandle == IntPtr.Zero)
+        {
+            _taskbarHandle = Native.FindWindow("Shell_TrayWnd", null);
+        }
+        if (_taskbarHandle != IntPtr.Zero && Native.IsWindowVisible(_taskbarHandle))
+        {
+            Native.ShowWindow(_taskbarHandle, Native.SW_HIDE);
+            _taskbarHidden = true;
+            AppLog.Write("Taskbar hidden");
+        }
+    }
+
+    private void RestoreTaskbar()
+    {
+        if (_taskbarHidden && _taskbarHandle != IntPtr.Zero)
+        {
+            Native.ShowWindow(_taskbarHandle, Native.SW_SHOW);
+            _taskbarHidden = false;
+            AppLog.Write("Taskbar restored");
+        }
+    }
+
+    private System.Windows.Forms.NotifyIcon CreateTray()
+    {
+        var tray = new System.Windows.Forms.NotifyIcon
+        {
+            Icon = System.Drawing.SystemIcons.Application,
+            Text = "车机桌面 CardDesk",
+            Visible = true,
+        };
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("打开设置", null, (_, _) => Application.Current.Dispatcher.Invoke(OpenSettings));
+        menu.Items.Add("重置网格", null, (_, _) => Application.Current.Dispatcher.Invoke(ResetGrid));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("还原桌面并退出", null, (_, _) => Application.Current.Dispatcher.Invoke(Exit));
+        tray.ContextMenuStrip = menu;
+        tray.DoubleClick += (_, _) => Application.Current.Dispatcher.Invoke(OpenSettings);
+        return tray;
+    }
+
+    private void StartEdgeGlideHelper()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "EdgeGlide.exe");
+            if (!File.Exists(path))
+            {
+                AppLog.Write("EdgeGlide: helper not found");
+                return;
+            }
+            if (Process.GetProcessesByName("EdgeGlide").Length > 0)
+            {
+                AppLog.Write("EdgeGlide: already running");
+                return;
+            }
+            var start = new ProcessStartInfo
+            {
+                FileName = path,
+                WorkingDirectory = AppContext.BaseDirectory,
+                UseShellExecute = false,
+            };
+            start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+            _edgeGlideProcess = Process.Start(start);
+            AppLog.Write("EdgeGlide: started pid=" + (_edgeGlideProcess?.Id.ToString() ?? "null"));
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("EdgeGlide start error: " + error.Message);
+        }
+    }
+
+    private void StopEdgeGlideHelper()
+    {
+        try
+        {
+            if (_edgeGlideProcess is not null && !_edgeGlideProcess.HasExited)
+            {
+                _edgeGlideProcess.Kill(entireProcessTree: true);
+                AppLog.Write("EdgeGlide: stopped");
+            }
+        }
+        catch
+        {
+        }
+        _edgeGlideProcess = null;
+    }
+
+    private void RestoreEverything()
+    {
+        _windowGuardTimer?.Stop();
+        _windowGuardTimer = null;
+        _commandTimer?.Stop();
+        _commandTimer = null;
+        _mouseGuard?.Dispose();
+        _mouseGuard = null;
+        _keyboardGuard?.Dispose();
+        _keyboardGuard = null;
+        StopEdgeGlideHelper();
+        try
+        {
+            _cornerMask?.Close();
+        }
+        catch
+        {
+        }
+        _cornerMask = null;
+        SetDetailChrome(false);
+        foreach (var managed in _managed.ToList())
+        {
+            try
+            {
+                var wasHidden = !Native.IsWindowVisible(managed.Handle);
+                _windows.Restore(managed);
+                if (wasHidden && Native.IsWindow(managed.Handle))
+                {
+                    Native.ShowWindow(managed.Handle, Native.SW_SHOW);
+                }
+            }
+            catch
+            {
+                // Continue restoring the remaining windows.
+            }
+        }
+        _managed.Clear();
+        _viewHidden.Clear();
+        foreach (var handle in _backgroundMinimized.ToList())
+        {
+            if (Native.IsWindow(handle) && (Native.IsIconic(handle) || !Native.IsWindowVisible(handle)))
+            {
+                Native.ShowWindow(handle, Native.SW_RESTORE);
+            }
+        }
+        _backgroundMinimized.Clear();
+        RestoreTaskbar();
+    }
+
+    public void EmergencyRestore()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _exiting = true;
+        try
+        {
+            _timer.Stop();
+        }
+        catch
+        {
+        }
+        RestoreEverything();
+    }
+
+    public void Exit()
+    {
+        if (_exiting)
+        {
+            return;
+        }
+        _exiting = true;
+        AppLog.Write("Controller: Exit");
+        _timer.Stop();
+        try
+        {
+            _settingsWindow?.Close();
+        }
+        catch
+        {
+        }
+        try
+        {
+            _appPicker?.Close();
+        }
+        catch
+        {
+        }
+        try
+        {
+            _trayFlyout?.Close();
+        }
+        catch
+        {
+        }
+        try
+        {
+            _messageCenterWindow?.Close();
+        }
+        catch
+        {
+        }
+        try
+        {
+            _messageToastWindow?.Close();
+        }
+        catch
+        {
+        }
+        try
+        {
+            _detailTopShield?.Close();
+        }
+        catch
+        {
+        }
+        RestoreEverything();
+        SettingsStore.Save(_settings);
+        try
+        {
+            _tray.Visible = false;
+            _tray.Dispose();
+        }
+        catch
+        {
+        }
+        ExitCompleted?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        if (!_exiting)
+        {
+            _exiting = true;
+            _timer.Stop();
+            RestoreEverything();
+        }
+        try
+        {
+            _tray.Visible = false;
+            _tray.Dispose();
+        }
+        catch
+        {
+        }
+    }
+}

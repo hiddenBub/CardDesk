@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace CardDesk;
+
+public sealed class MessageCenterWindow : Window
+{
+    private readonly Func<IReadOnlyList<DeskMessage>> _itemsProvider;
+    private readonly Action _clearRequested;
+    private readonly StackPanel _list = new();
+    private readonly TextBlock _countLabel = new();
+
+    public MessageCenterWindow(Func<IReadOnlyList<DeskMessage>> itemsProvider, Action clearRequested)
+    {
+        _itemsProvider = itemsProvider;
+        _clearRequested = clearRequested;
+        Title = "消息中心";
+        Width = 540;
+        Height = 600;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        Topmost = true;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        FontFamily = new FontFamily("Microsoft YaHei UI");
+        FontSize = 13;
+        Content = BuildContent();
+        Rebuild();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape)
+        {
+            Close();
+        }
+    }
+
+    private UIElement BuildContent()
+    {
+        var panel = new Border
+        {
+            Background = Brush(11, 19, 28),
+            BorderBrush = Brush(48, 68, 86),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(18),
+            Margin = new Thickness(8),
+        };
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var header = new Grid { Margin = new Thickness(2, 0, 0, 12) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var titleStack = new StackPanel();
+        titleStack.Children.Add(new TextBlock { Text = "消息中心", FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = Brush(242, 246, 250) });
+        _countLabel.FontSize = 10.5;
+        _countLabel.Foreground = Brush(147, 168, 186);
+        _countLabel.Margin = new Thickness(0, 4, 0, 0);
+        titleStack.Children.Add(_countLabel);
+        header.Children.Add(titleStack);
+        var close = MakeButton("×", Close, false);
+        close.Width = 32;
+        close.Height = 30;
+        close.Padding = new Thickness(0);
+        Grid.SetColumn(close, 1);
+        header.Children.Add(close);
+        root.Children.Add(header);
+
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 4, 0),
+        };
+        scroll.Content = _list;
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+
+        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var clear = MakeButton("清空消息", () =>
+        {
+            _clearRequested();
+            Rebuild();
+        }, false);
+        clear.Margin = new Thickness(0, 0, 8, 0);
+        footer.Children.Add(clear);
+        footer.Children.Add(MakeButton("关闭", Close, true));
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+        panel.Child = root;
+        return panel;
+    }
+
+    private void Rebuild()
+    {
+        _list.Children.Clear();
+        var messages = _itemsProvider();
+        _countLabel.Text = messages.Count == 0 ? "暂无消息" : $"共 {messages.Count} 条消息";
+        if (messages.Count == 0)
+        {
+            _list.Children.Add(new TextBlock
+            {
+                Text = "还没有应用消息。可通过 CardDesk 的消息接口或微信/QQ 未读标题检测接收消息。",
+                Foreground = Brush(147, 168, 186),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 20, 4, 20),
+            });
+            return;
+        }
+        foreach (var message in messages)
+        {
+            var row = new Border
+            {
+                Background = Brush(17, 28, 38),
+                BorderBrush = Brush(36, 54, 69),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 0, 0, 8),
+            };
+            var stack = new StackPanel();
+            var top = new StackPanel { Orientation = Orientation.Horizontal };
+            top.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(message.Source) ? "应用" : message.Source, Foreground = Brush(255, 138, 61), FontWeight = FontWeights.SemiBold, FontSize = 11.5 });
+            top.Children.Add(new TextBlock { Text = "  " + message.Time.ToString("MM-dd HH:mm"), Foreground = Brush(147, 168, 186), FontSize = 10.5 });
+            stack.Children.Add(top);
+            stack.Children.Add(new TextBlock
+            {
+                Text = message.Text,
+                Foreground = Brush(242, 246, 250),
+                FontSize = 13,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0),
+            });
+            row.Child = stack;
+            _list.Children.Add(row);
+        }
+    }
+
+    private static Button MakeButton(string text, Action onClick, bool accent)
+    {
+        var button = new Button
+        {
+            Content = text,
+            Background = accent ? Brush(255, 138, 61) : Brush(21, 34, 46),
+            Foreground = accent ? Brush(27, 18, 11) : Brush(242, 246, 250),
+            BorderBrush = accent ? Brush(255, 138, 61) : Brush(36, 54, 69),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 6, 14, 6),
+            FontFamily = new FontFamily("Microsoft YaHei UI"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Cursor = Cursors.Hand,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private static SolidColorBrush Brush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+}

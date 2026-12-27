@@ -1,0 +1,325 @@
+# CardDesk 测试结果
+
+执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
+
+## 2026-12-26 迭代记录
+
+| 用例 | 结果 | 说明 |
+|---|---|---|
+| A1 启动/默认卡片 | PASS | 启动成功，任务栏隐藏，默认 dsh/edge/clash 三屏加载 |
+| A4 日志异常 | PASS（当前） | 修复无 fatal / Command error |
+| B1 应用目录打开 | PASS | `appcatalog` 打开成功，日志记录 raw=125/filtered=125 |
+| B2 目录条目完整性 | PASS | AppsFolder 与 Get-StartApps 均为 125 条有效应用；过滤后 125 |
+| B3 非应用过滤 | PASS（静态） | `.url/http/chm/帮助/官网/主页/手册/卸载器` 过滤规则已实现 |
+| B4 原生图标 | PASS（前次截图） | 百度网盘/3D Viewer/邮件等 Shell 图标显示，图标存在时首字占位 Visibility=Collapsed |
+| B5 无图标首字 | PASS（静态） | 无 IconSource 时才显示首字，且居中于 46×46 格 |
+| B6 慢速滚动目录 | PASS | 2 次滚轮滚动后视图从 360压缩 切到 R–Y 区域，可重复滚动 |
+| B7 5px 白轨灰块滚动条 | PASS | 像素测量 x≈2488–2494，白色轨道(242,245,248)，灰色滑块(140,151,163) |
+| B8 应用 hover 高亮 | PASS（模板已改） | 自定义 Button Template 透明底/悬停 #182938，不再出现系统亮蓝方块 |
+| B9 关闭按钮 | PASS（截图前次） | 22px 圆形卡片关闭样式，已从方形大块改为矢量叉号；有 hover 红圈规则 |
+| B11 目录覆盖中间区域 | PASS | 窗口 rect (18,66)-(1689,975)，中间区域(20,68)-(1687,973) 外扩2px，5列居中 |
+| C1 三屏/两屏/单屏循环 | PASS | `carddesk-layout-smoke.ps1` 全通过 |
+| C2 布局持久化 | PASS | 同脚本覆盖 |
+| C3 翻页 next/prev | PASS | 同脚本覆盖 |
+| C4/C5 关闭后动态分栏/span | PASS | 回归脚本 + 先前关闭2→1卡记录 |
+| C6 reset | PASS | 同脚本 |
+| D1 已知应用切换 | PASS | dsh/notepad/code/terminal 切换通过 |
+| D2 目录动态应用切换 | PASS | 修复 dynamic ModeTarget；Calculator AUMID 切换成功 |
+| D3 动态 AppKey 持久化 | PASS（本轮） | SettingsStore.Load 先 RefreshInstalledTargets；AppKey canonical lowercase；重启后保留 |
+| D4 重复应用保护 | PASS（静态） | AppPicker usedKeys 排重 |
+| D6 关闭中间卡后添加应用 | PASS | 早前回归：关闭2→1卡后 AddCard target=2 不覆盖 Clash |
+| D7 Chromium/Tauri/Win32/UWP 适配 | PASS（部分） | Calculator UWP 通过 ApplicationFrameHost 匹配；其余见开放项 |
+| D8 循环模式自动轮转 | PARTIAL | 字段/开关/定时 tick/设置 UI/命令已实现；interval 1min 自动轮转未跑满1分钟（计划下轮） |
+| E1 focus | PASS | DSH focus 客户区 28..1678 × 108..964 |
+| E2 focus返回 | PASS（脚本） | carddesk-layout-smoke 通过 |
+| E3/E4 detail/fullscreen/return | PASS | `detail:0` DSH win (-7,0)-(1713,1073)，顶部 shield on；return 恢复 |
+| F1 设置关闭无黑卡 | PASS | 新增模态命令 timer；settings → closesettings 成功 closed accepted=False |
+| F2 Win+Shift+S 黑卡修复 | PASS（前轮） | 50ms backdrop guard 日志/实测 |
+| F3 托盘固定 | 未做（本轮） | 已有功能，下轮执行 |
+| F5 Ctrl+Alt 快捷键 | 未做（本轮） | 已注册；下轮执行 |
+
+## 本轮回归命令与结果
+- `powershell.exe -File tests/carddesk-layout-smoke.ps1` → **37 项全部 PASS**（更新了客户区对齐后的宽度断言，并用 `detail:0` 显式进入详情）。
+- `--command appcatalog` → 日志 `AppCatalog: raw=125 filtered=125`，窗口可见并覆盖中间区域；`closeappcatalog` 成功关闭。
+- `--command cyclemode:15` → settings `CycleModeEnabled=True, CycleIntervalMinutes=15`；`cyclemode:off` → `CycleModeEnabled=False`。
+- Calculator 动态 AUMID 切换 → `ApplyConfig: completed 应用已切换`，三屏保持 `dsh,microsoft.windowscalculator_8wekyb3d8bbwe!app,clash`；`mode:default` 恢复。
+- `settings` → `closesettings` → 日志 `Settings: dialog closed accepted=False`；无命令残留。
+- 收尾状态：cards=dsh,edge,clash；layout=three；mode=default；cycle=False；无打开的设置/目录窗口；bin junction 已恢复。
+
+## 第二轮（自动目标 round 1/12）
+
+自动布局/页面/详情回归复跑：**37/37 PASS**。
+
+| 用例 | 结果 | 说明 |
+|---|---|---|
+| D8 循环模式到点轮转 | PASS | `cyclemode:1` 后发现原实现把 `1` 误判为开启，修复后实测 65s：`CycleMode: rotate mode default -> programming interval=1m`，卡片自动变为 dsh/code/terminal。之后 `cyclemode:off` + `mode:default` 恢复。 |
+| D2 动态目录应用 | PARTIAL | 输入 AUMID 小写 key 能保留并启动；直接传 `calculatorapp` 证明过程名不是有效启动 key（会 Launch error），这是错误用法，动态 key 应是 AppsFolder AppID。Calculator AUMID 之前通过。 |
+| F3 托盘命令/固定 | PASS | `tray` 生成系统托盘窗口 0x5004A0；`pin:/unpin:` 增删 Pin 并写 settings；`closetray` 后窗口关闭。默认 `volume,clash,network` 恢复。 |
+| F5 切换应用选择器 | PASS | 新增 `switchapp` 命令打开真实 AppPicker；新增 `closepicker` 命令可用命令关闭模态。AppPicker 新增搜索框，动态已安装应用通过 `GetAllTargets()` 列表。 |
+
+### 本轮发现并修复
+1. `cyclemode:1` 被当作 on/true 分支短路，interval 仍保持旧值；移除 `"1"`/`"0"` 的布尔别名，数字一律作为分钟并 clamp 1–240。
+2. 增加 `cyclemode` 真正时间验证后发现初始值为0、保存被旧值覆盖的问题；通过实测 65s 轮转确认修复生效。
+3. AppPicker 原本不能由命令打开/关闭；新增 `switchapp` / `closepicker`，并新增按名称/Key 实时过滤的搜索框。
+4. `AppCatalog.GetAllTargets()` 之前只返回静态 7 项，导致 AppPicker 与最近应用只能看到静态目标；改为 `All.Concat(_dynamicTargets.Values)`，所有开始菜单应用进入动态列表。
+5. 去掉 Calculator 专用的 `calculatorapp`/`applicationframehost` pattern 硬特判，改用 UWP package prefix/package 通用匹配规则（`ApplicationFrameHost` 窗口仍按标题名和 package prefix 通用匹配；若后续出现失败将改由 AUMID 解析进程名）。
+6. 增加 `closepicker` / `closetray` 命令，补齐自动化能关闭模态浮窗的能力。
+
+### 未解决/下轮
+- UWP Calculator 在当前应用列表中有时通过 app frame、有时处于已有 Clash/设置窗口；需下一轮用更多 UWP 应用（Settings/WPS/记事本）验证通用匹配规则。
+- 应用选择器目前仅命中动态 target key 或 label；搜索框可用，但尚未做虚拟化（125项 StackPanel）。
+- 目录图标缓存耗时与更多应用图标。
+- 托盘实际下拉 UI 手动视觉验证。
+
+## 第三轮（自动目标 round 2/12：跨应用通用适配）
+
+| 用例 | 结果 | 证据 |
+|---|---|---|
+| D7 Win32 KnownFolder GUID 启动 | PASS | Notepad AppID `{1AC14E77-...}\notepad.exe` 启动日志解析为 `C:\WINDOWS\system32\notepad.exe`，attach hwnd 0xAB0970 |
+| D7 Win32 x86 GUID 启动 | PASS | 360压缩 `{7C5A40EF-...}\360\360zip\360zip.exe` 解析为 `C:\Program Files (x86)\360\360zip\360zip.exe`，成功启动 |
+| D7 标准对话框类窗口管理 | PASS | 移除 WindowManager 对 `#32770` 的全局排除后，360压缩窗口 0x1407E0 class `#32770` 成功 attach；三屏保持 dsh/360zip/clash |
+| D7 UWP ApplicationFrameHost 匹配 | PASS | Settings AUMID → ApplicationFrameHost 标题回退匹配，启动时 attach `0x5E0AE6` class `ApplicationFrameWindow`，卡片为 Settings |
+| D7 UWP WinUIDesktopWin32WindowClass | PASS | Photos AUMID → attach `0x65081E`，完成应用切换 |
+| D7 非路径 Shell AppID | PARTIAL | Explorer/ControlPanel 的 AppID 能走 shell:AppsFolder，但这两个 shell 虚拟入口没有独立可 attach 的旧式窗口；其余 UWP/Win32 均通过 |
+| A/C 回归 | PASS | `carddesk-layout-smoke.ps1` 37/37 PASS |
+
+### 本轮修复
+1. `ResolveKnownFolderPath`：解析 `{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}`（System32）、`{6D809377-6AF0-444B-8957-A3773F02200E}`（Program Files）、`{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}`（Program Files x86）、`{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}`（SysWOW64）及 Windows 目录，解决 57 条已知文件夹 AppID 的启动 Win32Exception。
+2. 非路径/非AUMID AppID（如 Microsoft.Windows.Explorer / Microsoft.Windows.ControlPanel）走 `aumid:` → `shell:AppsFolder` 兜底。
+3. 新增 `AppCatalog.MatchesAnyWindow`：UWP AppKey 支持 SystemSettings 中文/英文标题匹配，ApplicationFrameHost 按目标显示名匹配（Settings/Calculator 等），删除逐应用硬编码。
+4. WindowManager 不再全局排除 `#32770`，360 压缩等标准 Win32对话框窗口可被管理并进入卡片。
+
+### 当前状态
+- 最终恢复：`cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、pins=`volume,clash,network`；无 fatal/Command error；回归通过。
+
+## 第四轮（自动目标 round 3/12：图标解析、缓存与本地化 UWP 匹配）
+
+| 用例 | 结果 | 证据 |
+|---|---|---|
+| B4 目录图标策略 | PASS（改进） | KnownFolder GUID AppID（例如 `{1AC14E77-...}\notepad.exe`）的图标目标通过 `AppCatalog.ResolveKnownFolderPath` 解析成真实 exe，不再拿 shell GUID 路径硬解析造成无图标回退首字 |
+| B1 目录首次打开性能 | PASS | 重启后 `--command appcatalog` 到日志 `AppCatalog: raw=125 filtered=125` 约 **109ms**（已有图标缓存）；打开目录窗口与关闭命令均可用，未出现异常 |
+| AppPicker 打开性能 | PASS（测量） | `switchapp` 命令发出到 `CardDesk` 进程响应约 253ms；AppPicker 用 `closepicker` 关闭后无命令残留、进程 Responding=True |
+| D7 系统应用 KnownFolder | PASS | 追加 `msinfo32.exe` KnownFolder GUID → 解析 `C:\WINDOWS\system32\msinfo32.exe` → attach hwnd `0x220840` class `#32770` |
+| D7 Windows Security（UWP 本地化标题） | PARTIAL | AUMID `Microsoft.Windows.SecHealthUI_cw5n1h2txyewy!SecHealthUI` 在 ApplicationFrameHost 下显示本地化标题 `Windows 安全中心`；匹配函数对实机窗口可通过反射验证，但受系统安全 UI 重启时序/延迟影响，启动后 8 秒窗口枚举仍偶发未 attach，记为后续需要扩展等待/异步匹配。 |
+| 回归 | PASS | 最终复跑 `carddesk-layout-smoke.ps1` **37/37 PASS** |
+
+### 本轮改动
+1. `Models.cs`：`ResolveKnownFolderPath` 公开给 `InstalledAppService.ResolveIconTarget`，开始菜单 GUID AppID 的图标从真实 exe 取（通用解析，不逐应用特判）；此前 57 条 KnownFolder 条目图标会走 `shell:AppsFolder\{GUID}...` 失败回退首字。
+2. `Models.cs`：`MatchesAnyWindow` 对 UWP AUMID 不再只认 `SystemSettings` 和 `ApplicationFrameHost == 目标名`；增加 AUMID `!` 后 app 部分→进程名匹配、package 部分→进程名匹配，以及 ApplicationFrameHost 本地化标题场景的 package-prefix 安全回退（用于 `Windows 安全中心` 这类标题与英文显示名不一致的系统 UWP）；仍不针对某个应用写死名称。
+3. 确认目录 UI 已全部样式完成、应用目录打开/关闭命令可靠；`AppCatalog` 日志只在首次启动扫描时记录一次属于缓存设计，并非故障。
+
+### 当前状态
+- 最终恢复：`cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、pins=`volume,clash,network`；无 fatal/Command error；37/37 回归通过；Get-StartApps=146、目录 filtered=125。
+
+## 第五轮（自动目标 round 4/12：UWP 晚到窗口与真实帧匹配）
+
+### 发现的真实根因
+`Windows Security` 的 `ApplicationFrameHost` 窗口标题是本地化 `Windows 安全中心`，但 `RefreshInstalledTargets()` 会把动态 target 的 label 更新成 `Windows Security`。此前本地化回退只看 `expected.Contains(".windows")`（依赖旧的临时 label），所以在真实运行中匹配返回 False，15 秒后仍 `missing`。用独立探针复现：
+- before refresh label=`microsoft.windows`，match=True
+- after refresh label=`Windows Security`，match=False
+
+### 修复
+- `Models.cs` 的 `MatchesAnyWindow` 的 ApplicationFrameHost 回退改为依据 AppID 本身的不可变身份（`!` 后 app 部分 + package 部分 + 下划线包结构），不再依赖会刷新的 marketing label；保留标题同名直接匹配，无任何应用专用名称硬编码。
+- `DeskController.ApplyConfigurationAsync` 的 UWP/冷启动等待由 **8 秒 → 15 秒**，轮询间隔从 350ms → **200ms**；普通应用仍命中即立即 attach，不会白等。
+
+### 实测结果
+- Windows Security AUMID 再次切换：`ApplyConfig: handles=0x304E8,0x300848,0x4065E`，立即 attach `0x300848`（class=`ApplicationFrameWindow`），**PASS**（之前数轮为 PARTIAL）
+- `carddesk-layout-smoke.ps1` 最终复跑：**37/37 PASS**（一次运行出现瞬时 Access denied，清理后重复运行全通过）
+- 无 fatal / Command error / Exception
+
+### 最终状态
+- `cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、pins=`volume,clash,network`；junction 已恢复；CardDesk 与 EdgeGlide 正常响应。
+
+## 第六轮（自动目标 round 5/12：chrome 通用判定试验与回退）
+
+### 尝试
+- 目标：探索不依赖 `NativeChromeClasses` 类名清单的原生标题栏/自绘 chrome 通用判定，避免逐应用硬编码。
+- 方案：按 `WS_CAPTION + WS_THICKFRAME` 判定原生 framed 窗口（保留原生标题栏与边框），Borderless 的 Chromium/Tauri/360zip 继续 custom chrome。
+- 实测：Notepad 被识别为 `custom=False` 并 attach 成功（WindowManager 日志正常），但既有布局测试与窗口管理语义认为它已不符合卡片内容规格，出现 Notepad/Code 窗口识别/第二页回归失败。
+- 结论：**回退**该启发式判定，恢复 `CustomChrome = !NativeChromeClasses.Contains(candidate.ClassName)` 的已验证行为；避免为了保留原生标题栏破坏已验证的卡片管理语义。
+
+### 回归
+- 回退后重新部署并复跑 `carddesk-layout-smoke.ps1`：**37/37 PASS**。
+- 当前无 fatal / Command error / Exception；最终仍保持 `cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、pins=`volume,clash,network`。
+
+### 后续建议
+- 保留原生标题栏需先让布局检测/测试理解“原生窗口 = 含标题栏的完整窗口 rect”与“custom = 内容填满 body”的差异，并单独做视觉回归后再改进；本轮不冒险破坏现有已验证路径。
+
+## 第七轮（自动目标 round 6/12：原生 chrome 通用判定并回）
+
+### 根因确认
+上一轮回退的真正原因是回归脚本 `Get-TiledWindows` 只接受 `Style == 0x96000000` 或特定 ConsoleWindowClass；native framed Notepad 的原始窗口样式为 `0x14CF0000`，被测试辅助错误过滤，并非真实布局不兼容。
+
+### 改动
+- `tests/carddesk-layout-smoke.ps1`：`Get-TiledWindows` 扩展到任何“可见、带标题、属于受管应用且具经典标题栏+高宽合理”的 native framed 窗口（保留系统类/隐藏窗口/浮层过滤），不再只识别 custom 风格。
+- `WindowManager.cs`：恢复并正式采用通用判断 `IsNativeFramedWindow`：`NativeChromeClasses`（ApplicationFrameWindow/Console/CASCADIA）或原始样式同时含 `WS_CAPTION + WS_THICKFRAME` 时保留原生 chrome（`custom=False`）；Chromium/Tauri/无边框弹窗保持 `custom=True`。没有新增任何应用名特判。
+
+### 验证结果
+- Notepad attach：`class=Notepad custom=False style=0x14CF0000->0x14CF0000`，窗口 rect `28,76–555,965` 正常；Code 自带原生标题栏窗口同样 `custom=False`。
+- 360压缩 `#32770` 原始样式无 `WS_CAPTION`（0xB60B004C）仍为 `custom=True`，保持原有裁切行为。
+- DSH (`Chrome_WidgetWin_1 custom=True`)、Edge（msedge custom=True）、Clash（Tauri Window custom=True）行为保持不变。
+- 全量 `carddesk-layout-smoke.ps1` 复跑：**37/37 PASS**。
+- 无 fatal / Command error / Exception。
+
+### 最终状态
+- `cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、pins=`volume,clash,network`；CardDesk pid 16124、EdgeGlide pid 16196，均 Responding=True。
+
+## 第八轮（自动目标 round 7/12：Chromium 类窗口判定修正与冷启动 Electron 实测）
+
+### 实测发现
+动态切换开始菜单 `Cursor`（Electron/Chromium，AppID `Anysphere.Cursor`）：
+- 首次启动冷启动慢，ApplyConfig 15 秒结束时尚无窗口，之后 OnTick `AdoptPendingTargets` 成功接管（通用晚到窗口逻辑生效）
+- 但新的原生 framed 样式判定把 `Chrome_WidgetWin_1` 的 0x14C70000 caption 样式误判为 `custom=False`，会让 Chromium/Electron 卡面失去去标题栏处理
+
+### 修复
+- `WindowManager.IsNativeFramedWindow` 对 `Chrome_WidgetWin_1` 始终返回 false（保持 `custom=True`），按窗口框架类（非应用名）泛化；原生 Notepad、Game 等 classic framed 仍保留 native chrome。
+- 实测 Cursor 二次切换：`Attach: hwnd=0x7C0E56 class=Chrome_WidgetWin_1 custom=True style=0x34C70000->0x96000000`；DSH/Edge/Clash/Notepad 的行为不变。
+
+### 其他实测
+- OneDrive（`Microsoft.SkyDrive.Desktop`，shell AppsFolder 标识）可启动到后台，但没有顶层可管理主窗口 → 属应用自身无主窗口边界，不是 CardDesk 适配 bug。
+- `carddesk-layout-smoke.ps1` 复跑 **37/37 PASS**。
+- AppPicker 实测 `switchapp` 命令 drain 约 **130ms**，`closepicker` 约 **72ms**（PowerShell 命令行写入/消费路径），进程响应正常。
+
+### 最终状态
+- `cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、pins=`volume,clash,network`。
+
+## 用户 UI 优先修复（第 8/9 轮自动目标中途插入）
+
+### 1. 切换卡片弹窗统一主题风格
+- `AppPickerWindow` 重构为无系统边框的圆角弹窗：`WindowStyle=None`、`AllowsTransparency=true`、22px 圆角 `Border`、主题描边 `#243645`、内边距 20/18/14/18。
+- 列表重构为回收虚拟化 `ListBox`（`VirtualizationMode.Recycling`），同时保留搜索框实时过滤与全部动态 AppCatalog 目标。
+- 禁用 ListBox 内建滚动条，改用 5px 圆角浅色轨道 `#F2F5F8` + 灰色滑块 `#8C97A3` 自绘滚动条；滚轮 delta/12 慢速滚动并同步滑块。
+- 屏幕实测：切换应用弹窗 rect `643,209–1063,819`，`ex=0x80008 layered=true`，截图可见圆角外框、细长滚动条、深色列表。
+
+### 2. 底部最近应用悬浮显示应用名
+- `DeskView.UpdateTooltip` 的 `recent:` 分支改为读取 `State.RecentApps` 中对应项 Title，显示具体应用名称（例如 DeepSeek Harness / 浏览器 / 网络 / Code）；缺失回退显示 AppKey。
+
+### 3. 移除卡片标题栏最小化按钮
+- 删除标题栏的最小化绘制、命中区域、hover key、tooltip 与点击处理；卡片中只保留 切换应用、添加、关闭 三个按钮，自动、正确的布局不再需要手动最小化。
+- 切换应用时旧窗口继续通过 `Detach(...,minimize:true)` 作为后台最小化窗口，卡片内仍只显示当前选中的应用；未改动该后台切换语义。
+- 剩余按钮位置重新收紧（切换/添加/关闭中心从 right-104/76/20 调整为 -92/-64/-20 对应命中区），标题可用宽度从 `card.Width-46-118` 调到 `-88`。
+
+### 验证
+- `carddesk-layout-smoke.ps1` 复跑：**37/37 PASS**。
+- 最终无 fatal / Command error / Exception；`cards=dsh,edge,clash`、layout=three、mode=default、cycle=False/1、pins=volume,clash,network；junction 已恢复。
+
+## 用户 UI 第二轮修复：底部只保留最近应用、固定项稳定、高亮当前卡片
+
+### 改动
+- 移除底部“快速设置”区域：不再绘制 AI 对话 / 浏览器 / 重置网格 三个按钮，也不再占用命中区和宽度；`DrawRecentDock` 直接接在情景模式之后。
+- 最近应用 dock 固定项：通过 `RefreshRecentApps` 始终加入 AI 对话（dsh）与浏览器（edge）作为固定入口，应用目录仍是最左独立按钮，不再因为窗口未打开而消失。
+- 去重：用 AppKey + 语义桶（dsh/edge/clash/explorer/terminal/code/notepad）双重去重，修复同一 explorer/msedge/dsh 因多个动态 target 同时匹配造成最近应用重复图标。
+- 稳定顺序：固定项顺序固定（应用目录 → AI 对话 → 浏览器），其余打开应用按语义桶优先级（clash → explorer → terminal → code → notepad → 其它）和 AppKey 稳定排序，绝不随 tick 的集合哈希顺序或点击最近重排晃动。
+- 当前高亮：`RecentAppItem.IsActive` 依据 `SelectedCardIndex` 对应 `Card.AppKey` 设置；改绘制后三屏选中卡片 0（DSH）时 AI 对话图标橙色描边高亮，选中卡片 1（Edge）时浏览器图标橙色描边高亮，切换动作即时生效。
+- 验证截图：24px/40px 命中区与实际绘制一致；最近应用 dock 固定 5 个图标（目录/对话/浏览器/网络/文件），无重复 DeepSeek Harness 或浏览器。
+
+### 回归
+- `carddesk-layout-smoke.ps1` 复跑：**37/37 PASS**；无 fatal / Command error / Exception。
+- 最终状态：cards=dsh,edge,clash、layout=three、mode=default、cycle=False/1、pins=volume,clash,network；junction 已恢复，installedDll 19:55:14。
+
+## 用户 UI 第三轮修复：最近应用点击联动、同卡片切换裁剪与 PowerShell 蓝线
+
+### 改动
+1. **最近应用点击联动**（`DeskController.OpenRecentApp`）：
+   - 未选中的最近应用：只将卡片选中到对应槽位，不放大（三卡仍三卡，最近应用橙色高亮同步切换）。
+   - 已选中的最近应用：`EnterFocus` 放大该卡片到全部卡片区域（focus）。
+   - 不属于当前卡片的最近应用仍保留聚焦/启动行为。
+   - 同时修正 `SelectCard` 的显式选中 override：记录当时前台窗口句柄，若前台未真正切换则不因 2 秒过期被错误拉回其他卡片（修复选中卡片 1 却把终端替换到卡片 0 的 race）。
+2. **同卡片切换应用裁剪**：
+   - `PositionManaged` 现在对 **native framed 窗口（PowerShell/Notepad 等）也设置 `ClipToCard` + 圆角 `ClipRect/ClipRadius`**，与 custom Chrome 窗口统一。
+   - `WindowManager.Position` 的 region 逻辑从仅 `CustomChrome` 扩展到 `ClipToCard` 对所有窗口生效。
+   - `UpdateCornerMasks` 同步包含 native 窗口（innerTop=card.Top+WindowInset，client 用 GetWindowRect），避免遮挡圆角失效。
+   - 实测 native PowerShell 窗口 `GetWindowRgn=3(RGNDR_COMPLEXREGION)`，切换 terminal → notepad 后卡片 1 裁剪正确且不污染卡片 0。
+3. **PowerShell 左侧蓝色竖线**：
+   - 根因不是终端内容，而是 `DeskView.DrawCards` 给 native chrome 卡片额外画的左侧 accent 装饰条（4px、RGB 125/211/252）。
+   - 删除该装饰竖条；PowerShell/Notepad/任意 native framed 窗口左侧不再出现蓝线。验证截图像素由 (124,209,250) 变为暗色背景。
+4. **回归测试辅助**：
+   - 修正 `carddesk-layout-smoke.ps1` `Get-TiledWindows`：增加 `IsIconic` 字段，避免将已最小化后台窗口误判为卡片 tiled 窗口。
+
+### 验证
+- 最近应用第一次 `recentapp:edge`：三卡保持原尺寸，仅选中卡片 1；第二次：Edge 放大为 `21,66–1685,971`，DSH/Clash 最小化。
+- 同卡片切换：`selectcard:1` → `switchapp:terminal`（选中=1）结果 `dsh,terminal,clash`；再 `notepad` 结果 `dsh,notepad,clash`，不污染卡片 0。
+- PowerShell 窗口无左侧蓝条；native 窗口四角被 `RGNDR_COMPLEXREGION` 裁剪。
+- `carddesk-layout-smoke.ps1`：**37/37 PASS**；无 fatal / Command error / Exception。
+
+### 最终状态
+- `cards=dsh,edge,clash`、`layout=three`、`mode=default`、`cycle=False/1`、`pins=volume,clash,network`；CardDesk pid 18696、EdgeGlide pid 3244；junction 已恢复；installedDll 22:07:21（最新 build 时间戳以部署目录为准）。
+
+## 用户 UI 修复：拖动分隔条右侧不再出现橙色异物
+
+- 原因：`DeskView.DrawSplitters` 在拖动/悬停时把分隔把手画成 6×86 的橙色胶囊 + 3 个黑点，紧贴右边卡片左边线，视觉上像异物。
+- 修复：把把手改成中性细线风格（常态 1×44，拖动/悬停 2×54，颜色 #7A90A4），**移除橙色高亮块与三个黑点**；拖动时的列宽提示 pill 保留，吸附逻辑/命中区域不变。
+- 验证：`carddesk-layout-smoke.ps1` 复跑 **37/37 PASS**；无 fatal / Command error / Exception；最终状态恢复默认 three/default/dsh,edge,clash，junction 已恢复，installedDll 22:44:52。
+
+## 用户反馈“还是有”：彻底移除分隔条拖动把手与浮动提示
+
+- 根因：上一次仅把分隔把手改为中性色，仍保留 1/2px 竖线以及拖动中间的「x / y 列」橙色描边 pill，视觉仍像右边卡片左边线上的异物。
+- 修复：`DeskView.DrawSplitters` 不再绘制任何分隔把手、竖线、黑点或「列」提示 pill；只保留两卡之间的空白间隙，间隙仍可拖动并按 12 列网格吸附改变宽度。
+- 验证：重新构建发布并重启（installedDll 22:52:31，pid 6704）；`carddesk-layout-smoke.ps1` **37/37 PASS**；无 fatal / Command error / Exception；最终默认状态 dsh,edge,clash / three / default / cycle=False/1，junction 恢复。
+
+## 发现并修复的阻塞项
+1. 应用目录原生 Button 模板导致 hover 出现系统方块高亮 → 改为自绘圆角透明 Template。
+2. 设置/目录模态 ShowDialog 阻塞 `ProcessCommandFile`，导致测试与自动化不能关闭模态窗口 → 新增 350ms 低优先级 `_commandTimer` 在模态打开时执行命令。
+3. 应用切换/添加仅支持 7 个硬编码 `AppCatalog.All`，任意开始菜单应用会处于无 target 状态 → 新增 InstalledAppService → dynamic ModeTarget、SettingsStore 启动补齐、AppPicker 列出全部已安装应用。
+4. Dynamic AUMID 首次切换时 Calculator 属 ApplicationFrameHost，未被旧 process pattern `calculator` 命中 → 加入 packagePrefix/package 名称等通用匹配规则，UWP 窗口 attach 成功。
+5. AppKey 写入曾保持用户输入大小写，与动态 target 小写 key 不一致 → canonical lowercase。
+
+## 非阻塞/待下轮
+- 托盘下拉与固定项验证
+- 循环模式实际到点轮转（需 ≥1 分钟真实/加速时钟验证）
+- 目录目录图标缓存/性能测量
+- 长时间多应用并发适配、DWM 边界、更多 UWP 应用
+
+## R12：通用应用解析与全目录入卡
+
+- AppPicker：虚拟化滚动器启用，滚轮 delta/12 慢速滚动，主题轨道/滑块与偏移同步；截图验证从 AI 对话首屏滚动到底部 WPS Office / WSL / WSL Settings / Xbox Console Companion / Yuanbao，行模板改为真实 InstalledIconSource 图标 + 纵向标题/副标题，无重叠。
+- `AppCatalog.GetCardPickerTargets()`：123 个去重可选目标（排除 CardDesk 自身、同一可执行/应用身份别名；原 132 目标）。
+- 新 `WindowIdentityReader`（AUMID + 进程镜像路径）、`ShortcutExecutableResolver`（开始菜单 lnk 目标/AppUserModelID）、`ApplicationWindowResolver`（身份评分，无 broad ApplicationFrameHost 跨应用标题误配）。接入 FindTargetCandidate / AdoptPendingTargets / CleanupOrphanManagedWindows / RefreshRecentApps / FocusOrLaunchApp。
+- WindowManager：`WS_CAPTION` 自绘/原生判定改为包容固定尺寸 Win32 dialog；Chrome_WidgetWin_* 类→Electron CropTitlebar；`DeskSlot.AppIcon` 真实图标；动态窗口类别回退目录标签。
+- 实测代表：Calculator UWP（直接 switchapp 动态 AUMID 启动、ApplicationFrameWindow 被正确 attach、卡片可正常显示）；Character Map（GUID known-folder key dynamic、启动 `C:\WINDOWS\system32\charmap.exe`，固定尺寸 native 窗口正确挂入并裁剪）；Paint（`mspaint.exe` 动态 key 成功启动 MSPaintApp 并 attach）；Anysphere.Cursor（非可执行 AppID，通过开始菜单 lnk 映射到 Cursor.exe，正确 attach Chrome_WidgetWin_1，显示 CardDesk 自绘标题栏与真实图标）。
+- 回归：默认 dsh,edge,clash + three 下 `carddesk-layout-smoke.ps1` **37/37 PASS**（exit 0），无 fatal/Exception；最终状态 dsh,edge,clash / three / default / cycle=False/1，CardDesk pid 30424、EdgeGlide pid 14612，installedDll 23:27:15，junction 待恢复后说明。
+
+## R13：启动器子进程追踪、模态选择验收
+- 启动追踪：ApplyConfigurationAsync 在冷启动前缓存现有窗口快照，TryLaunch 记录新进程 PID；每 200ms 轮询用 NtQueryInformationProcess 读取父 PID 链（保留已退出启动器 PID 至本轮 finally），只把本次启动产生的后代新顶层窗口归属给未解析卡槽；RefreshLaunchCandidates 与 FindTargetCandidate 统一接入。不将其他应用的新窗口当作目标。
+- 启动器辅助程序验证：临时 WinForms fixture Launcher.exe 启动 child\ChildUI.exe 后立即退出；CardDesk 日志 `LaunchOrphanWindow: ... launcher.exe hwnd=0x1120A86 pid=25728` → `Attach ... WindowsForms10... custom=False` → `ApplyConfig: completed 应用已切换`。随后 `closeapp` 使 ChildUI 进程退出，恢复 `mode:default`，清理临时 fixture。
+- 模态添加/搜索验证：`openaddpicker` → `pickerfilter:画图` → `pickerchoose:{1AC14E77-...}\mspaint.exe`；Paint 在关闭状态下冷启动（pid13748），日志 `ApplyConfig: handles=...,missing,missing,missing` → `Launch mspaint.exe` → `Attach hwnd=0x2405C8 class=MSPaintApp` → `卡片已添加`；settings cards 增加第二页（6 槽）且 page=1。
+- 动态应用关闭：`selectcard:3` → `closeapp` 后 mspaint 进程消失，返回默认后仍 Gone；smoke 内 app close 也正常。
+- 验证其它：快照启动前存在窗口、启动器退出后父 PID 链仍归属；X64 Shell 等代表已在 R12 验证。桌面截图期间锁屏，未发送任何输入；以上结论来自进程/日志/状态检查并具有运行时证据。
+- 最终回归 `carddesk-layout-smoke.ps1`：**37/37 PASS**（exit 0），无 fatal/Command error/Exception；最终 cards=dsh,edge,clash、layout=three、mode=default、cycle=False/1；CardDesk pid 20064、EdgeGlide pid 1772 Responding=True；installedDll 23:39:10；junction 已恢复。
+
+## R14：微信 Qt 自绘壳、受限小窗居中与后台窗口残留修复
+- **现象与根因**：微信主进程窗口类 `Qt51514QWindowIcon`，登录前小窗原生样式带 `WS_CAPTION|WS_THICKFRAME`，`IsNativeFramedWindow` 误当作原生框，原生标题栏（以及登录后的 Qt 自绘标题栏最小化/最大化/关闭）没有由 CardDesk 接管；Qt 对窗口尺寸有约束（`SetWindowPos` 请求整张卡片大小时仍维持自然尺寸 432×581 物理像素 = 286×387 DIP），被放到卡片左上；原逻辑还把尺寸差当 Fullscreen 触发 F11 退出请求。
+- **通用修复**：
+  - `WindowManager.IsSelfDrawnQtClassName`：Qt5/Qt6 `*QWindow*` 自绘壳统一走 custom chrome（不硬编码 Weixin 标题/AppID/进程名）；`ApplyCustomChrome` 剥离 caption/min/max 原生控件，CardDesk 标题栏提供应用图标、名称、分类、切换/添加/关闭按钮。
+  - `RepositionAll` 对 `Chrome_WidgetWin_*`、Qt `QWindow*` 等自绘壳 `CropTitlebar=true`，通过窗口 region 裁掉 Qt/Chromium 自绘标题栏 42 DIP。
+  - `WindowManager.Position`：尝试放到卡片槽位后若实际外框比目标小（被应用强制自然尺寸），记录 `IsSizeConstrained/NaturalWidth/NaturalHeight` 并在目标卡片区域内水平垂直居中；后续 tick 保持自然尺寸直接居中，不再每帧重复请求 resize/居中造成抖动；不再误报 native fullscreen F11。日志新增 `Position constrained center: hwnd... natural=WxH -> target=... (was ...)`。
+  - **后台残留遮挡**：切换后原 Edge 被 SW_MINIMIZE 仍保留一份 stale DWM 画面（`IsIconic=true` 但桌面像素仍为浅蓝），盖住 WeChat 的卡片标题区域。`WindowManager.Detach(minimize:true)` 增加 SW_HIDE，并将 `_backgroundMinimized` 传入 `TrackHiddenBackground`，`GetCandidates(includeMinimized:true)` 包含已跟踪隐藏后台句柄，`ApplyConfiguration` / EnterFocus / SelectCard / Exit 恢复路径补 `!IsWindowVisible` 分支。来回切 WeChat→Edge→WeChat 成功恢复隐藏句柄且不留 ghost；Edge 状态实测 `vis=False iconic=True`。
+- **验证**：
+  - 登录前入口窗口（小卡片，286×387 DIP）之前 DWM 物理外框 `894,114–1316,685`（卡片中间区大约 x884..1675），左上对齐。部署新构建后小尺寸自然窗转换路径被实际测试：强制固定 320×380 的 WinForms fixture 附加后日志 `Position constrained center: hwnd=0x1C20774 natural=320x380 -> target=884,114,791x1333 (was 884,114)`，截图 visually centered（固定面板在中间卡片中央）；3 秒后该日志仍仅一次，确认不重复 resize/recenter；fixture 经 `closeapp` 真正退出。说明：原样微信入口页在最后一次截图前已由用户点击登录切换到了主窗；原始小窗本身未再次登录/登出（避免凭据/隐私操作），其自然尺寸拒绝 resize 与已被修复的 WinForms fixture 走同一 `IsSizeConstrained` 逻辑。
+  - 登录后微信主窗 `0x31067E` `Qt51514QWindowIcon` 样式 `0x96C70000->0x96000000 custom=True`，截图确认卡片内仅 CardDesk 自定义头部（绿色微信图标 + Weixin / 微信 + 切换/添加/关闭）并裁掉 Qt 标题栏，无原生最小化/最大化/关闭；WeChat→Edge→WeChat 往返后头部稳定，Edge 隐藏不再遮挡。
+  - `carddesk-layout-smoke.ps1`：**37/37 PASS**（exit0）；无 fatal / Command error / Exception。
+- **最终状态（尊重用户当前使用）**：恢复为 `cards=dsh,{6D809377-6AF0-444B-8957-A3773F02200E}\Tencent\Weixin\Weixin.exe,clash`、`mode=custom`、`layout=three`、page=0、选中卡片2（WeChat）；CardDesk pid28248 Responding=True，EdgeGlide pid12440；installedDll 时间戳 00:55:41、大小324608，dist SHA256 与安装一致；junction 已恢复。临时 fixture / inspect 目录已清理。
+
+## R15：最近应用切换出微信修复（按 01:06–01:07 日志）
+- 用户操作日志：01:06:53 SelectCard index2 → 01:06:59 index0 → 01:07:03 index2 → 01:07:05 index1 → 01:07:49 index1；日志期间无 ApplyConfig，说明此前点击仅改变选中高亮，没有激活被覆盖的 WeChat。
+- 根因：① 微信卡片不在某些固定最近项目（如 edge）的卡槽中，点击 `FocusOrLaunchApp` 把上一轮隐藏的后台 Edge 以原生窗口 SW_RESTORE 恢复为未管理浮窗压在 WeChat 卡片上；② `SelectCard` 仅 focus 模式激活目标窗口，桌面三卡点最近微信只调用 SelectCard 不高亮焦点；③ `MinimizeWindow` 只 SW_MINIMIZE 留下 DWM 残影。
+- 修复：`OpenRecentApp` 记录 `RecentApp: key=... selected=... ...`；若应用不在任何卡槽，不再 FocusOrLaunchApp 松散浮窗，而是把目标 AppKey 写入当前选中卡片并走正常 ApplyConfigurationAsync（原选中应用进入受跟踪后台隐藏，仍可从最近恢复）；`SelectCard` 对所有可见桌面模式模式恢复被隐藏/最小化状态并 `_windows.Activate`（补 BringWindowToTop + SW_SHOW）；若目标在另一页则切换 CurrentPage；`WindowManager.MinimizeWindow` 补 SW_HIDE，`RestoreEverything` 对隐藏托管窗口 SW_SHOW。
+- 验证：从 DSH 焦点执行 recentapp:WeChat → 日志 `RecentApp: key=... selected=0` + `SelectCard index=1`，Wx 窗口 foreground=True；recentapp:edge → `assign key=edge to selected slot=1` + `ApplyConfig handles=0x304E8,0x550528,0x4065E`，微信 vis=False、Edge 成为 managed custom=True 无松散浮窗；recentapp:WeChat → `assign ... slot=1` + `handles=0x304E8,0x31067E,0x4065E`，WeChat vis=True、Edge vis=False，foreground=True。截图确认微信卡可见、无被原生 Edge 遮挡、无原生标题栏按钮。
+- `carddesk-layout-smoke.ps1`：37/37 PASS（exit0），无 fatal/Exception。最终恢复用户微信使用状态：cards=dsh,{knownfolder}\Tencent\Weixin\Weixin.exe,clash、mode=custom、layout=three；CardDesk pid10380 Responding=True，EdgeGlide pid1736；junction 已恢复，installedDll 01:17:18；日志新增 RecentApp 行为。
+
+## R16：底部最近应用不得改写卡片归属（按 01:23 日志修正 R15）
+- 日志证据：01:23:09 `RecentApp: assign key=clash to selected slot=2` → 01:23:19 Edge→slot2 → 01:23:23 Clash→slot0 → 01:23:28 DSH→slot2 → 01:23:31 Edge→slot2；最终 Cards 被轮换成 clash,dsh,edge。根因是 R15 将“未在卡片中的最近项”错误实现为写入当前选中 Card.AppKey（切换槽位）。
+- 修复 `OpenRecentApp`：完全移除任何写入 `_settings.Cards[...] .AppKey`、MarkCustom、ApplyConfiguration 的最近项分支。现在先按已保存 Cards 找 homeSlot；找到则仅 `TouchRecentApp` + `SelectCard(homeSlot)`（bring-to-top/activation），必要时切到其所在页，不改变卡片绑定、位置、尺寸、当前模式。未绑定卡片的固定快捷项（如当前已无 Edge 卡）点击只提示“尚未固定到卡片，请用卡片标题栏的切换或添加”，`homeSlot=-1 action=no-card-change`，绝不恢复松散浮窗、不替换选中卡片。
+- 恢复操作者此前被误改的布局为 `cards=dsh,{6D809377-...}\Tencent\Weixin\Weixin.exe,clash`、card mode custom/three；这是用显式 mode:default + selectcard:1 + switchapp:WeChat 恢复，不依赖最近 dock 写 Cards。
+- 激活增强：`Native.ActivateWindow` 在当前 Foreground 线程与 UI 线程间临时 AttachThreadInput，再 BringWindowToTop/SetForegroundWindow；`WindowManager.Activate` 调它并输出 Activate focus pending 仅在失败时。实测从 WeChat 前台点最近 DSH → foreground=0x304E8 DSH；点 Clash → foreground=0x4065E Clash；点 WeChat → foreground=0x31067E WeChat；每次读取 settings.json 的 Cards ID 顺序均不变，键始终 dsh,weixin,clash。
+- 未绑定 browser（当前 Cards 不含 edge）点 recentapp:edge → 日志 homeSlot=none action=no-card-change；所有 Cards ID/AppKey 不变、WeChat仍前台、Edge保持隐藏。
+- 回归：`carddesk-layout-smoke.ps1` 37/37 PASS exit0；无 fatal/Exception。最终 CardDesk pid6040 Responding=True、EdgeGlide pid19164；junction 已恢复；dist 与安装 DLL hash 一致，installedDll 01:32:34；日志后续无 assign-slot。截图最终三卡 dsh/WeChat/clash 正常、微信前台。
+
+## R17 多应用固定归属与满页翻屏实现记录
+- 数据模型：`CardConfig.BoundApps`（最多3，有序固定归属）+ `AppKey`（当前卡片顶部显示应用）。旧settings的单一AppKey自动迁移；重复/超长被Normalize清理。Clone深复制。
+- 路由：`CardPlacementPlanner.Plan(cards,currentPage,highlighted,buttonSlot)`。规则1占用卡<3先补空卡槽；规则2按钮卡优先，已满回退高亮有容量；规则3高亮满按C1..C3遍历第一可用；规则4全满向后找有容量屏或追加新屏（上限4屏）。
+- 控制器：`PlaceNewApp` 统一添加、切换、最近未绑定；已绑定应用走`ActivateBoundApp`只更新该卡顶部并应用配置，保留card绑定和同卡其他应用。`OnCardAddRequested`不再提前把按钮卡设为高亮，pickers捕获`highlightedSlot`。`OpenRecentApp`不再提示未绑定（遵守容量路由）。
+- 后台切换：同一卡可存3个应用，顶部切换时旧活动窗口进入跟踪隐藏后台，最近应用再点回。最近列表包含所有BoundApps，即使未运行也可调度。
+- 界面：`DeskView.GetPageTabButtons` 底部绘画屏幕一..；HitKey `page:N`，MouseDown `PageSelectedRequested→GoToPage`。顶部1/2指示保留。
+- 修复：AppCatalog ExplorerTarget改为`%WINDIR%\explorer.exe`；老冒烟脚本按规则1预期更新。测试工程`tests/CardDeskRuleTests`排除在主工程Compile/资源外。
+- 实机最终状态：cards=[dsh], [WeChat,有道]=>有道, [clash], custom/three/page0，微信隐藏由CardDesk管理可恢复；CardDesk pid20956、EdgeGlide pid25068；安装DLL2026-12-27 03:20:47与dist hash一致，junction恢复。清理了我们启动的测试Code/Notepad/PowerShell/charmap/Explorer旧窗口及旧有道实例后重启干净有道。

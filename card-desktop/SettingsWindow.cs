@@ -1,0 +1,669 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+
+namespace CardDesk;
+
+public sealed class SettingsWindow : Window
+{
+    private static readonly SolidColorBrush BackgroundBrush = Brush(11, 18, 25);
+    private static readonly SolidColorBrush SurfaceBrush = Brush(17, 27, 36);
+    private static readonly SolidColorBrush SurfaceAltBrush = Brush(21, 34, 46);
+    private static readonly SolidColorBrush StrokeBrush = Brush(36, 54, 69);
+    private static readonly SolidColorBrush TextPrimary = Brush(242, 246, 250);
+    private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
+    private static readonly SolidColorBrush Accent = Brush(255, 138, 61);
+    private static readonly SolidColorBrush DarkInk = Brush(27, 18, 11);
+
+    private readonly DeskSettings _draft;
+    private readonly Dictionary<string, CheckBox> _checks = new();
+    private readonly Dictionary<string, Button> _sideButtons = new();
+    private readonly Dictionary<string, Button> _sideButtonSamples = new();
+    private readonly Dictionary<string, Button> _layoutButtons = new();
+    private readonly CheckBox _cycleModeCheck;
+    private readonly TextBox _cycleIntervalBox;
+    private TextBlock _wallpaperLabel = null!;
+    private TextBlock _onlineStatus = null!;
+    private Button _picsumButton = null!;
+    private Button _wallhavenButton = null!;
+    private bool _downloading;
+    private Slider _volumeSlider = null!;
+    private TextBlock _volumeLabel = null!;
+    private Button _muteButton = null!;
+    private TextBlock _networkStatus = null!;
+    private ComboBox _wifiProfiles = null!;
+    private Button _wifiConnectButton = null!;
+    private bool _syncingVolume;
+
+    public DeskSettings? Result { get; private set; }
+
+    public SettingsWindow(DeskSettings current)
+    {
+        _cycleModeCheck = new CheckBox();
+        _cycleIntervalBox = new TextBox();
+        _draft = current.Clone();
+        _draft.Normalize();
+
+        Title = "车机桌面设置";
+        Width = 680;
+        Height = 760;
+        MinHeight = 600;
+        MaxHeight = 920;
+        ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        ShowInTaskbar = false;
+        Topmost = true;
+        Background = BackgroundBrush;
+        Foreground = TextPrimary;
+        FontFamily = new FontFamily("Microsoft YaHei UI");
+        FontSize = 13;
+
+        Content = BuildContent();
+        LoadSystemControls();
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, 1))
+            {
+                Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, 1);
+            }
+        };
+    }
+
+    private UIElement BuildContent()
+    {
+        var root = new Grid { Margin = new Thickness(24, 20, 24, 20) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var header = new StackPanel();
+        header.Children.Add(new TextBlock
+        {
+            Text = "车机桌面设置",
+            FontSize = 22,
+            FontWeight = FontWeights.Bold,
+            Foreground = TextPrimary,
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = "顶部状态监控可自行选择显示内容，并决定放在左侧还是右侧。",
+            FontSize = 12.5,
+            Foreground = TextSecondary,
+            Margin = new Thickness(0, 7, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
+
+        var scroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Margin = new Thickness(0, 18, 0, 14),
+            Padding = new Thickness(0, 0, 6, 0),
+        };
+        var body = new StackPanel();
+        body.Children.Add(SectionTitle("系统控制"));
+        body.Children.Add(new TextBlock
+        {
+            Text = "声音和网络由车机桌面直接接管；Wi-Fi 仅列出本机已保存的配置。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+        var volumeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        volumeRow.Children.Add(new TextBlock { Text = "音量", VerticalAlignment = VerticalAlignment.Center, Width = 44 });
+        _volumeSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Width = 250,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsSnapToTickEnabled = true,
+            TickFrequency = 1,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        volumeRow.Children.Add(_volumeSlider);
+        _volumeLabel = new TextBlock { Width = 42, VerticalAlignment = VerticalAlignment.Center, Foreground = TextSecondary };
+        volumeRow.Children.Add(_volumeLabel);
+        _muteButton = BuildButton("静音", ToggleMute, false);
+        _muteButton.MinWidth = 76;
+        volumeRow.Children.Add(_muteButton);
+        _volumeSlider.ValueChanged += (_, _) => OnVolumeChanged();
+        body.Children.Add(volumeRow);
+
+        _networkStatus = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+        body.Children.Add(_networkStatus);
+        var networkRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+        _wifiProfiles = new ComboBox
+        {
+            Width = 230,
+            Height = 32,
+            Margin = new Thickness(0, 0, 8, 0),
+            Background = SurfaceAltBrush,
+            Foreground = TextPrimary,
+            BorderBrush = StrokeBrush,
+        };
+        var itemStyle = new Style(typeof(ComboBoxItem));
+        itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, SurfaceAltBrush));
+        itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, TextPrimary));
+        _wifiProfiles.ItemContainerStyle = itemStyle;
+        networkRow.Children.Add(_wifiProfiles);
+        _wifiConnectButton = BuildButton("连接", ConnectWifi, false);
+        _wifiConnectButton.Margin = new Thickness(0, 0, 8, 0);
+        networkRow.Children.Add(_wifiConnectButton);
+        networkRow.Children.Add(BuildButton("刷新", LoadNetwork, false));
+        body.Children.Add(networkRow);
+
+        body.Children.Add(SectionTitle("顶部状态监控"));
+        foreach (var definition in StatusItemCatalog.All)
+        {
+            body.Children.Add(BuildStatusRow(definition));
+        }
+
+        body.Children.Add(SectionTitle("12 列网格与卡片"));
+        body.Children.Add(new TextBlock
+        {
+            Text = "卡片宽度按网页 12 列网格计算，拖动分隔条时只会吸附到整数列，不会任意拉伸。默认三张卡片为 4 / 4 / 4 列。卡片标题栏提供切换应用、添加卡片、最小化、关闭卡片；顶部只保留卡片选择和页面切换。",
+            FontSize = 11.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+        });
+
+        body.Children.Add(SectionTitle("分屏布局"));
+        var layoutRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        foreach (var item in new[]
+                 {
+                     (Id: "three", Label: "三屏"),
+                     (Id: "two", Label: "两屏"),
+                     (Id: "one", Label: "单屏"),
+                 })
+        {
+            var layoutButton = BuildButton(item.Label, () => SetDraftLayout(item.Id), false);
+            layoutButton.Margin = new Thickness(0, 0, 10, 0);
+            _layoutButtons[item.Id] = layoutButton;
+            layoutRow.Children.Add(layoutButton);
+        }
+        body.Children.Add(layoutRow);
+        body.Children.Add(new TextBlock
+        {
+            Text = "三屏 / 两屏 / 单屏改变当前屏显示的卡片数量；顶部不再显示布局按钮。单屏仍保留卡片外框，点击卡片进入详情后才全屏。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
+        body.Children.Add(SectionTitle("长期循环模式"));
+        var cycleRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        _cycleModeCheck.Content = "启用自动循环（常规 → 编程 → 文案）";
+        _cycleModeCheck.Foreground = TextPrimary;
+        _cycleModeCheck.VerticalAlignment = VerticalAlignment.Center;
+        _cycleModeCheck.Margin = new Thickness(0, 0, 16, 0);
+        cycleRow.Children.Add(_cycleModeCheck);
+        cycleRow.Children.Add(new TextBlock
+        {
+            Text = "间隔（分钟）：",
+            Foreground = TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        _cycleIntervalBox.Width = 70;
+        _cycleIntervalBox.Background = SurfaceAltBrush;
+        _cycleIntervalBox.Foreground = TextPrimary;
+        _cycleIntervalBox.BorderBrush = StrokeBrush;
+        _cycleIntervalBox.Padding = new Thickness(6, 3, 6, 3);
+        cycleRow.Children.Add(_cycleIntervalBox);
+        body.Children.Add(cycleRow);
+        body.Children.Add(new TextBlock
+        {
+            Text = "开启后按间隔在常规、编程、文案三个情景模式之间轮转；在桌面/聚焦/详情状态都会先返回桌面再切换，间隔范围 1–240 分钟。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
+        body.Children.Add(SectionTitle("桌面壁纸"));
+        _wallpaperLabel = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 8),
+        };
+        body.Children.Add(_wallpaperLabel);
+        var wallpaperRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        var chooseWallpaper = BuildButton("选择壁纸图片…", ChooseWallpaper, false);
+        chooseWallpaper.Margin = new Thickness(0, 0, 10, 0);
+        var clearWallpaper = BuildButton("清除壁纸", () =>
+        {
+            _draft.WallpaperPath = "";
+            UpdateWallpaperLabel();
+        }, false);
+        wallpaperRow.Children.Add(chooseWallpaper);
+        wallpaperRow.Children.Add(clearWallpaper);
+        body.Children.Add(wallpaperRow);
+
+        body.Children.Add(new TextBlock
+        {
+            Text = "在线壁纸（免费，无需 API Key）",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TextPrimary,
+            Margin = new Thickness(0, 2, 0, 6),
+        });
+        var onlineRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+        _picsumButton = BuildButton("Picsum 随机", () => ChooseOnlineWallpaper("picsum"), false);
+        _picsumButton.Margin = new Thickness(0, 0, 10, 0);
+        _wallhavenButton = BuildButton("Unsplash 精选", () => ChooseOnlineWallpaper("unsplash"), false);
+        onlineRow.Children.Add(_picsumButton);
+        onlineRow.Children.Add(_wallhavenButton);
+        body.Children.Add(onlineRow);
+        _onlineStatus = new TextBlock
+        {
+            Text = "免费壁纸源：Lorem Picsum / Unsplash 精选；下载后点击“保存并应用”",
+            FontSize = 10.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        body.Children.Add(_onlineStatus);
+
+        body.Children.Add(new TextBlock
+        {
+            Text = "设置保存在本机：" + SettingsStore.FilePath,
+            FontSize = 10.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        scroll.Content = body;
+        Grid.SetRow(scroll, 1);
+        root.Children.Add(scroll);
+
+        var footer = new Grid();
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var defaults = BuildButton("恢复默认", RestoreDefaults, false);
+        Grid.SetColumn(defaults, 0);
+        defaults.HorizontalAlignment = HorizontalAlignment.Left;
+        footer.Children.Add(defaults);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        var cancel = BuildButton("取消", () => { DialogResult = false; Close(); }, false);
+        cancel.Margin = new Thickness(0, 0, 10, 0);
+        var save = BuildButton("保存并应用", Save, true);
+        actions.Children.Add(cancel);
+        actions.Children.Add(save);
+        Grid.SetColumn(actions, 1);
+        footer.Children.Add(actions);
+        Grid.SetRow(footer, 2);
+        root.Children.Add(footer);
+
+        SyncControls();
+        return root;
+    }
+
+    private static TextBlock SectionTitle(string text)
+    {
+        return new TextBlock
+        {
+            Text = text,
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TextPrimary,
+            Margin = new Thickness(0, 6, 0, 9),
+        };
+    }
+
+    private UIElement BuildStatusRow(StatusItemDefinition definition)
+    {
+        var item = _draft.TopItems.First(candidate => candidate.Id == definition.Id);
+        var border = new Border
+        {
+            Background = SurfaceBrush,
+            BorderBrush = StrokeBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var copy = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        copy.Children.Add(new TextBlock
+        {
+            Text = definition.Title,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TextPrimary,
+        });
+        copy.Children.Add(new TextBlock
+        {
+            Text = definition.Description,
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 0),
+        });
+        Grid.SetColumn(copy, 0);
+        grid.Children.Add(copy);
+
+        var check = new CheckBox
+        {
+            Content = "显示",
+            IsChecked = item.Visible,
+            Foreground = TextPrimary,
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 14, 0),
+            Cursor = Cursors.Hand,
+        };
+        Grid.SetColumn(check, 1);
+        grid.Children.Add(check);
+        _checks[definition.Id] = check;
+
+        var sideButton = BuildButton(SideLabel(item.Side), () => ToggleSide(definition.Id), false);
+        sideButton.Width = 72;
+        sideButton.Height = 34;
+        sideButton.Padding = new Thickness(0);
+        Grid.SetColumn(sideButton, 2);
+        grid.Children.Add(sideButton);
+        _sideButtons[definition.Id] = sideButton;
+        _sideButtonSamples[definition.Id] = sideButton;
+
+        border.Child = grid;
+        return border;
+    }
+
+    private void ToggleSide(string id)
+    {
+        var item = _draft.TopItems.First(candidate => candidate.Id == id);
+        item.Side = item.Side == Side.Left ? Side.Right : Side.Left;
+        if (_sideButtons.TryGetValue(id, out var button))
+        {
+            button.Content = SideLabel(item.Side);
+            button.BorderBrush = item.Side == Side.Right ? Accent : StrokeBrush;
+        }
+    }
+
+    private void SyncControls()
+    {
+        foreach (var item in _draft.TopItems)
+        {
+            if (_checks.TryGetValue(item.Id, out var check))
+            {
+                check.IsChecked = item.Visible;
+            }
+            if (_sideButtons.TryGetValue(item.Id, out var button))
+            {
+                button.Content = SideLabel(item.Side);
+                button.BorderBrush = item.Side == Side.Right ? Accent : StrokeBrush;
+            }
+        }
+        UpdateWallpaperLabel();
+        UpdateLayoutButtons();
+        _cycleModeCheck.IsChecked = _draft.CycleModeEnabled;
+        _cycleIntervalBox.Text = _draft.CycleIntervalMinutes.ToString();
+    }
+
+    private void RestoreDefaults()
+    {
+        var defaults = new DeskSettings();
+        defaults.Normalize();
+        _draft.TopItems = defaults.TopItems;
+        _draft.WallpaperPath = "";
+        _draft.Layout = "three";
+        _draft.CycleModeEnabled = false;
+        _draft.CycleIntervalMinutes = 10;
+        _draft.CurrentPage = 0;
+        SyncControls();
+        UpdateWallpaperLabel();
+    }
+
+    private void ChooseWallpaper()
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择壁纸",
+            Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif|所有文件|*.*",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            _draft.WallpaperPath = dialog.FileName;
+            UpdateWallpaperLabel();
+        }
+    }
+
+    private void UpdateWallpaperLabel()
+    {
+        _wallpaperLabel.Text = string.IsNullOrWhiteSpace(_draft.WallpaperPath)
+            ? "未设置壁纸（使用默认深色渐变背景）"
+            : _draft.WallpaperPath;
+    }
+
+    private void SetDraftLayout(string layout)
+    {
+        _draft.Layout = layout;
+        UpdateLayoutButtons();
+    }
+
+    private void UpdateLayoutButtons()
+    {
+        foreach (var item in _layoutButtons)
+        {
+            var selected = item.Key == _draft.Layout;
+            item.Value.Background = selected ? Accent : SurfaceAltBrush;
+            item.Value.Foreground = selected ? DarkInk : TextPrimary;
+            item.Value.BorderBrush = selected ? Accent : StrokeBrush;
+        }
+    }
+
+    private async void ChooseOnlineWallpaper(string provider)
+    {
+        if (_downloading)
+        {
+            return;
+        }
+        _downloading = true;
+        _picsumButton.IsEnabled = false;
+        _wallhavenButton.IsEnabled = false;
+        _onlineStatus.Text = provider == "picsum"
+            ? "正在从 Lorem Picsum 下载…"
+            : provider == "unsplash"
+                ? "正在从 Unsplash 下载…"
+                : "正在从 Wallhaven 下载…";
+        try
+        {
+            var path = await WallpaperProviderService.DownloadRandomAsync(provider);
+            _draft.WallpaperPath = path;
+            UpdateWallpaperLabel();
+            _onlineStatus.Text = "在线壁纸已下载并选用，点击“保存并应用”后生效。";
+        }
+        catch (Exception error)
+        {
+            _onlineStatus.Text = "下载失败：" + error.Message;
+        }
+        finally
+        {
+            _downloading = false;
+            _picsumButton.IsEnabled = true;
+            _wallhavenButton.IsEnabled = true;
+        }
+    }
+
+    private void LoadSystemControls()
+    {
+        try
+        {
+            _syncingVolume = true;
+            _volumeSlider.Value = Math.Round(CoreAudioService.GetVolume() * 100);
+            _syncingVolume = false;
+            _volumeLabel.Text = ((int)Math.Round(_volumeSlider.Value)) + "%";
+            _muteButton.Content = CoreAudioService.IsMuted() ? "取消静音" : "静音";
+        }
+        catch
+        {
+            _volumeLabel.Text = "—";
+        }
+        LoadNetwork();
+    }
+
+    private void OnVolumeChanged()
+    {
+        if (_syncingVolume)
+        {
+            return;
+        }
+        var value = (float)(_volumeSlider.Value / 100.0);
+        CoreAudioService.SetVolume(value);
+        _volumeLabel.Text = ((int)Math.Round(_volumeSlider.Value)) + "%";
+    }
+
+    private void ToggleMute()
+    {
+        CoreAudioService.ToggleMute();
+        _muteButton.Content = CoreAudioService.IsMuted() ? "取消静音" : "静音";
+    }
+
+    private void LoadNetwork()
+    {
+        _networkStatus.Text = NetworkService.GetSummary();
+        var profiles = NetworkService.GetSavedProfiles();
+        _wifiProfiles.ItemsSource = profiles;
+        if (profiles.Count > 0)
+        {
+            _wifiProfiles.SelectedIndex = 0;
+        }
+    }
+
+    private async void ConnectWifi()
+    {
+        if (_wifiProfiles.SelectedItem is not string profile || string.IsNullOrWhiteSpace(profile))
+        {
+            _networkStatus.Text = "未选择已保存的 Wi-Fi";
+            return;
+        }
+        _wifiConnectButton.IsEnabled = false;
+        _networkStatus.Text = "正在连接：" + profile;
+        NetworkService.Connect(profile);
+        await System.Threading.Tasks.Task.Delay(2000);
+        _networkStatus.Text = NetworkService.GetSummary();
+        _wifiConnectButton.IsEnabled = true;
+    }
+
+    private void Save()
+    {
+        foreach (var item in _draft.TopItems)
+        {
+            if (_checks.TryGetValue(item.Id, out var check))
+            {
+                item.Visible = check.IsChecked == true;
+            }
+        }
+        _draft.Normalize();
+        _draft.CycleModeEnabled = _cycleModeCheck.IsChecked == true;
+        if (int.TryParse(_cycleIntervalBox.Text, out var cycleMinutes))
+        {
+            _draft.CycleIntervalMinutes = Math.Clamp(cycleMinutes, 1, 240);
+        }
+        Result = _draft.Clone();
+        Result.Normalize();
+        DialogResult = true;
+        Close();
+    }
+
+    private static string SideLabel(Side side)
+    {
+        return side == Side.Left ? "左侧" : "右侧";
+    }
+
+    private static Button BuildButton(string text, Action onClick, bool accent)
+    {
+        var button = new Button
+        {
+            Content = text,
+            Style = CreateButtonStyle(),
+            Background = accent ? Accent : SurfaceAltBrush,
+            Foreground = accent ? DarkInk : TextPrimary,
+            BorderBrush = accent ? Accent : StrokeBrush,
+        };
+        button.Click += (_, _) => onClick();
+        return button;
+    }
+
+    private static Style CreateButtonStyle()
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+        border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+        border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+        presenter.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
+        border.AppendChild(presenter);
+        var template = new ControlTemplate(typeof(Button)) { VisualTree = border };
+
+        var style = new Style(typeof(Button));
+        style.Setters.Add(new Setter(Button.TemplateProperty, template));
+        style.Setters.Add(new Setter(Button.FontFamilyProperty, new FontFamily("Microsoft YaHei UI")));
+        style.Setters.Add(new Setter(Button.FontSizeProperty, 13.0));
+        style.Setters.Add(new Setter(Button.FontWeightProperty, FontWeights.SemiBold));
+        style.Setters.Add(new Setter(Button.PaddingProperty, new Thickness(16, 0, 16, 0)));
+        style.Setters.Add(new Setter(Button.HeightProperty, 38.0));
+        style.Setters.Add(new Setter(Button.CursorProperty, Cursors.Hand));
+        var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        hover.Setters.Add(new Setter(UIElement.OpacityProperty, 0.88));
+        style.Triggers.Add(hover);
+        var pressed = new Trigger { Property = ButtonBase.IsPressedProperty, Value = true };
+        pressed.Setters.Add(new Setter(UIElement.OpacityProperty, 0.72));
+        style.Triggers.Add(pressed);
+        return style;
+    }
+
+    private static SolidColorBrush Brush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+}

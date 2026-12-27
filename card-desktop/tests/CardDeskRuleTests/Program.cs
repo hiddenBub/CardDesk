@@ -1,0 +1,118 @@
+using System.Text.Json;
+using CardDesk;
+
+if (args.Contains("--list-targets"))
+{
+    AppCatalog.RefreshInstalledTargets();
+    foreach (var target in AppCatalog.GetCardPickerTargets())
+        Console.WriteLine($"{target.Key} || {target.Label} || {target.LaunchPath}");
+    return 0;
+}
+
+var failures = new List<string>();
+var passed = 0;
+void Check(string name, bool ok, string? detail = null)
+{
+    if (ok) { passed++; Console.WriteLine("PASS " + name); }
+    else { failures.Add(name); Console.WriteLine("FAIL " + name + (detail is null ? "" : " :: " + detail)); }
+}
+
+List<CardConfig> Cards(params int[] counts)
+{
+    var list = new List<CardConfig>();
+    for (var i = 0; i < counts.Length; i++)
+    {
+        var card = new CardConfig();
+        for (var j = 0; j < counts[i]; j++) card.TryAddBoundApp($"app-{i + 1}-{j + 1}");
+        list.Add(card);
+    }
+    return list;
+}
+
+void ExpectPlan(string name, CardPlacement? actual, int page, int slot, bool newPage, string reason, int? pageAfter = null)
+{
+    var ok = actual is not null && actual.Page == page && actual.Slot == slot && actual.NeedsNewPage == newPage && actual.Reason == reason
+        && (pageAfter is null || actual.PageCountAfter == pageAfter);
+    Check(name, ok, actual?.ToString() ?? "null");
+}
+
+// Rule 1: fewer than three occupied card slots on the page => fill a new card slot.
+ExpectPlan("R1-01 empty page recent -> new card C1", CardPlacementPlanner.Plan(Cards(0, 0, 0), 0, 1, null), 0, 0, false, "new-card-under-3");
+ExpectPlan("R1-02 one card recent -> new card C2 not add to C1", CardPlacementPlanner.Plan(Cards(1, 0, 0), 0, 0, null), 0, 1, false, "new-card-under-3");
+ExpectPlan("R1-03 one card add from C2 -> new card C1", CardPlacementPlanner.Plan(Cards(0, 2, 0), 0, 1, 1), 0, 0, false, "new-card-under-3");
+ExpectPlan("R1-04 two cards add from nonhighlight C3 -> remaining C2", CardPlacementPlanner.Plan(Cards(2, 0, 1), 0, 0, 2), 0, 1, false, "new-card-under-3");
+ExpectPlan("R1-05 one card with one app even if highlighted full possible -> new card", CardPlacementPlanner.Plan(Cards(0, 3, 0), 0, 1, null), 0, 0, false, "new-card-under-3");
+
+// Rule 2: three occupied cards, highlighted has capacity (<3 stored apps).
+ExpectPlan("R2-01 recent -> highlighted C2", CardPlacementPlanner.Plan(Cards(1, 1, 1), 0, 1, null), 0, 1, false, "highlighted-or-recent");
+ExpectPlan("R2-02 add on highlighted C2 -> C2", CardPlacementPlanner.Plan(Cards(1, 1, 1), 0, 1, 1), 0, 1, false, "highlighted-or-recent");
+ExpectPlan("R2-03 add on nonhighlight C3 -> button C3", CardPlacementPlanner.Plan(Cards(1, 1, 1), 0, 1, 2), 0, 2, false, "button-card");
+ExpectPlan("R2-04 recent while highlighted C2 has 2 -> C2", CardPlacementPlanner.Plan(Cards(3, 2, 3), 0, 1, null), 0, 1, false, "highlighted-or-recent");
+ExpectPlan("R2-05 add C3 room -> C3 even though C1/C2 full", CardPlacementPlanner.Plan(Cards(3, 3, 2), 0, 0, 2), 0, 2, false, "button-card");
+ExpectPlan("R2-06 add on full nonhighlight C3 -> highlighted C2 if room", CardPlacementPlanner.Plan(Cards(3, 2, 3), 0, 1, 2), 0, 1, false, "fallback-highlighted");
+ExpectPlan("R2-07 add nonhighlight C2 full, C1 highlighted room -> C1", CardPlacementPlanner.Plan(Cards(1, 3, 3), 0, 0, 1), 0, 0, false, "fallback-highlighted");
+
+// Rule 3: highlighted full while another card not full (capacity 3).
+ExpectPlan("R3-01 recent highlighted C1 full -> first available C2", CardPlacementPlanner.Plan(Cards(3, 1, 2), 0, 0, null), 0, 1, false, "first-available-card");
+ExpectPlan("R3-02 recent highlighted C1 full -> first available C2 though C3 less loaded", CardPlacementPlanner.Plan(Cards(3, 2, 1), 0, 0, null), 0, 1, false, "first-available-card");
+ExpectPlan("R3-03 add on highlighted C1 full -> first available C2", CardPlacementPlanner.Plan(Cards(3, 1, 2), 0, 0, 0), 0, 1, false, "first-available-card");
+ExpectPlan("R3-04 add nonhighlight C2 with room despite highlighted C1 full -> C2", CardPlacementPlanner.Plan(Cards(3, 2, 3), 0, 0, 1), 0, 1, false, "button-card");
+ExpectPlan("R3-05 add nonhighlight C2 full while C1 highlighted full -> first available C3", CardPlacementPlanner.Plan(Cards(3, 3, 1), 0, 0, 1), 0, 2, false, "first-available-card");
+ExpectPlan("R3-06 add nonhighlight C3 full with highlighted C2 full -> first available C1", CardPlacementPlanner.Plan(Cards(2, 3, 3), 0, 1, 2), 0, 0, false, "first-available-card");
+ExpectPlan("R3-07 recent highlighted C2 full -> first available C1", CardPlacementPlanner.Plan(Cards(2, 3, 3), 0, 1, null), 0, 0, false, "first-available-card");
+
+// Rule 4: all three cards full => advance to next screen; existing next with room is reused; else new page.
+ExpectPlan("R4-01 all 9 full no screen2 -> append screen2 first card", CardPlacementPlanner.Plan(Cards(3, 3, 3), 0, 1, null), 1, 3, true, "next-screen-new-page", 2);
+ExpectPlan("R4-02 all full add button -> append screen2", CardPlacementPlanner.Plan(Cards(3, 3, 3), 0, 2, 1), 1, 3, true, "next-screen-new-page", 2);
+ExpectPlan("R4-03 existing screen2 empty -> switch existing, do not append", CardPlacementPlanner.Plan(Cards(3, 3, 3, 0, 0, 0), 0, 0, 0), 1, 3, false, "next-screen-new-card", 2);
+ExpectPlan("R4-04 existing screen2 occupied3 with C4 room -> first available C4", CardPlacementPlanner.Plan(Cards(3, 3, 3, 2, 3, 3), 0, 1, null), 1, 3, false, "next-screen-available-card", 2);
+ExpectPlan("R4-05 existing screen2 fewer than3 cards -> new empty card C6", CardPlacementPlanner.Plan(Cards(3, 3, 3, 3, 3, 0), 0, 0, null), 1, 5, false, "next-screen-new-card", 2);
+ExpectPlan("R4-06 existing screen2 full but screen3 room -> skip to first available screen3", CardPlacementPlanner.Plan(Cards(3, 3, 3, 3, 3, 3, 1, 3, 3), 0, 0, null), 2, 6, false, "next-screen-available-card", 3);
+Check("R4-07 all 4 screens full -> no placement", CardPlacementPlanner.Plan(Enumerable.Repeat(3, 12).Aggregate(new List<CardConfig>(), (list, count) => { list.AddRange(Cards(count)); return list; }), 3, 0, null) is null);
+Check("R4-08 screen2 full no later before max2 -> no new screen when max reached", CardPlacementPlanner.Plan(Cards(3, 3, 3, 3, 3, 3), 1, 0, null, maxPages: 2) is null);
+
+// Card ownership and migration safety.
+var ownership = new CardConfig();
+Check("OWN-01 add first app is top", ownership.TryAddBoundApp("Dsh") && ownership.AppKey == "dsh" && ownership.BoundCount() == 1);
+Check("OWN-02 add second app keeps first bound and new top", ownership.TryAddBoundApp("EDGE") && ownership.AppKey == "edge" && ownership.HasBoundApp("dsh") && ownership.BoundCount() == 2);
+Check("OWN-03 duplicate add rejected", !ownership.TryAddBoundApp("dsh") && ownership.BoundCount() == 2);
+Check("OWN-04 add third and fourth rejected", ownership.TryAddBoundApp("clash") && !ownership.TryAddBoundApp("notepad") && ownership.BoundCount() == 3 && ownership.AppKey == "clash");
+Check("OWN-05 activate stored app only changes top", ownership.ActivateBoundApp("dsh") && ownership.AppKey == "dsh" && ownership.BoundCount() == 3 && ownership.HasBoundApp("edge") && ownership.HasBoundApp("clash"));
+Check("OWN-06 activate unbound rejected", !ownership.ActivateBoundApp("notepad") && ownership.AppKey == "dsh");
+var clone = ownership.CloneFromTest();
+clone.BoundApps.Remove("edge");
+Check("OWN-07 clone deep copies BoundApps", ownership.BoundCount() == 3 && clone.BoundCount() == 2);
+
+var legacyJson = "{\"CurrentMode\":\"custom\",\"Cards\":[{\"Id\":\"c1\",\"AppKey\":\"DSH\",\"Span\":4},{\"Id\":\"c2\",\"AppKey\":\"edge\",\"Span\":4},{\"Id\":\"c3\",\"AppKey\":\"clash\",\"Span\":4}]}";
+var legacy = JsonSerializer.Deserialize<DeskSettings>(legacyJson)!;
+legacy.Normalize();
+Check("MIG-01 legacy single AppKey -> BoundApps one each", legacy.Cards.Count == 3 && legacy.Cards.All(c => c.BoundCount() == 1) && legacy.Cards[0].HasBoundApp("dsh") && legacy.Cards[1].HasBoundApp("edge") && legacy.Cards[2].HasBoundApp("clash"), string.Join("|", legacy.Cards.Select(c => string.Join(",", c.BoundApps))));
+
+var multi = new DeskSettings
+{
+    CurrentMode = "custom",
+    Cards = new List<CardConfig>
+    {
+        new() { AppKey = "edge", BoundApps = new List<string> { "dsh", "edge", "clash", "overflow" } },
+        new() { AppKey = "edge", BoundApps = new List<string> { "edge", "notepad" } },
+        new() { AppKey = "code", BoundApps = new List<string> { "code", "code", "terminal" } },
+    }
+};
+multi.Normalize();
+Check("MIG-02 max3 + duplicate removal preserves active top", multi.Cards[0].BoundCount() == 3 && multi.Cards[0].AppKey == "edge" && multi.Cards[1].BoundCount() == 1 && multi.Cards[1].HasBoundApp("notepad") && multi.Cards[1].AppKey == "notepad" && multi.Cards[2].BoundCount() == 2 && multi.Cards[2].AppKey == "code", string.Join(" | ", multi.Cards.Select(c => c.AppKey + ":" + string.Join(",", c.BoundApps))));
+var roundTrip = JsonSerializer.Deserialize<DeskSettings>(JsonSerializer.Serialize(multi))!;
+roundTrip.Normalize();
+Check("MIG-03 BoundApps and active top JSON round-trip", roundTrip.Cards.Zip(multi.Cards).All(p => p.First.AppKey == p.Second.AppKey && p.First.BoundApps.SequenceEqual(p.Second.BoundApps)));
+
+Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
+if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
+return 0;
+
+internal static class CardConfigTestExtensions
+{
+    public static CardConfig CloneFromTest(this CardConfig card)
+    {
+        var settings = new DeskSettings { CurrentMode = "custom", Cards = new List<CardConfig> { card } };
+        return settings.Clone().Cards[0];
+    }
+}
