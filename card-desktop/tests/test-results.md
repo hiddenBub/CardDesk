@@ -1,5 +1,7 @@
 # CardDesk 测试结果
 
+> 证据说明（2026-12-27）：以下为历史轮次执行记录，不覆盖之后源码的未验收改动。当前实现状态、关闭/原生顶部栏/恢复缺口及新验收矩阵以 [docs/README.md](../docs/README.md) 为权威。
+
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
 ## 2026-12-26 迭代记录

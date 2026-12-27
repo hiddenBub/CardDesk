@@ -1,5 +1,7 @@
 # CardDesk 功能测试用例
 
+> 证据说明（2026-12-27）：本文件与 `test-results.md` 是历史轮次的用例/记录，不是当前源码全量已通过的声明。当前实现状态、关闭/原生顶部栏/恢复的未闭环项及新验收矩阵见 [docs/README.md](../docs/README.md)，尤其是 [03-close-lifecycle.md](../docs/03-close-lifecycle.md) 与 [07-roadmap-and-acceptance.md](../docs/07-roadmap-and-acceptance.md)。
+
 约定：阻塞（P0/P1，影响启动、主界面、卡片切换/布局、应用目录、退出还原）立即修复；非阻塞（P2/P3，视觉细节、便利功能）本轮结束后修复。每轮执行结果记录到同目录 `test-results.md`。
 
 ## A. 启动与退出

@@ -1,0 +1,132 @@
+# 07 缺口优先级、修复路线与验收标准
+
+> 以下全部是 `[建议]` / 目标，不是已实现承诺。当前基线：本地与 GitHub `main` 为 `cff1c6c`；文档审计日 2026-12-27。
+
+## 1. 优先级路线
+
+### P0-1 定义并落地“关闭事务”
+
+**问题**：C1–C14（[关闭生命周期](./03-close-lifecycle.md)）——发消息后立即删卡/Forget，应用仍可能活着；关闭单应用留下陈旧绑定；退出与强制无协议。
+
+**改动建议**：
+
+1. 把 `CloseSelectedApp`、`RemoveCardAt`、`CloseOtherBoundApps` 的调用集中到一个 `AppLifecycleService`（或控制器内独立子模块），禁止 UI 直接 `PostMessage`+`Forget`。
+2. 新建 `AppInstance` 状态 `Starting / RunningManaged / Parked / ClosingRequested / ClosingPending / Exited / CloseFailed`；连同 `ProcessId`、进程开始时间、原 HWND 集合/归属卡。
+3. `CloseInstance`：WM_CLOSE 后异步等待（例如可配置 5–10s，不阻塞 WPF UI），期间 UI/日志更新；检测到退出后才移除 `AppInstance` 的窗口集合。若托盘/取消/无响应保留 `CloseFailed` 可重试/取消。
+4. `CloseCard`：按实例逐个/并行发起，记录每个结果；全部成功才移除卡和绑定/Save；部分失败保留卡、显示失败项，不丢失原样式/位置缓存，不再用“已关闭”假状态。
+5. `RemoveCardKeepRunning` 与 `Exit` 分离：前者先还原窗口原始样式/位置并解除绑定，不杀进程；后者还原所有 CardDesk 接管后退出。
+6. 所有 `PostMessage` 返回失败要记录；事件日志字段：`Close opId source app card hwnd pid fromState result`。
+
+### P0-2 统一顶部栏策略，不再按模糊启发式留原生栏
+
+**问题**：[02](./02-window-takeover-and-chrome.md) 中可见规则导致经典 Win32/WPF/UWP/Terminal 保留原生栏且 CardDesk 卡头被隐藏。
+
+**改动建议**：
+
+1. 提取 `ChromeClassifier`/`ChromePolicy` 单一决策点：`CustomManaged`、`NativeEmbedded`、`Unsupported`；把命中原因写入 Attach 日志；删除重复分散判断。
+2. 对可安全去 caption 的应用（Chromium、Qt、自有无边框 WPF、经过验证的经典 Win32）一律 CardDesk 自绘标题栏，并保证 CardDesk 的关闭/切换/添加命中区唯一可见。对不能安全接管的类别（UWP共享宿主、提权等）明确声明例外并在卡头显示兼容提示或采用受控宿主，不能留两套不可预测控件。
+3. 用实际窗口客户区/非客户区尺寸而非硬编码 42 DIP；多 DPI、显示器切换重算，不把视觉偏移用盲目 F11 补。
+4. Windows Terminal/Console 若要继续支持，独立子项目用 ConPTY+终端渲染器在 CardDesk 窗口内承载，稳定之前将经典 Console 从“可统一 chrome”降级为明确 unsupported/compat 模式，不在主程序用窗口样式 hack。
+5. 输入 guard 不应仅用固定坐标阻断系统按钮；与统一 chrome 后仅保留必要键盘快捷键保护，坐标 fallback 有实际验证矩阵。
+
+### P0-3 修复显示/恢复生命周期
+
+**问题**：[05](./05-visibility-restore-and-compatibility.md) 的合成窗口黑/白/残影、焦点返回内容不重绘、离屏策略未验收。
+
+**改动建议**：
+
+1. 一个 `VisibilityCoordinator`/明确状态驱动，所有 reduce/move/restore 走同一路径；禁止同时存在多个 `IsMinimized` 标志和 `HashSet` 各管一部分而 UI 自己推断。
+2. 对每种合成器做最小复现实验室：Edge/Chromium、Tauri Clash、Qt WeChat、WPF经典、WinForms、UWP；确认是否能在隐藏后恢复像素。
+3. 回归以**截图非空/内容一致**和输入可用为准，不以 `IsWindowVisible=true` 为准。若 offscreen 停放未达要求，回退到更可靠的低侵入方式（如 DWM cloaking+重建/宿主隔离）并记录指标，不仅靠 RedrawWindow 碰运气。
+4. 保证原位置、原样式、原最小化/最大化/顶层在退出时恢复；保存足够持久化 journal 防崩溃。
+
+### P0-4 对齐源码、安装版与测试
+
+- 当前安装 DLL 03:39:08，源码文件 04:26/04:27 更晚；把试验改动通过完整回归后再发布，不要把源码 `[未验收]` 用于最终用户。
+- 发布前记录 `git commit`、构建时间、dll SHA256、CardDesk 进程启动时间；文档测试章节只记当前 commit 的 fresh evidence。
+
+### P1 运行态、持久化、恢复与可观测性
+
+1. `DesiredBinding`（Card `BoundApps/AppKey`）与 `RuntimeInstance` 分离；持久 JSON 仍保存期望，运行态从进程/窗口实时探测 + session journal。Recent 只列可见/受跟踪可召回运行实例；已绑定未运行显示“未运行/点击打开”，最近点击统一确保启动。
+2. 持久化最小 `session-journal`（仅 CardDesk 修改过的窗口句柄、pid、进程创建时间、原始 style/exstyle/placement、原始 visible/minmax、所属卡、启动来源）。正常退出清理；启动检测到上次异常退出时恢复可恢复项、报告失败项。
+3. 仅对自己创建的进程记录 Job Object/子进程树（可选），不对共享单实例直接杀树；对拒绝关闭使用超时与用户授权。
+4. `ChromePolicy` 和关闭结果作为设置/诊断面板技能：能查看每个 app 命中了哪条规则、是否管理图形、是否在等待关闭、为什么失败；方便逐类适配。
+5. 拆分 3347 行控制器职责（窗口生命周期、布局、数据、系统集成）或至少把关闭/恢复抽服务；增加单元测试，避免进一步扩大全局状态耦合。
+
+### P2 产品增强（非先决条件）
+
+- 卡片菜单/快捷键显示操作作用域（关闭应用/关闭卡片/仅移出卡片保留运行/取消）。
+- 批量关闭进度、取消/重试、失败列表。
+- 可选兼容性配置：每 app 是否接管标题栏、是否允许关闭/强制、是否保留后台、多窗口策略。
+- 类似 Workspaces 的工作区捕获/启动与 layout 预设，仅当基础生命周期闭环后做。
+
+## 2. 关闭验收矩阵（必须新建，不替代当前 37 项规则/旧冒烟）
+
+前提：每例记录 `app`、卡号、操作来源、起始运行窗口、`BoundApps/AppKey`、关闭结果、最终进程/窗口/可见性、日志与截图。以下为最低子集：
+
+| ID | 场景 | 期望可观察结果 |
+|---|---|---|
+| CL-01 | `closeapp` 关闭普通可配合应用 | 发 WM_CLOSE → 状态 Closing → 进程实际退出 → 从 managed 移除；绑定是否保留按明确规则；最近不显示为可切换活跃项；卡占位可重新打开 |
+| CL-02 | 应用弹保存确认，用户取消 | 应用仍运行；状态恢复 Running；原卡样式/位置不变；底部不能显示已关闭；关闭整卡不删卡/不丢绑定 |
+| CL-03 | 保存确认选不保存退出 | 进程退出得到确认；无残留窗口/句柄/集项；再次打开应用恢复绑定与卡归属 |
+| CL-04 | 关闭请求被应用转为最小化托盘 | 判定 StillRunning/隐藏而非退出；提供恢复/重试；不立即 Forget；退出 CardDesk 后仍按原状态策略处理 |
+| CL-05 | 应用 hung/忽略 WM_CLOSE | 在超时内 UI 可操作，状态明确 Pending/Failed；可取消/重试；只有用户确认才强制；不得自动重复发消息循环 |
+| CL-06 | 三应用卡关闭整卡 | 三个实例均确认终态才删卡/绑定/左移；进度逐项；没有额外隐藏孤儿；保存 JSON 与 UI 一致 |
+| CL-07 | 三应用卡中一个关不掉，其余退出 | 不显示整卡成功关闭；保留卡与失败条目、失败状态；已退出项标未运行；可重试/取消，不丢原样式 |
+| CL-08 | 用户点应用原生标题栏 X/应用菜单退出 | CardDesk 能感知（轮询或 hook）到 Exited，更新运行态/占位/最近；不留错误“当前顶部仍运行”；不误杀同 PID 其他窗 |
+| CL-09 | 应用崩溃/自行退出 | 等同 Exited 清理；无 stale HWND/后台项；绑定按规则保留为未运行或明确移除 |
+| CL-10 | 关闭过程中快速重复点叉/重复命令 | 幂等：只有一个关闭 op；不重复 PostMessage / 不误删下一卡 |
+| CL-11 | Closing 期间切卡/切视图/添加应用/ApplyConfig | 不被回吸为新 managed/不重新激活；状态和布局一致；冲突命令排队/拒绝日志清楚 |
+| CL-12 | 点击 exit/系统关闭 CardDesk | 不关用户应用；所有被接管内容窗口原 caption/位置/可见性按原状态恢复；后台窗能重新看到；任务栏恢复；EdgeGlide 结束；无残留强制头 |
+| CL-13 | 强杀 CardDesk 后重启 | 遗留 journal 检测；原窗口样式/位置/可见性恢复可恢复项并报告失败；不会重复 Apply 改坏或藏丢 |
+| CL-14 | 高权限/不同架构 app | 接管失败或关闭失败有明确原因/状态；不能假装已管理/已退出 |
+| CL-15 | 多窗口/多进程/单实例浏览器 | 记录并处理主窗+ owned 保存窗；共享单实例不杀错其他用户窗口；退出结果真实 |
+
+## 3. 原生栏（Chrome）验收矩阵
+
+每类至少真机窗口常规/聚焦/详情/回桌面各一次，截图检查“只存在一种顶部标题/控制栏”，点击关闭/返回/拖动/输入/焦点有效：
+
+| ID | 类别 | 期望（目标规范） |
+|---|---|---|
+| CH-01 | Electron/Chromium：Edge、VS Code | CardDesk 头上只有切换/添加/关闭；无系统 caption；无背景残留，关闭命中 |
+| CH-02 | Qt：微信登录/主窗 | 登录小窗居中不露原生标题；登录切换 HWND 后仍统一头部且可操作 |
+| CH-03 | WPF single-window / WinForms classic | 不再按 `WS_CAPTION` 自动留原生框；统一 CardDesk 头或明确兼容提示 |
+| CH-04 | UWP：Calculator/Settings（ApplicationFrameWindow） | 不能暴力改 style；显式受支持方案或明确 unsupported，不能同时出现两套不可用按钮 |
+| CH-05 | Windows Terminal CASCADIA、经典 PowerShell | 不再作为普通可剥框窗口；若支持则使用内嵌终端宿主/受控窗口，文本/输入/缩放稳定 |
+| CH-06 | 提权/系统窗口 | 明确拒绝或兼容模式；不误拦系统按钮、不残留样式 |
+| CH-07 | Tauri/WebView2 Clash、其他 borderless | 裁剪区域与头部高度按实际测量；窗口背景不穿透遮住头部 |
+| CH-08 | 应用自带设置/保存对话框 | 不被当卡；由正确 owner 显示；不误配成新卡、不在关闭后被漏管 |
+
+## 4. 隐藏/恢复验收矩阵
+
+| ID | 路径 | 断言 |
+|---|---|---|
+| RS-01 | desktop→focus→desktop；选中各类型循环 | 每类窗口返回后内容截图与原内容一致（非空白/非浅蓝/非旧位置残影），输入焦点可用 |
+| RS-02 | 同卡多应用最近应用来回切换（WeChat↔Youdao 等） | 旧顶后台化、新顶内容真实显示；BoundApps 和各槽不变 |
+| RS-03 | desktop→detail→desktop | 退出后 CustomChrome 恢复；原生类按策略；窗口 `CropTitlebar=false` 只影响 detail，返回恢复裁剪 |
+| RS-04 | page1→page2→page1、三/两/单布局循环 | 不可见卡没残影、没有越界离屏窗口盖住任务栏；返回后原应用位置/内容正确 |
+| RS-05 | 退出 CardDesk | 所有 managed 样式/位置恢复原样，background 与 parked 重新可见，不残留隐藏窗口/任务栏隐藏 |
+| RS-06 | 强杀后恢复 | journal 能恢复已接管窗口，报告不可恢复项；原窗口不永久丢样式/隐藏 |
+
+## 5. 测试分层建议
+
+1. **纯逻辑单测**（快速稳定）：关闭状态机（fake clock、fake gateway）、规划器规则、BoundApps 迁移、Visible 集合推导、原始快照恢复顺序。
+2. **原生窗口集成**（真实 HWND）：WinForms/WPF fixtures、对话框、控制台。以可自动化读回窗口样式、region、PID、进程退出、Z-order 和像素非空为主。
+3. **实机矩阵**：Edge/VS Code/WeChat/Youdao/Clash/Windows Terminal/Calculator/Task Manager 等，截图保存；不把账号内容/私人聊天截图写入仓库文档。
+4. **故障注入**：模拟 WM_CLOSE 返回 false、超时、保存取消、托盘隐藏、进程崩溃、CardDesk 被 kill、重启恢复。
+5. **持续回归**：当前 37 项纯规则和旧冒烟只覆盖既有功能；每次修改关闭/进入新实验分支必须加本次矩阵对应项并更新证据标签。
+
+## 6. 整个项目闭环的完成定义（DoD）
+
+满足以下全部条件才可对外说“项目逻辑闭环”：
+
+- [ ] 关闭实例、关闭整卡、移出卡保留运行、退出壳语义有清晰 UI、数据、日志且通过 CL 矩阵；
+- [ ] 每个关闭结果由真实退出确认，失败/取消/超时、部分关闭均可恢复，不丢样式/绑定/用户数据；
+- [ ] 应用自退/崩溃/托盘与恢复一致，无 stale `BoundApps`/最近应用/管理集合；
+- [ ] 每类受支持应用只有一个顶部控制栏且可操作，不能用未验证的系统样式 hack 掩盖；
+- [ ] 隐藏/恢复像素级内容正确，原样式/位置/焦点可还原，崩溃可恢复；
+- [ ] `Binding` 与 `RuntimeInstance` 分离且所有入口统一，不靠多处猜 HWND 集合；
+- [ ] 单元 + 原生集成 + 实机矩阵通过，安装 DLL SHA 与测试 commit 一致；文档/源码/证据一致；
+- [ ] 未完成了实验（离屏停放/Console接管/terminal-host/HUD）有明确 feature flag 或不被当作稳定特性。
+
+**当前状态：上述 DoD 尚未满足。** 下一步不建议继续增加应用卡片功能，先完成 P0-1 与 P0-2/P0-3 的最小可验证闭环；市场产品的成功做法可作为设计依据，但都需要在 Windows/CardDesk 的权限与窗口模型下重新验收。

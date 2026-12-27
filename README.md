@@ -1,4 +1,4 @@
-﻿# CardDesk
+# CardDesk
 
 CardDesk is a Windows desktop launcher that organizes applications into persistent cards with card focus, recent-app switching, drag-resizable layouts, and touchpad edge gestures.
 
@@ -18,5 +18,4 @@ dotnet build card-desktop\CardDesk.csproj -c Release
 dotnet run --project card-desktop\tests\CardDeskRuleTests\CardDeskRuleTests.csproj -c Release
 ```
 
-See `card-desktop/README.md` for detailed behavior and implementation notes, and `card-desktop/tests/CARD-DESK-TEST-CASES.md` for the current test matrix. EdgeGlide retains its MIT license in `edge-glide/LICENSE` and `card-desktop/assets/EdgeGlide-LICENSE.txt`.
-
+See `card-desktop/README.md` for historical implementation notes, `card-desktop/docs/README.md` for the current architecture/lifecycle audit and gaps (window takeover, close lifecycle, visibility/restore, market comparison, acceptance roadmap), and `card-desktop/tests/CARD-DESK-TEST-CASES.md` for recorded test cases. The audit distinguishes implemented code, historical verification, unverified changes, and closed-loop gaps; closing/restore is not yet a completed loop. EdgeGlide retains its MIT license in `edge-glide/LICENSE` and `card-desktop/assets/EdgeGlide-LICENSE.txt`.

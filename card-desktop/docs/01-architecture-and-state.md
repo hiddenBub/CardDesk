@@ -1,0 +1,71 @@
+# 01 系统架构与状态归属
+
+## 1. 组件和边界
+
+CardDesk 是一个运行在当前用户桌面会话里的 WPF 壳，与外部应用是**不同进程、不同线程、不同权限边界**；它不是操作系统窗口管理器，不能理所当然地拦截所有系统消息。
+
+| 组件 | 入口 | 职责 |
+|---|---|---|
+| WPF 外壳 | `DeskWindow`、`DeskView`、`Program` | 全屏背景、自绘卡片/底栏、鼠标与输入命中、热键 |
+| 控制器 | `DeskController` | 保存配置、调度应用、枚举/匹配窗口、管理句柄集合、定时守护、布局、退出 |
+| 窗口适配层 | `WindowManager`、`Native` | 枚举候选、改写样式、补偿客户区、定位、区域裁剪、最小化/隐藏/停放、恢复 |
+| 身份解析 | `ApplicationWindowResolver`、`WindowIdentityReader`、`ShortcutExecutableResolver`、`AppCatalog` | 依据 AUMID、完整 exe 路径、进程名、别名、标题做候选评分；读取 UWP/窗口身份 |
+| 配置 | `SettingsStore`、`DeskSettings`、`CardConfig` | JSON 持久化 `Cards[].BoundApps`、`AppKey`、布局、分页、托盘等 |
+| UI 子窗口 | `AppPickerWindow`、`AppCatalogWindow`、`SettingsWindow`、`TrayFlyoutWindow` 等 | 选应用、目录、设置、托盘、提示；由主控制器创建/关闭 |
+| 手势辅助 | 安装目录 `EdgeGlide.exe` / `edge-glide/` 源码 | 独立进程：触摸板边缘原始输入、亮度 WMI、Core Audio、HUD |
+
+`terminal-host/` 是未完成且未上传的本地试验，不属于本审计基线，不引用为现有能力。
+
+## 2. 持久状态（跨重启）
+
+定义见 `Models.cs`；保存见 `SettingsStore.Save`，读取后调用 `Normalize`。
+
+- `DeskSettings.Cards`：每项 `CardConfig { Id, AppKey, Span, BoundApps }`。
+  - 每卡 `BoundApps`：最多 3 个固定归属应用；越界/重复在 `Normalize` 清理；旧版只有 `AppKey` 时迁移成单元素 `BoundApps`。
+  - `AppKey`：当前顶部成员；必须是 `BoundApps` 的成员，否则 `Normalize` 改取列表最后一项或空。
+- `CurrentMode`：`custom` 或预设（default/programming 等）。`MarkCustom()` 在用户改卡后把模式标为自定义。
+- `Layout`（three/two/one）、`ThreeSpans`、`TwoSpans`、`CurrentPage`、壁纸、TopItems、pinned tray、循环模式。
+- **注意**：`Cards[].BoundApps` 是“希望这个应用属于此卡”的配置，不保存进程句柄、PID、关闭状态、启动来源或崩溃恢复快照。因此重启后关掉的绑定仍存在是正常数据语义，但运行时需要能区分“已绑定未运行”。
+
+## 3. 运行时状态（仅进程内）
+
+| 状态 | 位置/类型 | 内容 | 生命周期风险 |
+|---|---|---|---|
+| 活动托管窗口 | `_managed : List<ManagedWindow>` | 当前每卡顶部应用对应的 HWND、PID、标题、`SlotIndex`、Original*、裁剪与缩放标记 | Close/Remove 提前 `Remove/Forget` 会失去恢复依据；应用自退时只移除本列表 |
+| 原始窗口快照 | `WindowManager._originalStates : Dictionary<HWND, OriginalWindowState>` | 原样式、扩展样式、原始 placement、是否自定义 chrome | `Forget` 即删除；没有磁盘持久化；崩溃无法恢复 |
+| 后台隐藏 | `_backgroundMinimized : HashSet<HWND>` | 被切走顶部的旧活动窗口及模式切换时其他可见窗口 | 以 HWND 为键；句柄失效/进程退出要同步清理；重启后丢失；后台应用不被 `_managed` 定时刷新 |
+| 视图隐藏 | `_viewHidden : HashSet<HWND>` | `ApplyViewVisibility` 暂不展示的托管窗口 | 当前源码用 `ParkOffscreen` 实现 `[未验收]`；语义是暂藏，不是关闭 |
+| 选中与视图 | `_selectedCardIndex`、`_viewMode`、`_settings.CurrentPage`、`_state` | UI 选中、desktop/focus/detail、每屏、槽显示数据 | 高亮与真实前台可能不同步；`UpdateSelectedCardFromForeground` 按前台修正 |
+| 启动归属追踪 | `_launchedRootProcesses`、`_launchCandidates`、`_launchSnapshots` | ApplyConfig 轮询 15 秒内记录的根进程与候选 HWND | `finally` 一律清空；不是持久进程所有权，不覆盖之后新开的窗口 |
+| UI 模态 | `_appPicker`、`_settingsWindow`、`_trayFlyout`、`_messageCenterWindow` 等 | 自建窗口引用 | `Exit` 依次 Close；大线程/UI 异常走 `EmergencyRestore` |
+
+## 4. 主要控制循环
+
+1. `ApplyConfigurationAsync`：目标来自 `Cards[].AppKey`（只取每卡顶部），收集候选并按 `FindTargetCandidate` 匹配；找不到则 `TryLaunch`；最多轮询约 15 秒。之后 detach 旧托管、attach 新命中、隐藏其余可见第三方窗口，保存并刷新。完成时仅 `activateSelected` 为真才置前。
+2. `_timer` 周期 `OnTick`：命令文件 → 周期模式/指标/托盘 → `RefreshManagedMetadata` → `AdoptPendingTargets` → `CleanupOrphanManagedWindows` → `MonitorAppMessages` → detail 兜底 → `ApplyViewVisibility`。
+3. 50ms `_windowGuardTimer`：`EnforceManagedWindowState`（仅把处于 zoomed 的窗口 SW_RESTORE）、`EnsureBackdropBehindApps`、`UpdateSelectedCardFromForeground`。
+4. 交互：视图事件 → 控制器方法；鼠标低层钩子 `ShouldBlockManagedMouse` 根据坐标拦截指定区域的点击/双击；键盘钩子拦截 Win 方向键、F11 等。
+
+关键源码：`DeskController.cs` 的 ApplyConfigurationAsync、OnTick、ApplyViewVisibility、PositionManaged；`WindowManager.cs` 的 GetCandidates、Attach、Position、Restore、Detach、Close。
+
+## 5. 三组必须分开的事实
+
+1. **配置关系**：`BoundApps` / `AppKey` 是长期归属和顶部。
+2. **系统窗口**：HWND 是否存在、PID 是否相同、是否 visible/iconic/cloaked；外部可改变。
+3. **CardDesk 视图**：被选中、被聚焦、被隐藏、被裁剪、被放到第几屏。
+
+当前代码经常用“句柄还在/不在”同时推断以上多件事，是关闭不闭环的架构根源：
+
+- 发 `WM_CLOSE` 后窗口可能处于“已请求但未退出”“等待保存”“被托盘拦截但仍运行”。
+- `RemoveCardAt` 立刻把句柄从 `_managed` 和原始状态删掉，即使进程没退，CardDesk 已失去管理/恢复能力。
+- 应用自行退出后 `RefreshManagedMetadata` 只删 `_managed`，不删 `BoundApps`，也没有独立“已关闭未运行”的呈现状态。
+
+## 6. 目标所有权模型 `[建议]`
+
+将“期望”与“实例”分离：
+
+- `CardBinding(Id, AppKey, BoundApps)`：用户期望，关闭单次运行不应自动删除；只有删除卡片/显式移除绑定才改。
+- `AppInstance(Key, ProcessId, RootHwnd, OwnedHwnds, LaunchSource, ProcessHandle?, State)`：一次运行实例；关闭状态、退出确认、窗口集合都在此记录。
+- 持久化最小恢复日志：仅记录 CardDesk 主动改过的 HWND/进程创建时间/原始样式/位置/所属卡；退出时清理，异常启动时恢复可恢复项。不要持久化密钥或用户内容。
+
+详见 [关闭生命周期](./03-close-lifecycle.md) 与 [路线图验收](./07-roadmap-and-acceptance.md)。

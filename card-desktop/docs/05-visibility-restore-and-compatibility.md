@@ -1,0 +1,85 @@
+# 05 可见性、恢复、合成窗口与兼容性
+
+## 1. 三种“暂时不显示”在源码中的不同处理
+
+### A. ApplyConfig 切换掉的活动窗口 → `Detach(minimize:true)`
+
+`ApplyConfigurationAsync` 对不在本次 `handles` 的旧 `_managed`：
+
+1. `_windows.Detach(managed, minimize:true)`：`Restore(original style/exstyle/framechanged/placement)` → `ShowWindow(SW_MINIMIZE)` → `ShowWindow(SW_HIDE)`。
+2. `_backgroundMinimized.Add(handle)`；`_managed.Remove(managed)`。
+3. 后续该应用仍可从最近 dock 经 resolver 在 `GetCandidates(true)` 中作为 hidden background 被找到，再由 ApplyConfig attach/restore。
+
+它保留进程但失去 `_managed` 的逐 Tick metadata；绑定归属可能仍存在（新模型）或已不在任何卡（旧测试命令/模式替换残留）。**没有关闭确认**。
+
+### B. 视图不可见（focus/detail/单屏/两屏只看部分卡）→ `_viewHidden`
+
+`ApplyViewVisibility` 是每 Tick 都执行的状态协调器：
+
+- 依据当前 `viewMode` 和 `_state.VisibleCardIndices` 计算 `visibleHandles`。
+- 对在管窗口可见集合命中：若原在 `_viewHidden`，移除并 `_windows.Unpark(managed)`。
+- 否则 `!Native.IsIconic` 时执行 `_windows.ParkOffscreen(managed)`，加入 `_viewHidden`，`managed.IsMinimized=true`。
+- 当前源码（R19 实验）`ParkOffscreen` 将窗口移到 `(-32000 - slot*64, -32000)`，保持 restored/visible 状态但位于桌面之外，用 `SWP_NOSIZE|NOZORDER|NOACTIVATE|SWP_NOSENDCHANGING`。`Unpark` 必要时 restore/show，把真实位置交给紧随的 `RepositionAll`。
+
+这是 `[实现]` 但 **`[未验收]`**：R19 的临时实机记录显示旧的隐藏方案会让合成窗口恢复为空白/浅蓝伪影，新离屏方案尚未完成全量验证；页面卡隐藏时普通 Win32 窗口也满足“可见但离屏”，候选枚举、Alt+Tab、任务栏缩略图、截图采集和 smoke helper 都可能把它们当可见窗口。
+
+### C. 用户点 CardDesk 卡头最小化 / 后台最小化
+
+- `OnWindowControl(...Minimize)` → `WindowManager.MinimizeWindow(handle)`：非 iconic 先 SW_MINIMIZE，再若 visible SW_HIDE；不把记录迁去 `_viewHidden` 或 `_backgroundMinimized`（它仍是 `_managed`，`RefreshManagedMetadata` 后 `IsMinimized` 可能更新导致 UI 显示“已最小化/点击恢复”占位）。
+- `UpdateVisibleLayout/ApplyViewVisibility` 后续看到一个 `_managed` 但 IsIconic：else 分支 `else if (!Native.IsIconic)` 不重复 park；窗口保持隐藏/最小化。
+- 从最近应用重新激活：`Activate` 对 IsIconic || !IsVisible || cloaked 做 SW_RESTORE+SW_SHOW；但还要先有 SelectCard/bound 调度。
+
+## 2. 合成窗口恢复问题与已做/未做
+
+实机历史观察（测试日志/本次会话）：
+
+- 对 Chromium/Tauri/控制台做 `SW_HIDE` 后再恢复，可能只恢复外框或空白浅蓝/浅色表面，内容不重绘或错位；在 0ms guard 再次 Reposition/Redraw、单独 `RedrawWindow`、`DwmFlush`、Hide/Show 等临时手段不当时不能根治。
+- ConsoleWindowClass 强制风格改成 borderless 后与 ConPTY/PSReadLine 混用小窗/聚焦会光标位置错乱、文字溢出/纵向错位；不能靠反复调整 crop strip 解决。
+- 本地未跟踪 `terminal-host/` 尝试自建 ConPTY+终端控件，未完成已暂停，**没有进入仓库/安装包**。
+
+现有源码的缓解：
+
+- `WindowManager.MinimizeWindow` 统一最小化后 SW_HIDE，防 DWM 最小化缩略伪影。
+- R19 代码将视图隐藏改 `ParkOffscreen/Unpark`；并在 `RestoreEverything` 对曾隐藏的 `_managed` 先 Restore 再 SW_SHOW，对后台集合 SW_RESTORE。
+- `Restore` 对 `HasCropRegion` 清 region；CustomChrome 恢复 OriginalStyle/OriginalExStyle + framechanged；DarkTitlebar 恢复；SetWindowPlacement 原始 placement；原 SW_MAXIMIZE 则先 SW_RESTORE 再 SW_MAXIMIZE。
+- `Activate` 增加 AttachThreadInput 合作（Native.ActivateWindow）、BringWindowToTop、必要时 restore/show；用于最近应用真正置前。
+
+未完成：
+
+- 对每类合成器（Edge/Electron、Clash/Tauri WebView2、Qt、Console、经典 WinForms）的系统截图回归；空白/错位都是可见回归，不能以 IsWindowVisible=true 当恢复成功。
+- 离屏停放不参与 DWM 可见性，无法从 `IsWindowVisible` 判断用户是否看得到；需统一状态字段 + 按屏幕坐标/矩形验证。还要确保切到另一页/聚焦返回后位置恢复，不遗留 window guard 误操作。
+- 恢复后焦点、z-order、原最大化/最小化/位置、多显示器 DPI、虚拟桌面归属没有全量验收。
+
+## 3. 句柄匹配、枚举和身份边界
+
+`WindowManager.GetCandidates` 限定的可见窗口：
+
+- 必须有非空标题、非自身进程、非 owner 窗、无 `WS_EX_TOOLWINDOW/NOACTIVATE/TRANSPARENT`、非 cloaked、类/进程不在排除表；非最小化下 >=280×180。
+- 仅 `_backgroundMinimized` 允许隐藏候选；`_viewHidden` 中若采用旧 Hide 方式则一般不在候选（用 ParkOffscreen 后 visible 但离屏仍可能入选）。
+- Resolver 评分确定但仅对候选；同一应用多窗时只选最佳一个，`AdoptPendingTargets`/`LaunchCandidates` 仅补启动后的新窗，无法表达“一实例多窗”。不支持的二级窗、对话框、拖盘所有者不在卡片内。
+- PID 复用：`IsAlive` 检查句柄有效且当前 PID 等于 attach 时 PID，但仅 PID 不足以防同 PID 多窗口/后续复用（long-running handle reuse少）；新架构应加进程创建时间/句柄窗口代号。
+
+特殊兼容性：
+
+- UWP `ApplicationFrameWindow`：共享宿主、AUMID 通过 `SHGetPropertyStoreForWindow` 读取；无 AUMID 直接拒配避免误配其他 UWP。Capability不可能用普通样式改写；需原生宿主内嵌/显式兼容。
+- 高权限/不同位数应用受 UIPI/架构限制，`SetWindowLongPtr`/hook 可能失败；FancyZones 官方也明确 elevated apps 需提升权限才可管理，可作为风险旁证。
+- 自定义 chrome 高度不是所有应用一致；不可假定统一42 DIP。
+
+## 4. 恢复与崩溃安全
+
+当前 `_originalStates` 只在内存，`Forget` 立即删；`Exit` 正常能恢复它仍持有的；EmergencyRestore 只在能处理异常时 best-effort。以下情况无完整闭环：
+
+- CardDesk 崩溃/被结束/系统重启：原 caption/位置/隐藏/任务栏状态可能残留；没有 journal 可重放。
+- 应用拒绝退出但仍被 `Forget`：无原样式/位置可恢复；如果还被 Hide，会成为“卡外幽灵”。
+- 后台最小化集合只有句柄；应用自行退出后残留句柄靠无效检查淘汰，可能留下错误绑定/最近项。
+- 聚焦恢复合成窗口的空白/内容丢失不是单纯位置问题，需要内容级重绘或隔离宿主；文档不把旧 R18临时修复当验收。
+
+## 5. 源码、安装版与测试证据漂移
+
+审计时：
+
+- Git 干净：`main == origin/main == cff1c6c`，源码目录 102 文件已上传。
+- `dist/CardDesk.dll` 与 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`。因此**安装版/发行目录落后于当前源码**，至少后续离屏停放等源码改动不能用安装版行为证明；源码也含尚未部署验证的试验改动。
+- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；其中部分记录是当轮快照，不能覆盖当前日期之后的源码变化。测试过的规则逻辑不等同关闭/原生栏已闭环。
+
+后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。
