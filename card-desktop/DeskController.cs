@@ -30,6 +30,8 @@ public sealed class DeskController : IDisposable
     private IntPtr _preferredInstanceHandle;
     private string _preferredInstanceKey = "";
     private int _preferredInstanceSlot = -1;
+    private const int LaunchAllSlots = -2;
+    private const int LaunchNoSlots = -1;
     private string? _removingRecentKey;
     private RecentAppDeleteDialog? _recentDeleteDialog;
     private string _lastRecentSignature = "";
@@ -1078,7 +1080,7 @@ public sealed class DeskController : IDisposable
         SettingsStore.Save(_settings);
         _view.InvalidateVisual();
         AppLog.Write($"PlaceApp: key={normalized} origin={origin} highlighted={highlighted} button={buttonSlot?.ToString() ?? "-"} -> slot={decision.Slot} page={decision.Page} count={_settings.Cards[decision.Slot].BoundCount()} reason={decision.Reason} needsNewPage={decision.NeedsNewPage} pages={decision.PageCountAfter} cards=[{CardsSummary()}]");
-        _ = ApplyConfigurationAsync("正在打开应用…", "应用已打开", activateSelected: true);
+        _ = ApplyConfigurationAsync("正在打开应用…", "应用已打开", activateSelected: true, launchSlot: decision.Slot);
         return true;
     }
 
@@ -1112,7 +1114,7 @@ public sealed class DeskController : IDisposable
             SettingsStore.Save(_settings);
             _view.InvalidateVisual();
             AppLog.Write($"BoundActivate: key={normalized} homeSlot={homeSlot} topChanged=true selected={_selectedCardIndex} page={_settings.CurrentPage} view={_viewMode} cards=[{CardsSummary()}]");
-            _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true);
+            _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
             return;
         }
 
@@ -1429,9 +1431,9 @@ public sealed class DeskController : IDisposable
             _removingRecentKey = null;
             RefreshRecentApps();
             _view.InvalidateVisual();
-            if (success && needApply && !_exiting)
-            {
-                _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换");
+        if (success && needApply && !_exiting)
+        {
+            _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", launchSlot: LaunchNoSlots);
             }
         }
     }
@@ -2171,7 +2173,7 @@ public sealed class DeskController : IDisposable
         UpdateVisibleLayout(applyVisibility: false);
         SettingsStore.Save(_settings);
         _view.InvalidateVisual();
-        _ = ApplyConfigurationAsync("正在切换应用实例…", "已切换应用实例", activateSelected: true);
+        _ = ApplyConfigurationAsync("正在切换应用实例…", "已切换应用实例", activateSelected: true, launchSlot: homeSlot);
     }
 
     private void OpenRecentAppNewInstance(string key)
@@ -2248,7 +2250,7 @@ public sealed class DeskController : IDisposable
         _preferredInstanceKey = boundKey;
         _preferredInstanceSlot = home;
         AppLog.Write($"RecentNewInstance: attach-to-card key={boundKey} slot={home} hwnd=0x{handle.ToInt64():X}");
-        _ = ApplyConfigurationAsync("正在打开新实例…", "已创建新实例", activateSelected: true);
+        _ = ApplyConfigurationAsync("正在打开新实例…", "已创建新实例", activateSelected: true, launchSlot: home);
     }
 
     private void OpenAppCatalog()
@@ -2714,7 +2716,7 @@ public sealed class DeskController : IDisposable
         _ = ApplyConfigurationAsync($"正在切换到{mode.Label}模式…", $"已切换到{mode.Label}模式");
     }
 
-    private async Task ApplyConfigurationAsync(string workingStatus, string doneStatus, bool activateSelected = false)
+    private async Task ApplyConfigurationAsync(string workingStatus, string doneStatus, bool activateSelected = false, int launchSlot = LaunchAllSlots)
     {
         if (_modeSwitching || _exiting)
         {
@@ -2790,7 +2792,8 @@ public sealed class DeskController : IDisposable
             var launchIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < cards.Count; i++)
             {
-                if (targets[i] is not null && handles[i] == IntPtr.Zero)
+                if (targets[i] is not null && handles[i] == IntPtr.Zero
+                    && (launchSlot == LaunchAllSlots || launchSlot == i))
                 {
                     var identity = AppCatalog.AppIdentityKey(targets[i]!);
                     if (!launchIdentities.Add(identity))
@@ -2893,7 +2896,8 @@ public sealed class DeskController : IDisposable
             }
 
             SettingsStore.Save(_settings);
-            var missingLabels = cards.Select((card, index) => targets[index] is not null && handles[index] == IntPtr.Zero ? targets[index]!.Label : null)
+            var missingLabels = cards.Select((card, index) => targets[index] is not null && handles[index] == IntPtr.Zero
+                    && (launchSlot == LaunchAllSlots || launchSlot == index) ? targets[index]!.Label : null)
                 .Where(label => label is not null)
                 .ToArray();
             SetBottomStatus(missingLabels.Length == 0 ? doneStatus : $"{doneStatus}，未找到：{string.Join("、", missingLabels)}", 8000);
@@ -3163,7 +3167,7 @@ public sealed class DeskController : IDisposable
             }
             else if (!_modeSwitching)
             {
-                _ = ApplyConfigurationAsync("正在启动应用…", "应用已启动");
+                _ = ApplyConfigurationAsync("正在启动应用…", "应用已启动", launchSlot: slotIndex);
             }
             return;
         }
@@ -3194,7 +3198,7 @@ public sealed class DeskController : IDisposable
             UpdateVisibleLayout(applyVisibility: true);
             BuildSlots();
             RepositionAll();
-            _ = ApplyConfigurationAsync("正在启动应用…", "应用已启动");
+            _ = ApplyConfigurationAsync("正在启动应用…", "应用已启动", launchSlot: slotIndex);
         }
     }
 
@@ -3896,10 +3900,10 @@ public sealed class DeskController : IDisposable
                     // Explicit test/configuration hook keeps legacy replace semantics and
                     // replaces the selected card's owned-app set with one explicit app.
                     _settings.Cards[Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1)]
-                        .SetSingleApp(key == "empty" ? "" : CanonicalAppKey(key));
+                    .SetSingleApp(key == "empty" ? "" : CanonicalAppKey(key));
                     MarkCustom();
                     SettingsStore.Save(_settings);
-                    _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换");
+                    _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", launchSlot: Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1));
                 }
             }
             else if (command.StartsWith("addcard:", StringComparison.Ordinal))

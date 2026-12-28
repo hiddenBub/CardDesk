@@ -123,7 +123,14 @@
 - **R35 实机结果**：C6 死 Clash 别名入口随绑定归一化消失；真实点击“此电脑”工作台图标 `RecentCycle current=0x21051E next=0x2E0A92 instances=3` → `preferred-instance` 接管 C3；第二次点击 `current=0x2E0A92 next=0x880A6E` 再切另一个 Explorer，未新增实例；C3 卡片列表选微信后启动日志 `handles=0x404AE,0x4065E,0x300988`，正确接管 `Weixin` 主窗；右键 Notepad 新实例日志 `attach-to-card slot=0 hwnd=0x6A0C5E`、`preferred-instance`、`Attach ... Notepad`，工作台 `[notepad]x2`，左键 `RecentCycle current=0x6A0C5E next=0x1260842 instances=2` 切到旧实例，两个实例保留；长按删除 `instances=2` → `requested=2 posted=2 postFailed=0`，Notepad 进程 0，C1 恢复 `dsh,code`。
 - **尚未在本轮重新覆盖**：卡片头部关闭多应用卡、应用自行关闭后的自动重启行为、设置弹窗点击外部关闭、多页时的页码圆点/快捷键、宽度拖拽与聚焦/详情往返；真实 Clash Verge 删除仍未执行。CUA provider 无法枚举 `WS_EX_TOOLWINDOW/NOACTIVATE` 的 CardDesk 主窗口，本轮 CardDesk UI 使用等价真实桌面鼠标/键盘输入并通过窗口截图与日志核对。
 
-### 4.5 仍存在的通用调度接缝
+### 4.5 R36 关闭闭环与启动范围
+
+- `ApplyConfigurationAsync(working, done, activateSelected, launchSlot)` 增加启动范围：`LaunchAllSlots=-2` 仅用于启动与模式切换；`LaunchNoSlots=-1` 用于删除后的自动切换；具体槽位用于新增应用（`decision.Slot`）、切换卡片顶部（`homeSlot`）、点击等待卡片（`slotIndex`）以及实例循环/新实例接管。启动循环只在 `launchSlot == LaunchAllSlots || launchSlot == i` 时对缺失目标调用 `TryLaunch`，末尾 `missingLabels` 也只统计本次允许启动的目标，避免普通切换时对其它已关闭绑定应用自动重启并误报“未找到”。
+- 外部关闭闭环：应用自行关闭（例如 Notepad 自身 Alt+F4）后工作台会移除该项，但卡片 `BoundApps/AppKey` 仍保留，卡片显示等待；之后切换其他卡片只做现有窗口接管，不再自动重启该应用；只有用户点击等待卡片或通过工作台/目录明确选择该应用时才启动。R36 实测：Alt+F4 后 Notepad 0 个；点击 Clash 切换 C2 时 `ApplyConfig: handles=missing,0x4065E,0x300988` 无 `Launch notepad`，Notepad 保持 0；点击 C1 等待卡片才 `Launch notepad.exe pid=8108`、`Attach hwnd=0x5B00FE`、`ApplyConfig: completed 应用已启动`。
+- 多应用卡头部关闭：R36 实测 C1 绑定 `dsh,code,notepad`、当前 Notepad 时点卡片头部 X：`CardClose: slot=0 ... boundCount=3` → `RecentDelete requested=1 posted=1` → C1 恢复 `dsh,code` 并切到 code；CardDesk 存活。删除/关闭后仍走 `RemoveDeletedAppFromCards` 与 `RemoveEmptyPages` 的绑定清理和空页回收。
+- 仍需补测：设置弹窗点击外部关闭、多页时的页码圆点与 Win+1/9/方向键、列间宽度拖拽、详情模式；真实 Clash Verge 强制删除仍未执行。
+
+### 4.6 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

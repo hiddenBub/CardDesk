@@ -4,6 +4,22 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R36：关闭闭环与启动范围控制
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`。规则测试 `45 passed, 0 failed`。最终状态：CardDesk pid `21652`、EdgeGlide Responding；settings SHA256 `F6DD5D6BC8334021`，cards=3、page=0；C1 `dsh` 绑定 `dsh,code`，C2 `clash` 绑定 `edge,clash,terminal`，C3 微信绑定 `微信,此电脑,画图`，Notepad 0 个。
+
+测试方式：与 R35 相同，CardDesk 主窗口为 `WS_EX_TOOLWINDOW/NOACTIVATE`，CUA provider 无法枚举；界面测试使用真实桌面鼠标/键盘输入（`SetCursorPos`/`mouse_event`/`keybd_event`）并用窗口截图与日志核对，未用 `--command` 代替按钮点击。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 卡片头部关闭多应用卡 | PASS | 通过应用目录真实点击加入 Notepad：C1 绑定 `dsh,code,{1AC...}\notepad.exe`、当前 Notepad；点击 C1 卡片头部关闭（物理约 815,132）：`CardClose: slot=0 app={1AC...}\notepad.exe label=记事本 boundCount=3` → `RecentDelete: begin` → `request-close ... hwnd=0x1C07E0 posted=True` → `completed requested=1 posted=1 postFailed=0 cardBindingsUpdated=True activeSwitchNeeded=True`；Notepad 0 个，C1 恢复 `dsh,code` 并切到 `code`，CardDesk 存活。之后真实点击 DSH 工作台图标恢复 C1=dsh。 |
+| 应用自身 Alt+F4 关闭（外部关闭） | PASS | 再次通过应用目录加入 Notepad 后，真实点击 Notepad 内容并发送 Alt+F4：Notepad 0 个，CardDesk 存活；`RecentApps` 刷新为不含 Notepad 的 6 项（工作台移除），但 settings 中 C1 仍绑定 `dsh,code,notepad`、`AppKey=notepad`，卡片进入等待占位；无 `CardClose`/`RecentDelete` 日志（说明不是 CardDesk 关闭事务）。 |
+| 外部关闭后切换其他应用不应自动重启 | FAIL→PASS（修复） | 修复前同一路径点击 Clash 切 C2 时 `ApplyConfig: handles=missing,0x4065E,0x300988` → `Launch: notepad.exe pid=17608`，自动重启用户刚关闭的 Notepad。根因 `ApplyConfigurationAsync` 对全部缺失目标调用 `TryLaunch`。加入 `launchSlot` 后重新部署：再次 Alt+F4 关闭 Notepad（0 个），点击 Clash 工作台图标切 C2：`ApplyConfig: handles=missing,0x4065E,0x300988`，无 `Launch: notepad`；Notepad 保持 0 个，C1 仍等待 Notepad，C2 切到 clash；CardDesk 存活。 |
+| 点击等待中的卡片才按明确意图启动 | PASS | 外部关闭且切到 Clash 后，真实点击 C1 等待卡片（物理约 400,500）：`ApplyConfig: handles=missing,0x4065E,0x300988` → `Launch: notepad.exe pid=8108` → `Attach: hwnd=0x5B00FE class=Notepad` → `ApplyConfig: completed 应用已启动`；Notepad 1 个，C1 回到 Notepad。 |
+| 清理与最终状态恢复 | PASS | 长按 Notepad 工作台图标 2.6s 进入编辑态，点叉、确认：`RecentDelete confirm-ui instances=1` → `completed requested=1 posted=1 postFailed=0 cardBindingsUpdated=True`；Notepad 0 个，C1 恢复 `dsh,code`；退出编辑态后点击 DSH 切回 `dsh`。最终 C1=dsh、C2=clash、C3=微信，cards=3、page=0，settings SHA256 `F6DD5D6BC8334021`；CardDesk/EdgeGlide 存活，无测试应用残留。 |
+
+边界：R36 只验证上述关闭/启动范围闭环；设置弹窗点击外部关闭、多页页码圆点与 Win+1/9/方向键、宽度拖拽、详情模式仍未在本轮重跑（以 R33 历史验证为主）；真实 Clash Verge 强制删除仍未执行。CUA provider 限制与真实输入替代同 R35。
+
 ## 2026-12-28 R35：全量闭环验收与多实例/工作台/微信主窗修复
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `A9B8B73FB144DB1CE56DA0754AC5370861B0FA19F3F01CDFE7142A8AA564AC66`。规则测试 `45 passed, 0 failed`。最终状态：CardDesk pid `35900`、EdgeGlide Responding；settings SHA256 `F6DD5D6BC8334021`，cards=3、page=0；C1 当前 `dsh` 绑定 `dsh,code`，C2 当前 `clash` 绑定 `edge,clash,terminal`，C3 当前微信绑定 `微信,此电脑,画图`。
