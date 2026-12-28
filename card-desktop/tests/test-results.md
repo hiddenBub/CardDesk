@@ -4,6 +4,19 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R29：应用启动后接管检查（adoptcheck）
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `C96A1E420E069B2DC75F5D8F48F5ED3E3804F5CD06C10D3278BFBE38A51F82C5`。规则测试 `45 passed, 0 failed`。测试后配置恢复 `dsh | edge | 空卡`（settings SHA256 前缀 `C65830C94460BC88` 与备份一致），Notepad 进程数 0，CardDesk/EdgeGlide Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| `adoptcheck` 脚本与静态 key | PASS | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\carddesk-adopt-check.ps1 -App notepad` 退出码 0；日志 `AdoptCheck: begin query=notepad key=notepad label=草稿 ... patterns=[notepad] executableHint=...notepad.exe` → `AdoptCheck: result=ADOPTED ... slot=2 cardKey=notepad hwnd=0x8B053A class=Notepad pid=32536 process=notepad title=Untitled - Notepad customChrome=True cropTitlebar=False cropDip=42 fitClient=False originalStyle=0x14CF0000 resolverScore=960 elapsedMs=844`。C3 绑定 notepad 并显示窗口；随后 `cardclose:2` 关闭并恢复空卡。 |
+| 已安装 AppId 与已绑定复检 | PASS | 查询 `{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe` → `ADOPTED slot=2 hwnd=0x158044A class=Notepad pid=17140 ... patterns=[notepad,记事本] resolverScore=960 elapsedMs=436`；再次查询同一 AppId → 直接派发已绑定 C3，`ADOPTED ... elapsedMs=242`。证明静态/动态目标解析和已绑定应用复检均可用。 |
+| 不存在应用 | PASS | `adoptcheck:no-such-app-xyz` 仅记录 `AdoptCheck: result=NOT_FOUND query=no-such-app-xyz`，未改动卡片配置。 |
+| 构建与状态 | PASS | Release 0 警告 0 错误；45/45 规则测试；安装版与 dist hash 一致；测试后 `cardclose:2` 清空 C3，Notepad 进程数 0，settings 与备份一致。 |
+
+边界：`adoptcheck` 走正常 `PlaceNewApp` 路径，可能把应用加入当前卡片或新页，并保留绑定/启动的应用；检查后需按需用卡片关闭或工作台删除清理。命令最多等待 20 秒；脚本默认等待 25 秒，退出码 0=ADOPTED、1=其他结果、2=超时；Windows PowerShell 需要 `-ExecutionPolicy Bypass`。`NOT_ADOPTED` 会列出候选窗口的 class/pid/process/title/aumid/score/managed/new，便于判断身份未匹配、候选被过滤或窗口未出现。当前适配模型（通用规则优先、少量专项例外）已写入 [docs/01 §7](../docs/01-architecture-and-state.md)。
+
 ## 2026-12-27 R28：工作台应用目录点击加固
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `3DAF9495C6C65A66D57D3341265F403EFB9881340D28A06ACBAF7C2B8C3F31DA`。规则测试 `45 passed, 0 failed`。测试后卡片配置保持 `dsh | edge | 空卡`，CardDesk/EdgeGlide Responding，测试用记事本已关闭。

@@ -69,3 +69,14 @@ CardDesk 是一个运行在当前用户桌面会话里的 WPF 壳，与外部应
 - 持久化最小恢复日志：仅记录 CardDesk 主动改过的 HWND/进程创建时间/原始样式/位置/所属卡；退出时清理，异常启动时恢复可恢复项。不要持久化密钥或用户内容。
 
 详见 [关闭生命周期](./03-close-lifecycle.md) 与 [路线图验收](./07-roadmap-and-acceptance.md)。
+
+## 7. 应用适配模型与接管检查（R29）
+
+当前应用托管**不是逐应用适配清单**，而是“通用规则优先、少量专项例外”：
+
+1. **目录目标**：`AppCatalog.All` 只有 7 个内置静态目标（`dsh`、`edge`、`clash`、`code`、`terminal`、`notepad`、`explorer`）；启动时 `RefreshInstalledTargets` 把 Windows 开始菜单安装应用全部加入动态目标（`AddInstalledTarget` 根据 AppId、名称、快捷方式 exe 生成 process patterns 与 launch path）。目录里的一百多个应用绝大多数没有专属代码。
+2. **窗口身份匹配**：`ApplicationWindowResolver.Score` 按 AUMID 精确 1000 → exe 完整路径 960 → exe 基名/进程名 930 → 静态别名 900/850 → 标题/token 700/690/610 评分，阈值 300；`ApplicationFrameHost` 无 AUMID 直接返回 0，避免把共享宿主误配给某个 UWP 应用。多数应用靠 exe/进程/标题特征自动匹配。
+3. **候选过滤与接管**：`WindowManager.GetCandidates` 用通用规则过滤无标题、owned、tool window、`WS_EX_NOACTIVATE`/`WS_EX_TRANSPARENT`、cloak、自身进程、排除类/进程、过小窗口；`Attach` 为命中 HWND 记录原样式/位置并生成 `ManagedWindow`。
+4. **顶部栏策略**：`IsNativeFramedWindow` 目前仅 `CASCADIA_HOSTING_WINDOW_CLASS`（Windows Terminal）返回 true；其余走 `CustomChrome=true`。`IsSelfDrawnChromeShell`/`CropTitlebar` 再按窗口类/样式区分：`Chrome_WidgetWin_*`、Qt QWindow、`mintty`、`ApplicationFrameWindow` 等裁剪顶部条（UWP 用实测 `CropTitlebarDip`）；经典 Win32/WPF/WinForms/Notepad/`CabinetWClass` 不裁剪 42 DIP，保留菜单/状态栏。详见 [02-window-takeover-and-chrome.md](./02-window-takeover-and-chrome.md)。
+5. **专项例外**：Windows Terminal 原生栏例外；UWP `ApplicationFrameWindow` 实测标题行裁剪；Git Bash 启动器补 `mintty` 进程模式；VS Code 点分 shell 身份修复；`Microsoft.Windows.Computer/Explorer` 补 `explorer.exe` 身份；百度网盘启动器/欢迎窗→主窗口替换、豆包托盘隐藏强制收尾由通用替换/关闭事务覆盖，是已实测案例。当前**没有**正式的 per-app `AdaptationMode` 字段；行为由身份、类名、样式和这些专项判断共同决定。02 §5 建议未来抽象成带 `matchedRule` 的 `ChromePolicy`。
+6. **接管检查**：`--command "adoptcheck:<AppId|应用名|静态key>"` 通过正常 `PlaceNewApp` 路径启动/派发应用，最多等待 20 秒，在 `carddesk.log` 写 `AdoptCheck: begin/result=...`。`result=ADOPTED` 给出 slot/page/cardKey/hwnd/class/pid/process/title/`customChrome`/`cropTitlebar`/`cropDip`/`fitClient`/`originalStyle`/`resolverScore`/`elapsedMs`；`NOT_ADOPTED` 给出候选窗口的 class/pid/process/title/aumid/score/managed/new，便于判断是身份没匹配、候选被过滤还是窗口没出现；另有 `NOT_FOUND`/`BUSY`/`PLACEMENT_REJECTED`。脚本 `tests/carddesk-adopt-check.ps1 -App <...>` 自动发送命令并等待结果（Windows PowerShell 需 `-ExecutionPolicy Bypass`）；退出码 0=ADOPTED，1=其他结果，2=超时。检查走正常落卡路径，可能把应用加入卡片/新页，检查后请按需从卡片/工作台移除。

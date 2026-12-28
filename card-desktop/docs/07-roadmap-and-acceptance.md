@@ -131,7 +131,7 @@
 
 **当前状态：上述 DoD 尚未满足。** 下一步不建议继续增加应用卡片功能，先完成 P0-1 与 P0-2/P0-3 的最小可验证闭环；市场产品的成功做法可作为设计依据，但都需要在 Windows/CardDesk 的权限与窗口模型下重新验收。
 
-## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25/R26/R27/R28）
+## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25/R26/R27/R28/R29）
 
 - `[已完成并实机验证]` **最近应用删除专项**：R21 平时无叉号；长按任一最近应用约2秒进入编辑态，除应用目录外的全部最近按钮绕自身中心晃动并显示右上角 `×`（应用目录、模式、消息等静止）；R22 每个按钮进入时获得独立随机初始相位/角度，不再同步摆动；退出后恢复。点击 `×` → 确认窗显示实例数 → 枚举目标应用全部真实顶层实例（含后台/隐藏真实窗口、多进程/多窗口，排除0×0辅助窗）→ 只发 `WM_CLOSE` → 等待真实退出 → 最近项/状态清理；最长8秒失败保留、不静默强杀；取消不关闭；普通关闭后自动从最近项消失（最多一 Tick）；普通关闭时卡片 `BoundApps` 保留为期望配置，R25 显式最近删除成功后则移除绑定并收起空卡。测试与日志见 [tests/test-results.md](../tests/test-results.md)。
 - `[已完成并实机验证]` **R22 缺陷修复**：VS Code 点分 shell 身份不再退化为通配 `microsoft` 模式；隐藏 Microsoft Defender 不再被当作 VS Code 实例，真实 VS Code 关闭后不再残留虚假超时项（`IDENT-01..03`）。Git Bash 启动器映射到真实 `mintty` 自绘窗口，进入中间卡并显示 CardDesk 切换/添加/关闭按钮；绑定的等待中/未运行卡片也可用这三个按钮（`IDENT-04`；41 项规则测试通过）。
@@ -141,5 +141,6 @@
 - `[已完成并实机验证]` **R26 工作台与卡片关闭语义**：底部“最近应用”更名“工作台”，每项显示真实应用图标（Start Menu 或可执行关联图标）+ 应用名称，标签和图标均可见（截图 `carddesk-r26-workspace.png`）。卡片头部按钮提示“关闭”；单应用卡 Notepad 日志 `CardClose ... boundCount=1` → `cardBindingsUpdated=True activeSwitchNeeded=False` → C3 空卡消失；多应用卡（C3：Notepad+Calculator）`CardClose ... boundCount=2` 只关闭 Calculator → `activeSwitchNeeded=True` → C3 保留并切到 Notepad。`--command closecard` 仍是旧 legacy `RemoveCardAt`。
 - `[已完成并实机验证]` **R27 工作台纯图标**：工作项改为 42×42 纯图标 tile（30×30 真实应用图标），移除名称文本；截图 `carddesk-r27-workspace-crop.png` 确认底部“工作台”下方只有放大的 AI 对话/浏览器图标，无名称标签；保留长按编辑/删除、真实图标来源、最多 10 项和关闭后同步移除。
 - `[已完成并实机验证]` **R28 应用目录点击加固**：`HitKey` 先判目录按钮；`OpenAppCatalog` 清理/激活目录窗引用并记录日志；提示窗显式 `WS_EX_TRANSPARENT` 穿透。实测 `DeskView: catalog click` → `AppCatalog: open apps=124`；悬停提示后点击、点 X 后重新点击均打开；目录内记事本条目可启动并落入 C3。
+- `[已完成并实机验证]` **R29 应用接管检查**：新增 `--command "adoptcheck:<AppId|应用名|静态key>"` 与 `tests/carddesk-adopt-check.ps1`；实测 `adoptcheck:notepad`、已安装 AppId、已绑定应用复检、`NOT_FOUND`。`ADOPTED` 输出 slot=2、hwnd、class=Notepad、pid、`customChrome=True`、`cropTitlebar=False`、`fitClient=False`、`resolverScore=960`；检查后已清理并恢复配置。适配模型说明见 [01 §7](./01-architecture-and-state.md)。
 - `[部分完成]` P0-1：最近删除入口有明确 `IsClosing`、退出确认、8 秒宽限、托盘隐藏进程强制收尾和成功后的卡片绑定清理；普通 `closeapp/closecard/RemoveCardAt` 和持久 `AppInstance` 服务尚未统一，整卡部分失败事务、可见保存框的强杀策略、完整持久恢复日志仍未实现。
 - `[部分完成]` P0-2：普通经典/自绘窗口顶部栏统一已完成（R23），UWP `ApplicationFrameWindow` 也已完成（R24，实机 Calculator）；仅 Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍为显式原生例外，需后续宿主内嵌或明确不支持策略。`[部分完成]` P0-4：本轮继续对齐源码/安装 DLL/dist 与实机测试哈希，并在测试后恢复用户原设置；P0-3 隐藏/恢复像素级验收仍未完成。总体 DoD 仍未满足，不应因为 R24 可用而宣称整个项目闭环。

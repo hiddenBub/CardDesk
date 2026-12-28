@@ -1762,6 +1762,148 @@ public sealed class DeskController : IDisposable
         }
     }
 
+    /// <summary>
+    /// Launch one app through the normal placement path and report whether a
+    /// matching top-level window is actually attached to a card. The result is
+    /// written to carddesk.log with the AdoptCheck: prefix so adaptation work
+    /// can inspect both the adopted window and any unmanaged candidates.
+    /// </summary>
+    private async Task RunAdoptCheckAsync(string rawQuery)
+    {
+        var query = (rawQuery ?? "").Trim();
+        ModeTarget? target = null;
+        InstalledAppInfo? installed = null;
+        if (query.Length > 0)
+        {
+            target = AppCatalog.GetAllTargets().FirstOrDefault(item =>
+                string.Equals(item.Key, query, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.Label, query, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+            {
+                installed = InstalledAppService.GetAll().FirstOrDefault(item =>
+                    string.Equals(item.AppId, query, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(item.Name, query, StringComparison.OrdinalIgnoreCase));
+                if (installed is not null)
+                {
+                    AppCatalog.AddInstalledTarget(installed);
+                    target = AppCatalog.Get(installed.AppId);
+                }
+            }
+        }
+        if (target is null)
+        {
+            AppLog.Write($"AdoptCheck: result=NOT_FOUND query={query}");
+            SetBottomStatus($"接管检查：未找到应用 {query}", 6000);
+            return;
+        }
+
+        var checkTarget = target;
+        var patterns = string.Join(",", checkTarget.ProcessPatterns ?? Array.Empty<string>());
+        AppLog.Write($"AdoptCheck: begin query={query} key={checkTarget.Key} label={checkTarget.Label} launchPath={checkTarget.LaunchPath ?? ""} patterns=[{patterns}] executableHint={AppCatalog.ResolveExecutableHint(checkTarget) ?? ""}");
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
+        {
+            AppLog.Write($"AdoptCheck: result=BUSY key={checkTarget.Key} label={checkTarget.Label} query={query} modeSwitching={_modeSwitching} exiting={_exiting} removingRecent={!string.IsNullOrEmpty(_removingRecentKey)}");
+            SetBottomStatus("接管检查：当前正在切换或关闭应用，请稍后重试", 6000);
+            return;
+        }
+
+        var baselineHandles = new HashSet<IntPtr>(_windows.GetCandidates(includeMinimized: true).Select(item => item.Handle));
+        var started = DateTime.UtcNow;
+        if (!PlaceNewApp(checkTarget.Key, fromButton: false, sourceSlot: -1,
+                highlightedForPlacement: _selectedCardIndex, origin: "adoptcheck"))
+        {
+            AppLog.Write($"AdoptCheck: result=PLACEMENT_REJECTED key={checkTarget.Key} label={checkTarget.Label} query={query}");
+            SetBottomStatus($"接管检查：无法为 {checkTarget.Label} 分配卡片", 7000);
+            return;
+        }
+
+        ManagedWindow? adopted = null;
+        WindowCandidate? adoptedCandidate = null;
+        var deadline = started.AddSeconds(20);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(200);
+            var candidates = _windows.GetCandidates(includeMinimized: true);
+            var matches = candidates.Where(item =>
+                ApplicationWindowResolver.Score(checkTarget, item) >= ApplicationWindowResolver.MinimumMatchScore).ToList();
+            var homeSlot = FindHomeCard(checkTarget.Key);
+            adopted = _managed.FirstOrDefault(item => _windows.IsAlive(item) && (
+                matches.Any(candidate => candidate.Handle == item.Handle)
+                || (homeSlot >= 0 && item.SlotIndex == homeSlot
+                    && string.Equals(_settings.Cards[homeSlot].AppKey, checkTarget.Key, StringComparison.OrdinalIgnoreCase))));
+            if (adopted is not null)
+            {
+                adoptedCandidate = candidates.FirstOrDefault(candidate => candidate.Handle == adopted.Handle);
+                break;
+            }
+        }
+
+        var elapsed = (int)(DateTime.UtcNow - started).TotalMilliseconds;
+        if (adopted is not null)
+        {
+            var card = adopted.SlotIndex >= 0 && adopted.SlotIndex < _settings.Cards.Count
+                ? _settings.Cards[adopted.SlotIndex]
+                : null;
+            var score = adoptedCandidate is null ? -1 : ApplicationWindowResolver.Score(checkTarget, adoptedCandidate);
+            AppLog.Write($"AdoptCheck: result=ADOPTED query={query} key={checkTarget.Key} label={checkTarget.Label} slot={adopted.SlotIndex} page={_settings.CurrentPage} cardKey={card?.AppKey ?? ""} hwnd=0x{adopted.Handle.ToInt64():X} class={adopted.ClassName} pid={adopted.ProcessId} process={adopted.ProcessName} title={adopted.Title} customChrome={adopted.CustomChrome} cropTitlebar={adopted.CropTitlebar} cropDip={adopted.CropTitlebarDip:0.##} fitClient={adopted.FitClientToTarget} originalStyle=0x{adopted.OriginalStyle:X} resolverScore={score} elapsedMs={elapsed}");
+            SetBottomStatus($"接管检查：{checkTarget.Label} 已接管（slot {adopted.SlotIndex}）", 8000);
+            return;
+        }
+
+        var finalCandidates = _windows.GetCandidates(includeMinimized: true);
+        var finalMatches = finalCandidates.Where(item =>
+            ApplicationWindowResolver.Score(checkTarget, item) >= ApplicationWindowResolver.MinimumMatchScore).ToList();
+        var home = FindHomeCard(checkTarget.Key);
+        var activeKey = home >= 0 && home < _settings.Cards.Count ? _settings.Cards[home].AppKey : "";
+        var slotManaged = home >= 0 && _managed.Any(item => item.SlotIndex == home && _windows.IsAlive(item));
+        var likely = new List<WindowCandidate>();
+        foreach (var candidate in finalCandidates)
+        {
+            if (baselineHandles.Contains(candidate.Handle)
+                && !finalMatches.Any(match => match.Handle == candidate.Handle)
+                && !ProcessMatchesTarget(candidate, checkTarget))
+            {
+                continue;
+            }
+            likely.Add(candidate);
+        }
+        foreach (var candidate in finalMatches)
+        {
+            if (!likely.Contains(candidate)) likely.Add(candidate);
+        }
+        var summary = string.Join("; ", likely.Take(8).Select(candidate =>
+            $"hwnd=0x{candidate.Handle.ToInt64():X} class={candidate.ClassName} pid={candidate.ProcessId} process={candidate.ProcessName} title={TruncateText(candidate.Title, 80)} aumid={candidate.AppUserModelId} score={ApplicationWindowResolver.Score(checkTarget, candidate)} managed={_managed.Any(item => item.Handle == candidate.Handle && _windows.IsAlive(item))} new={!baselineHandles.Contains(candidate.Handle)}"));
+        AppLog.Write($"AdoptCheck: result=NOT_ADOPTED query={query} key={checkTarget.Key} label={checkTarget.Label} elapsedMs={elapsed} homeSlot={home} cardKey={activeKey} slotManaged={slotManaged} switching={_modeSwitching} candidates=[{summary}]");
+        SetBottomStatus($"接管检查：{checkTarget.Label} 未被接管（详见日志）", 8000);
+    }
+
+    private static bool ProcessMatchesTarget(WindowCandidate candidate, ModeTarget target)
+    {
+        var process = NormalizeProcessName(candidate.ProcessName);
+        if (process.Length == 0) return false;
+        foreach (var raw in target.ProcessPatterns ?? Array.Empty<string>())
+        {
+            var pattern = NormalizeProcessName(raw);
+            if (pattern.Length >= 2 && (process == pattern || process.Contains(pattern, StringComparison.Ordinal)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string NormalizeProcessName(string? name)
+    {
+        var value = (name ?? "").Trim().ToLowerInvariant();
+        return value.EndsWith(".exe", StringComparison.Ordinal) ? value.Substring(0, value.Length - 4) : value;
+    }
+
+    private static string TruncateText(string? text, int maxLength)
+    {
+        var value = text ?? "";
+        return value.Length <= maxLength ? value : value.Substring(0, maxLength) + "…";
+    }
+
     private void MonitorAppMessages()
     {
         if ((DateTime.UtcNow - _lastTitleMonitorUtc).TotalSeconds < 2)
@@ -2939,6 +3081,10 @@ public sealed class DeskController : IDisposable
                 {
                     AppLog.Write("AppCatalog: no match " + id);
                 }
+            }
+            else if (command.StartsWith("adoptcheck:", StringComparison.Ordinal))
+            {
+                _ = RunAdoptCheckAsync(command.Substring("adoptcheck:".Length));
             }
             else if (command.StartsWith("removerecent:", StringComparison.Ordinal))
             {
