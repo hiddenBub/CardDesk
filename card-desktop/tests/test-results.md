@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R26：工作台图标+名称与卡片“关闭”语义
+
+部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `3C7263D35DF366B4C7CA8E5164DF8EE9AB1DCACEB239D643C76BDD2DAADED940`。最终规则测试 `45 passed, 0 failed`。测试后配置恢复 `dsh | edge | 空卡`（settings SHA256 前缀 `AF204208AF3CCDA3` 与备份一致），Notepad/Calculator 测试进程已关闭，CardDesk/EdgeGlide Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 工作台更名 | PASS | 底部标签改为“工作台”；删除确认窗标题/正文、状态提示（已从工作台移除/工作台保留）同步更新；`UpdateTooltip close:` 改为“关闭”，`SettingsWindow` 说明改为“关闭”。源码搜索无残留用户可见“最近应用/关闭卡片”旧文案（内部 RecentApps/历史文档术语除外）。 |
+| 工作台真实图标+名称 | PASS | `RecentAppItem.AppIcon = AppCatalog.GetAppIconSource(key)`：优先 `GetInstalledIconSource`（Start Menu 图标），否则 `ResolveExecutableHint` 的 exe 路径经 `InstalledAppService.GetIconForPath`/`SHCreateItemFromParsingName` 提取关联图标，失败回退矢量图标。`DeskView` 工作项改为自适应 52–76 DIP 宽、42 高圆角 tile：上方 18×18 图标，下方 9.5px 名称（省略长名）；最多10项。截图 `carddesk-r26-workspace.png` 及裁剪图确认底部标题“工作台”，可见真实 Edge 图标 +“浏览器”、真实 AI 对话图标 +“AI 对话”，名称常显无需悬停。 |
+| 多应用卡关闭当前应用 | PASS | C3 绑定 `notepad + calculator` 且当前顶部 Calculator。`cardclose:2` 日志 `CardClose: slot=2 app=microsoft.windowscalculator_8wekyb3d8bbwe!app label=Calculator boundCount=2` → `RecentDelete: request-close hwnd=0xD209FE posted=True` → `RecentDelete: completed ... cardBindingsUpdated=True activeSwitchNeeded=True` → `ApplyConfig` 重新附着 `Notepad hwnd=0x4B06DE custom=True`。最终 C3 `active=notepad bound=notepad`，Calculator 进程退出、Notepad 存活；卡片保留并切到剩余应用。 |
+| 单应用卡关闭并删除卡片 | PASS | 同一 C3 只剩 Notepad 后再次 `cardclose:2`：日志 `CardClose: slot=2 app=notepad label=草稿 boundCount=1` → `RecentDelete: request-close hwnd=0x4B06DE posted=True` → `RecentDelete: completed ... cardBindingsUpdated=True activeSwitchNeeded=False`。最终 C3 `active= bound=`，notepad/Calculator 进程数均为 0；截图 `carddesk-r26-single-close.png` 只剩 DSH/Edge 两张卡，工作台只剩 AI 对话/浏览器，底部提示“草稿的全部实例已关闭，已从工作台移除”。 |
+| 回归/保护 | PASS | 卡片“关闭”复用 `RemoveRecentAppCloseAllAsync`：8 秒宽限、托盘隐藏强制结束、可见保存确认保留保护均沿用；`--command closecard` 仍走 legacy `RemoveCardAt` 不改。最终构建 0 警告 0 错误，45/45 规则测试，安装版/dist hash 一致，配置/进程恢复干净。 |
+
+边界：工作台图标依赖安装/可执行图标提取，提取失败时回退矢量图标；长应用名按 tile 宽度省略显示；`--command closecard` 为旧自动化路径，不等同 R26 卡片头部“关闭”按钮。
+
 ## 2026-12-27 R25：百度网盘主窗口替换、豆包删除收尾与卡片清理
 
 部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `9E58269618F66AEA6F3C8F19661CA9E60BBAB6F297C23CC752D34B9A97425C5B`。最终规则测试 `45 passed, 0 failed`。测试结束后恢复干净配置（settings SHA256 前缀 `1ECFDE150B4F4BF9`，`dsh | edge | 空卡`），关闭测试用豆包/百度网盘进程，CardDesk/EdgeGlide Responding。

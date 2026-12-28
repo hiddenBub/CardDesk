@@ -178,7 +178,7 @@ public sealed class SettingsWindow : Window
         body.Children.Add(SectionTitle("12 列网格与卡片"));
         body.Children.Add(new TextBlock
         {
-            Text = "卡片宽度按网页 12 列网格计算，拖动分隔条时只会吸附到整数列，不会任意拉伸。默认三张卡片为 4 / 4 / 4 列。卡片标题栏提供切换应用、添加卡片、最小化、关闭卡片；顶部只保留卡片选择和页面切换。",
+            Text = "卡片宽度按网页 12 列网格计算，拖动分隔条时只会吸附到整数列，不会任意拉伸。默认三张卡片为 4 / 4 / 4 列。卡片标题栏提供切换应用、添加卡片、关闭；顶部只保留卡片选择和页面切换。",
             FontSize = 11.5,
             Foreground = TextSecondary,
             TextWrapping = TextWrapping.Wrap,

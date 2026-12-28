@@ -14,7 +14,7 @@ public sealed class RecentAppDeleteDialog : Window
     public RecentAppDeleteDialog(string appTitle, int instanceCount)
     {
         InstanceCount = Math.Max(1, instanceCount);
-        Title = "删除最近应用";
+        Title = "从工作台删除";
         Width = 440;
         SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None;
@@ -44,7 +44,7 @@ public sealed class RecentAppDeleteDialog : Window
 
         var heading = new TextBlock
         {
-            Text = "删除最近应用",
+            Text = "从工作台删除",
             FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(255, 247, 240),
@@ -63,14 +63,14 @@ public sealed class RecentAppDeleteDialog : Window
         });
         body.Children.Add(new TextBlock
         {
-            Text = $"将关闭该应用的 {Math.Max(1, instanceCount)} 个运行实例。全部退出后会同时从最近应用移除，并移除卡片中的该应用绑定；空出的卡片会自动收起。",
+            Text = $"将关闭该应用的 {Math.Max(1, instanceCount)} 个运行实例。全部退出后会同时从工作台移除，并移除卡片中的该应用绑定；空出的卡片会自动收起。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush(198, 213, 225),
             LineHeight = 21,
         });
         body.Children.Add(new TextBlock
         {
-            Text = "若应用弹出保存确认或保持窗口可见地拒绝退出，它会保留在最近应用和卡片中；若应用只是隐藏/最小化到托盘，CardDesk 会在宽限后结束该应用进程。",
+            Text = "若应用弹出保存确认或保持窗口可见地拒绝退出，它会保留在工作台和卡片中；若应用只是隐藏/最小化到托盘，CardDesk 会在宽限后结束该应用进程。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush(143, 162, 177),
             FontSize = 12,

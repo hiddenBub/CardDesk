@@ -1,4 +1,4 @@
-﻿# 07 缺口优先级、修复路线与验收标准
+# 07 缺口优先级、修复路线与验收标准
 
 > 以下全部是 `[建议]` / 目标，不是已实现承诺。当前基线：本地与 GitHub `main` 为 `cff1c6c`；文档审计日 2026-12-27。
 
@@ -131,12 +131,13 @@
 
 **当前状态：上述 DoD 尚未满足。** 下一步不建议继续增加应用卡片功能，先完成 P0-1 与 P0-2/P0-3 的最小可验证闭环；市场产品的成功做法可作为设计依据，但都需要在 Windows/CardDesk 的权限与窗口模型下重新验收。
 
-## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25）
+## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25/R26）
 
 - `[已完成并实机验证]` **最近应用删除专项**：R21 平时无叉号；长按任一最近应用约2秒进入编辑态，除应用目录外的全部最近按钮绕自身中心晃动并显示右上角 `×`（应用目录、模式、消息等静止）；R22 每个按钮进入时获得独立随机初始相位/角度，不再同步摆动；退出后恢复。点击 `×` → 确认窗显示实例数 → 枚举目标应用全部真实顶层实例（含后台/隐藏真实窗口、多进程/多窗口，排除0×0辅助窗）→ 只发 `WM_CLOSE` → 等待真实退出 → 最近项/状态清理；最长8秒失败保留、不静默强杀；取消不关闭；普通关闭后自动从最近项消失（最多一 Tick）；普通关闭时卡片 `BoundApps` 保留为期望配置，R25 显式最近删除成功后则移除绑定并收起空卡。测试与日志见 [tests/test-results.md](../tests/test-results.md)。
 - `[已完成并实机验证]` **R22 缺陷修复**：VS Code 点分 shell 身份不再退化为通配 `microsoft` 模式；隐藏 Microsoft Defender 不再被当作 VS Code 实例，真实 VS Code 关闭后不再残留虚假超时项（`IDENT-01..03`）。Git Bash 启动器映射到真实 `mintty` 自绘窗口，进入中间卡并显示 CardDesk 切换/添加/关闭按钮；绑定的等待中/未运行卡片也可用这三个按钮（`IDENT-04`；41 项规则测试通过）。
 - `[已完成并实机验证]` **R23 统一普通应用顶部栏**：`IsNativeFramedWindow` 仅剩 `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS` 两个原生例外；其余普通窗口（含 WS_CAPTION 的经典 Win32/WPF/WinForms/fixed dialog）统一 `CustomChrome=true` 并剥离原生 caption。经典外框 `FitClientToTarget=false` 保留菜单/状态栏在 CardDesk 头部下方，避免 Notepad 菜单栏顶住操作按钮；自绘壳保持 `CompensateClientInsets` + 42 DIP 裁剪。`ShouldBlockManagedMouse` 只拦原生例外。`CabinetWClass`（Control Panel）与 `Notepad` 实机截图确认 CardDesk 唯一头部/按钮完整/内容正常；退出 CardDesk 后 Notepad/Edge 原样式恢复；`CHROME-01..03` 通过，总测试 44 项。
 - `[已完成并实机验证]` **R24 打开落卡与 UWP 头部**：应用目录回调不再直接 `InstalledAppService.Launch`，改为 `PlaceNewApp(origin:"catalog", fromButton:false, highlighted=_selectedCardIndex)`；`Microsoft.Windows.Computer/此电脑` 补 `explorer.exe` 可执行身份提示，可匹配英文 `This PC` 窗口。实机 `catalogapp:Microsoft.Windows.Computer` 日志出现 `PlaceApp origin=catalog -> slot=2`、`Attach ... CabinetWClass custom=True`，右卡显示 CardDesk `This PC / 文件` 头部与 Explorer 内容，不再悬浮原生窗口。`ApplicationFrameWindow` 改为 custom chrome，`MeasureApplicationFrameTitlebarDip` 实测 Calculator 32.67 DIP @150% DPI，按 `CropTitlebarDip` 裁掉自绘标题行；截图确认只剩 CardDesk 头部、内容从 Scientific 开始；`IDENT-05` 通过，总测试 45 项。仅 Windows Terminal 仍为原生例外。
 - `[已完成并实机验证]` **R25 多窗口/删除收尾修复**：`AdoptPendingTargets` 支持槽内托管窗口隐藏/最小化后由另一进程可见主窗口替换（百度网盘 `BaiduNetdisk.exe` 欢迎窗 → `BaiduNetdiskUnite.exe` `Chrome_WidgetWin_1` 主界面；`AdoptReplacement` 日志与截图确认主界面落卡并显示 CardDesk 头部）。最近应用删除 8 秒宽限后仅对全部剩余窗口隐藏/最小化的托盘应用强制结束进程树并补杀目标启动器（豆包 pid 12496 tree、百度网盘 pid16812+启动器29544），成功后从所有卡片移除绑定、空卡收起（日志 `cardBindingsUpdated=True activeSwitchNeeded=False`；截图删除豆包后只剩 DSH/Edge 两卡）；可见保存确认/拒绝退出仍保留不杀。`PositionManaged` 仅窗口实际覆盖显示器时才 F11，`UpdateSelectedCardFromForeground` 在切换中不抢选中卡，豆包新启动 `activated slot=2` 无 F11。
+- `[已完成并实机验证]` **R26 工作台与卡片关闭语义**：底部“最近应用”更名“工作台”，每项显示真实应用图标（Start Menu 或可执行关联图标）+ 应用名称，标签和图标均可见（截图 `carddesk-r26-workspace.png`）。卡片头部按钮提示“关闭”；单应用卡 Notepad 日志 `CardClose ... boundCount=1` → `cardBindingsUpdated=True activeSwitchNeeded=False` → C3 空卡消失；多应用卡（C3：Notepad+Calculator）`CardClose ... boundCount=2` 只关闭 Calculator → `activeSwitchNeeded=True` → C3 保留并切到 Notepad。`--command closecard` 仍是旧 legacy `RemoveCardAt`。
 - `[部分完成]` P0-1：最近删除入口有明确 `IsClosing`、退出确认、8 秒宽限、托盘隐藏进程强制收尾和成功后的卡片绑定清理；普通 `closeapp/closecard/RemoveCardAt` 和持久 `AppInstance` 服务尚未统一，整卡部分失败事务、可见保存框的强杀策略、完整持久恢复日志仍未实现。
 - `[部分完成]` P0-2：普通经典/自绘窗口顶部栏统一已完成（R23），UWP `ApplicationFrameWindow` 也已完成（R24，实机 Calculator）；仅 Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍为显式原生例外，需后续宿主内嵌或明确不支持策略。`[部分完成]` P0-4：本轮继续对齐源码/安装 DLL/dist 与实机测试哈希，并在测试后恢复用户原设置；P0-3 隐藏/恢复像素级验收仍未完成。总体 DoD 仍未满足，不应因为 R24 可用而宣称整个项目闭环。

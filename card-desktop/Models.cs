@@ -110,6 +110,7 @@ public sealed class RecentAppItem
     public string Key { get; set; } = "";
     public string Title { get; set; } = "";
     public IconKind Icon { get; set; } = IconKind.App;
+    public ImageSource? AppIcon { get; set; }
     public Color Accent { get; set; } = Color.FromRgb(159, 179, 200);
     public bool IsFixed { get; set; }
     public bool IsActive { get; set; }
@@ -576,6 +577,7 @@ public static class AppCatalog
     private static readonly HashSet<string> StaticKeys = new(All.Select(t => t.Key), StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> ResolvedExecutables = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, ImageSource> InstalledIconSources = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, ImageSource?> AppIconCache = new(StringComparer.OrdinalIgnoreCase);
 
     public static ModeTarget? Get(string? key)
     {
@@ -717,6 +719,31 @@ public static class AppCatalog
             icon = app?.IconSource;
             if (icon is not null) InstalledIconSources[key] = icon;
         }
+        return icon;
+    }
+
+    /// <summary>
+    /// Real icon for a workspace app: installed Start-menu icon first, otherwise
+    /// the associated icon of the target executable. Null falls back to the
+    /// existing vector icon so the workspace still renders.
+    /// </summary>
+    public static ImageSource? GetAppIconSource(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        if (AppIconCache.TryGetValue(key, out var cached)) return cached;
+        ImageSource? icon = GetInstalledIconSource(key);
+        if (icon is null)
+        {
+            var target = Get(key);
+            var hint = target is null ? null : ResolveExecutableHint(target);
+            if (!string.IsNullOrWhiteSpace(hint)
+                && hint.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(hint))
+            {
+                icon = InstalledAppService.GetIconForPath(hint);
+            }
+        }
+        AppIconCache[key] = icon;
         return icon;
     }
 

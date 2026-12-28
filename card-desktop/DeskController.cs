@@ -1237,7 +1237,7 @@ public sealed class DeskController : IDisposable
             RemoveRecentHistoryKey(key);
             RefreshRecentApps();
             _view.InvalidateVisual();
-            SetBottomStatus($"{target.Label} 已在最近应用中移除");
+        SetBottomStatus($"{target.Label} 已在工作台中移除");
             return;
         }
         var dialog = new RecentAppDeleteDialog(target.Label, instances.Count);
@@ -1365,14 +1365,14 @@ public sealed class DeskController : IDisposable
                 RefreshRecentApps();
                 BuildSlots();
                 RepositionAll();
-                SetBottomStatus($"{target.Label} 的全部实例已关闭，已从最近应用移除");
+                SetBottomStatus($"{target.Label} 的全部实例已关闭，已从工作台移除");
                 AppLog.Write($"RecentDelete: completed key={key} requested={requested.Count} posted={postedOk} postFailed={postFailed} cardBindingsUpdated={cardResult.Changed} activeSwitchNeeded={cardResult.NeedsApply}");
             }
             else
             {
                 var remaining = GetAppInstanceHandles(key).Count;
                 RefreshRecentApps();
-                SetBottomStatus($"未能关闭 {target.Label}：仍有 {remaining} 个实例在运行，最近应用保留", 7000);
+                SetBottomStatus($"未能关闭 {target.Label}：仍有 {remaining} 个实例在运行，工作台保留", 7000);
                 AppLog.Write($"RecentDelete: failed key={key} reason={failure} requested={requested.Count} remaining={remaining} posted={postedOk} postFailed={postFailed}");
             }
             _removingRecentKey = null;
@@ -1668,6 +1668,7 @@ public sealed class DeskController : IDisposable
             Key = target.Key,
             Title = target.Label,
             Icon = target.Icon,
+            AppIcon = AppCatalog.GetAppIconSource(target.Key),
             Accent = visual.Accent,
             IsFixed = isFixed,
         });
@@ -2261,9 +2262,22 @@ public sealed class DeskController : IDisposable
         var managed = _managed.FirstOrDefault(item => item.SlotIndex == slotIndex);
         if (action == WindowAction.Close)
         {
-            // A waiting/placeholder card has no HWND yet but still owns a card
-            // slot and must be removable with its X button.
-            RemoveCardAt(slotIndex);
+            if (slotIndex < 0 || slotIndex >= _settings.Cards.Count) return;
+            var card = _settings.Cards[slotIndex];
+            var key = card.AppKey;
+            if (string.IsNullOrWhiteSpace(key)) return;
+            if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
+            {
+                SetBottomStatus("正在切换或关闭应用，请稍候再试");
+                return;
+            }
+            var target = AppCatalog.Get(key);
+            AppLog.Write($"CardClose: slot={slotIndex} app={key} label={target?.Label ?? key} boundCount={card.BoundCount()}");
+            SetBottomStatus($"正在关闭 {target?.Label ?? key}…");
+            // Single-app card: close the app, then RemoveDeletedAppFromCards clears
+            // the binding and the empty card collapses. Multi-app card: close only
+            // the displayed/top app and keep the card with its remaining apps.
+            _ = RemoveRecentAppCloseAllAsync(key);
             return;
         }
         if (managed is null)
@@ -2506,7 +2520,7 @@ public sealed class DeskController : IDisposable
         RepositionAll();
         var activeTarget = AppCatalog.Get(removed.AppKey);
         var closedCount = Math.Max(1, removed.BoundApps?.Count ?? 0);
-        SetBottomStatus(activeTarget is null ? "已关闭卡片" : $"已关闭卡片：{activeTarget.Label}" + (closedCount > 1 ? $" 等 {closedCount} 个应用" : ""), 8000);
+        SetBottomStatus(activeTarget is null ? "已关闭" : $"已关闭：{activeTarget.Label}" + (closedCount > 1 ? $" 等 {closedCount} 个应用" : ""), 8000);
         _view.InvalidateVisual();
     }
 
@@ -2953,6 +2967,11 @@ public sealed class DeskController : IDisposable
             else if (command == "closecard")
             {
                 RemoveSelectedCard();
+            }
+            else if (command.StartsWith("cardclose:", StringComparison.Ordinal)
+                && int.TryParse(command.Substring("cardclose:".Length), out var closeSlot))
+            {
+                OnWindowControl(closeSlot, WindowAction.Close);
             }
             else if (command.StartsWith("mode:", StringComparison.Ordinal))
             {

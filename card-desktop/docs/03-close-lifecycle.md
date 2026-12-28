@@ -14,7 +14,7 @@ CardDesk 至少涉及五种不同语义，当前 UI 与代码没有统一命名�
 | D. 仅移除卡片绑定（应用继续运行/保持独立） | 配置归属；按策略恢复窗口为普通桌面窗口 | 不应偷偷结束用户工作 |
 | E. 退出 CardDesk 壳 | 还原它修改的原生样式/位置/可见性、任务栏、EdgeGlide；自行退出 | 默认不关闭用户应用、不清空其绑定 |
 
-当前 `CardDesk` 自绘叉号实际执行 C；没有独立可见的“只关闭该应用但保留卡”的卡头按钮；`--command closeapp` 仍调用旧的单应用关闭函数；原生标题栏关闭更接近 B，但 CardDesk 只在句柄消失后被动删 `_managed`。R20 新增的**最近应用删除**是 B 的专项实现：关闭目标应用所有实例并摘除最近项，详见 04 与本节第 8 节。
+R26 起，卡片头部按钮（界面文本/提示改为“关闭”）不再直接执行旧的整卡 `RemoveCardAt`：卡片只有 **1 个绑定应用**时，关闭该应用全部实例并移除绑定，空出的卡片收起；卡片有 **超过 1 个绑定应用**时，只关闭当前顶部显示的应用，移除它的绑定，卡片保留并切换到剩余绑定应用。成功关闭后工作台（原“最近应用”）图标同步移除。`--command closeapp` / `--command closecard` 仍保留旧自动化语义；R20 新增的最近删除入口与 R26 卡片头部按钮共用同一关闭事务，详见 04 与本节第 8 节。
 
 ## 2. 当前所有关闭/退出入口事实表
 
@@ -22,14 +22,14 @@ CardDesk 至少涉及五种不同语义，当前 UI 与代码没有统一命名�
 
 | 入口 | 调用链 | 实际行为 | 状态 |
 |---|---|---|---|
-| CardDesk 自绘卡片叉号（自定义窗口） | `DeskView` 命中 `close:N` → `WindowControlRequested(N, Close)` → `OnWindowControl`（1851）→ `RemoveCardAt`（2029） | **关闭整张卡**，不仅是顶部窗口 | `[实现]`；不是单应用关闭 |
+| 卡片头部“关闭”按钮（R26，原“关闭卡片”） | `DeskView` 命中 `close:N` → `WindowControlRequested(N, Close)` → `OnWindowControl` → `RemoveRecentAppCloseAllAsync(card.AppKey)` | 单应用卡：关闭该应用全部实例→移除绑定→空卡收起；多应用卡：只关闭当前顶部应用→移除该绑定→切到剩余绑定应用；托盘隐藏会在宽限后强制收尾 | `[实现]` `[已实机验证]`；R26 起不是旧 `RemoveCardAt` |
 | 原生标题栏关闭、任务栏关闭、应用自身菜单/快捷键 | 应用自己处理；可能退出、最小化托盘、弹出 owned 保存/确认窗、拒绝关闭 | CardDesk 不拦截 `WM_CLOSE`，不收到 Intent；只会在之后看到 HWND 消失 | `[实现]` 被动发现；`[缺陷]` 无结果语义 |
 | `--command closeapp` | `CloseSelectedApp`（2004）→ `_windows.Close`（WindowManager 615：`PostMessage(WM_CLOSE)`） | 只向当前选中卡 `_managed` 活动窗口发请求；不 close 卡片、不 unbind；没有等待、反馈或重试 | `[实现]`；只是诊断/自动化入口，不是完整产品关闭 |
-| `--command closecard` | `RemoveSelectedCard` → `RemoveCardAt` | 与自绘叉号相同；无二次确认；立即改布局并保存 | `[实现]` |
+| `--command closecard`（旧自动化） | `RemoveSelectedCard` → `RemoveCardAt` | 仍保留旧整卡逻辑（立即关活动+后台并左移卡）；**不再等同于 R26 卡片头部关闭按钮** | `[实现]` legacy |
 | `--command switchapp:`（旧兼容/测试钩） | `SetSingleApp`，旧 `_managed` 后续 ApplyConfig detach | 替换该卡的期望绑定；旧窗口可能进 `_backgroundMinimized`，**不是关闭**；可能留后台旧实例 | `[实现]`；仅测试/兼容语义，文档不可当 UI 推荐路径 |
 | 切换顶部 / 切换卡片添加应用 / 换模式 | `ApplyConfigurationAsync` 不用的旧 `_managed` → `Detach(minimize:true)` | `Restore` 原状态 → `SW_MINIMIZE` → `SW_HIDE` → 入 `_backgroundMinimized`；进程保留 | `[实现]`；不是关闭 |
 | 卡片头部最小化按钮 | `OnWindowControl(...Minimize)` → `MinimizeWindow` | 对 `_managed` 仅发最小化+隐藏；不改绑定；不是关闭 | `[实现]` |
-| 删除含多应用卡 | `RemoveCardAt` → `CloseOtherBoundApps` | 活动窗口 `_windows.Close` 后立即脱离管理；非活动绑定从 `_backgroundMinimized` 枚举匹配并 PostMessage，再移出集合/Forget | `[实现]` `[缺陷]` 无确认、非完整所有权集合 |
+| 旧 `RemoveCardAt`（`--command closecard`） | `RemoveCardAt` → `CloseOtherBoundApps` | 活动窗口 `_windows.Close` 后立即脱离管理；非活动绑定从 `_backgroundMinimized` 枚举匹配并 PostMessage，再移出集合/Forget | legacy `[缺陷]` 无确认、非完整所有权集合；R26 头部按钮不再调用 |
 | `Exit` / `--exit` / 主窗关闭 | `DeskWindow.OnClosing` 取消系统关闭并 `RequestExit` → `Exit` → `RestoreEverything` | 还原受管窗口样式/位置；恢复后台最小化；关自己的 UI；停止 EdgeGlide；写设置；退壳 | `[实现]` `[历史验证]`；不结束用户应用；异常/强杀无保证 |
 | 未处理异常 | `AppDomainUnhandledException` / `DispatcherUnhandledException` / `EmergencyRestore` | 尝试 `RestoreEverything` | `[实现]` 最佳努力；进程已被强杀时无效 |
 | CardDesk 被任务管理器结束、断电、崩溃 | 无持久化恢复日志 | 已改样式的窗口可能留下一段时间/需重开；隐藏的后台可能找不到；任务栏可能仍隐藏 | `[缺陷]` 无崩溃恢复闭环 |
@@ -38,7 +38,9 @@ CardDesk 至少涉及五种不同语义，当前 UI 与代码没有统一命名�
 
 ## 3. 逐条关闭路径审计
 
-### 3.1 `RemoveCardAt`：先把记录擦掉，再请求退出
+### 3.1 `RemoveCardAt`（旧自动化路径）：先把记录擦掉，再请求退出
+
+R26 起卡片头部“关闭”按钮不再调用本方法，而是走 `RemoveRecentAppCloseAllAsync(card.AppKey)`（8 秒宽限 + 托盘隐藏强制收尾 + 成功后移除绑定/空卡收起）；本方法仍由 `--command closecard` / `RemoveSelectedCard` 使用，以下问题保留为该旧路径的缺口。
 
 顺序（当前源码）：
 

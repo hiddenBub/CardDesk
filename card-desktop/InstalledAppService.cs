@@ -164,6 +164,13 @@ public static class InstalledAppService
         }
     }
 
+    public static BitmapSource? GetIconForPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try { return ExtractIcon(path); }
+        catch { return null; }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct SIZE
     {
