@@ -113,7 +113,17 @@
 - 语义边界：右键新建的是新的顶层窗口/进程实例，不自动把第二个窗口塞进同一张卡（CardDesk 当前一卡一托管窗口）；新窗口保持普通顶层窗口，工作台实例计数会增加；之后的普通切换/ApplyConfig 可以选择其中一个实例并把其它可见实例最小化/后台化。对 Windows 11 记事本等自带多窗口/标签策略的应用，启动请求可能被应用合并到一个窗口，届时会收到不支持多实例提示；对微信、Clash 等强单实例应用也不能保证产生第二个窗口。
 - 实机验证：记事本 1 个实例时左键后仍 1/1；右键后 2/2，日志 `RecentNewInstance: created before=1 after=2`，工作台 `[notepad]x2`；两实例时再左键仍 2/2。清理后 `RecentDelete: completed requested=2 posted=2`、Notepad 0 个、C1 恢复。详见 [测试记录](../tests/test-results.md)。
 
-### 4.4 仍存在的通用调度接缝
+### 4.4 R35 身份聚合与多实例闭环
+
+- **启动归一化**：`Start` 调用 `NormalizeDuplicateIdentityBindings`，按 `AppCatalog.AppIdentityKey` 只保留每个身份的第一个绑定；重复绑定从后续卡移除、修正 `AppKey`，再由 `RemoveEmptyPages` 回收空屏。R35 实测日志 `IdentityNormalize: removed=[microsoft.windows.explorer,explorer,io.github.clash-verge-rev.clash-verge-rev] cards=3 page=0`，原 6 卡（C4/C5 Explorer 重复别名、C6 Clash 重复别名）收敛为 3 卡，第二屏消失。
+- **工作台按身份聚合**：`RefreshRecentApps` 先按 `AppIdentityKey` 分组，再为每组选代表 key：优先选有存活托管窗口的卡片绑定，其次任一绑定，再回退静态/固定 key。同一应用只生成一个 `RecentAppItem`，`InstanceCount` 使用 `GetAppDisplayInstanceHandles`。R35 实测工作台由 12 个别名项收敛为 6 项（DSH、Edge、Clash、VS Code、此电脑、微信）；IE 不再因 token `explorer` 误匹配 Explorer 窗口（`ApplicationWindowResolver` 的 token 回退只在无 executable hint 时启用）。
+- **可展示实例过滤**：`GetAppDisplayInstanceHandles` 聚合同身份所有目标，当最高 `TieRank >= 6`（标题精确匹配目标标签/进程名）时只保留主窗及其同级主窗；否则保留全部窗口。微信因此计数/循环只包含 `Weixin` 主窗，不包含 `Photos and Videos` 辅助窗；Explorer 多个窗口（TieRank <6）仍全部保留，工作台显示 x3。删除仍用完整 `GetAppInstanceHandles` 集合，确保辅助/隐藏窗口也一起关闭。
+- **多实例循环与接管**：`OpenRecentApp` 对同身份多实例调用 `CycleRecentAppInstance`，按窗口句柄稳定排序选下一个，设置 `_preferredInstanceHandle/_preferredInstanceKey/_preferredInstanceSlot`；`ApplyConfigurationAsync` 在候选匹配后写 `ApplyConfig: preferred-instance ...` 并覆盖该槽句柄，旧托管窗口照常 detach 到后台。右键 `ReportNewInstanceAsync` 检测到新窗口后，若该应用是当前卡片顶部，则调用 `TryAttachCreatedInstance` → `ApplyConfig` 把新实例直接接入卡片（日志 `RecentNewInstance: attach-to-card`），不再留下浮在卡片外的未托管窗口；若应用不是当前顶部，则保留新窗口供后续工作台左键循环。
+- **残留窗口与主窗选择**：`ApplyConfigurationAsync` 的未处理窗口隐藏循环改为 `GetCandidates(includeMinimized:true)`，对可见但已最小化的窗口也执行 `MinimizeWindow`/隐藏并写 `ApplyConfig: hide-unhandled`；Resolver 的 `FindBest` 同分比较优先更高 `TieRank`（标题匹配标签/进程名），其次才是非最小化，修复微信主窗与图片窗同分时选错的问题。
+- **R35 实机结果**：C6 死 Clash 别名入口随绑定归一化消失；真实点击“此电脑”工作台图标 `RecentCycle current=0x21051E next=0x2E0A92 instances=3` → `preferred-instance` 接管 C3；第二次点击 `current=0x2E0A92 next=0x880A6E` 再切另一个 Explorer，未新增实例；C3 卡片列表选微信后启动日志 `handles=0x404AE,0x4065E,0x300988`，正确接管 `Weixin` 主窗；右键 Notepad 新实例日志 `attach-to-card slot=0 hwnd=0x6A0C5E`、`preferred-instance`、`Attach ... Notepad`，工作台 `[notepad]x2`，左键 `RecentCycle current=0x6A0C5E next=0x1260842 instances=2` 切到旧实例，两个实例保留；长按删除 `instances=2` → `requested=2 posted=2 postFailed=0`，Notepad 进程 0，C1 恢复 `dsh,code`。
+- **尚未在本轮重新覆盖**：卡片头部关闭多应用卡、应用自行关闭后的自动重启行为、设置弹窗点击外部关闭、多页时的页码圆点/快捷键、宽度拖拽与聚焦/详情往返；真实 Clash Verge 删除仍未执行。CUA provider 无法枚举 `WS_EX_TOOLWINDOW/NOACTIVATE` 的 CardDesk 主窗口，本轮 CardDesk UI 使用等价真实桌面鼠标/键盘输入并通过窗口截图与日志核对。
+
+### 4.5 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

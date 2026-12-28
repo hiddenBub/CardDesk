@@ -22,6 +22,7 @@
 - 当前源码（R19 实验）`ParkOffscreen` 将窗口移到 `(-32000 - slot*64, -32000)`，保持 restored/visible 状态但位于桌面之外，用 `SWP_NOSIZE|NOZORDER|NOACTIVATE|SWP_NOSENDCHANGING`。`Unpark` 必要时 restore/show，把真实位置交给紧随的 `RepositionAll`。
 - **R33 停靠窗口与关闭事务**：上述停靠窗口的 `IsWindowVisible` 仍为 true。工作台删除事务的 `anyVisible` 现在额外排除 `_viewHidden`，因此位于屏幕外的停靠窗不会被误判为“用户可见的保存/确认窗口”而阻止 8 秒宽限后的强制结束；真实 Clash Verge 的删除尚未重新实机验证（见测试记录），记事本停放后从工作台删除已实测成功。
 - **R34 已有隐藏实例复用**：默认单实例守卫的 `ApplyConfigurationAsync` 会用 `includeUntrackedHidden:true` 查找已有隐藏实例并回退到 `ApplyConfig: existing hidden ... -> reveal`，随后对 Attach 的隐藏窗口执行 `Unpark`；`FocusOrLaunchApp` 也把未跟踪隐藏窗口纳入候选。这样隐藏/托盘中的已有实例不会被再次启动；实际记事本左键/右键与 C6 重复别名启动跳过已验证，普通窗口隐藏回退的完整应用矩阵仍未逐类验收。
+- **R35 未处理窗口与主窗优先级**：`ApplyConfigurationAsync` 的未处理窗口隐藏循环改用 `GetCandidates(includeMinimized:true)`，对可见但已最小化的窗口也执行 `MinimizeWindow`/隐藏并写 `ApplyConfig: hide-unhandled`，避免旧微信窗口在卡片顶部残留；Resolver `FindBest` 同分时先比较 `TieRank`（标题匹配目标标签/进程名）再比较非最小化，微信 `Weixin` 主窗优先于 `Photos and Videos` 辅助窗；`GetAppDisplayInstanceHandles` 对高置信主窗只保留主窗用于工作台计数/左键循环，删除仍用完整 `GetAppInstanceHandles` 集合。
 
 这是 `[实现]` 但 **`[未验收]`**：R19 的临时实机记录显示旧的隐藏方案会让合成窗口恢复为空白/浅蓝伪影，新离屏方案尚未完成全量验证；页面卡隐藏时普通 Win32 窗口也满足“可见但离屏”，候选枚举、Alt+Tab、任务栏缩略图、截图采集和 smoke helper 都可能把它们当可见窗口。
 
@@ -90,6 +91,7 @@
 - **R32 空屏回收与卡片应用列表后**，安装版与 `dist` SHA256 均为 `7CB02D67946E4BDCE0C688D30BDCEF5BD18801701E92A5309B551B1BF328B914`；实机日志 `PagesTrim: cards=3 page=0 selected=2` 与 `CardAppsOpen` / `CardAppsSwitch` 验证空页回收和卡片绑定应用列表；规则测试 45 项通过。
 - **R33 交互与删除修复后**，安装版与 `dist` SHA256 均为 `CF32A8AC392AF7B277E933E121798A07786E073873F74B22D5A493279A14F498`；实机验证应用目录/设置/卡片列表点击弹窗外关闭且不崩溃，页点点击与 Win+1/2/Left/Right 切屏，工作台扩容/自适应间距，记事本静态/动态别名同身份复用，以及第二屏停放后从工作台删除 Notepad；规则测试 45 项通过。真实 Clash Verge 的强制删除未执行（避免关闭用户代理进程），其修复逻辑与待复测状态见 [测试记录](../tests/test-results.md)。
 - **R34 默认单实例与右键新建实例后**，安装版与 `dist` SHA256 均为 `A21C07522C3E9FFCE7DFCC86B8C53886A396074785305A3B1353B126DC839E54`；实机验证 C6 重复 Clash 别名启动被 `Launch: skip existing-instance` 跳过，记事本左键不新增实例（1→1、2→2），工作台右键创建第二个实例（1→2，`RecentNewInstance: created`），清理后 Notepad 0 个并恢复用户设置哈希 `CFA32FFC168EE42B`；规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
+- **R35 全量闭环验收与修复后**，安装版与 `dist` SHA256 均为 `A9B8B73FB144DB1CE56DA0754AC5370861B0FA19F3F01CDFE7142A8AA564AC66`；实机验证应用目录点击不崩溃、工作台身份聚合为 6 图标、Explorer 三实例左键循环、Notepad 右键新实例直接接入 C1、左键在双实例间循环、长按删除关闭双实例、微信主窗 `Weixin`（0x300988）正确接管而非图片辅助窗；启动归一化移除 C4/C5 的 explorer 重复别名与 C6 的 Clash 重复别名（6→3 卡、第二屏回收）；规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

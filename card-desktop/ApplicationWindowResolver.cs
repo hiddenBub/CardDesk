@@ -24,23 +24,55 @@ public static class ApplicationWindowResolver
     {
         WindowCandidate? best = null;
         var bestScore = MinimumMatchScore - 1;
+        var bestRank = -1;
         foreach (var candidate in candidates)
         {
             if (used.Contains(candidate.Handle)) continue;
             var score = Score(target, candidate);
-            if (score <= bestScore) continue;
-            if (score == bestScore && best is not null && best.IsMinimized == candidate.IsMinimized) continue;
-            if (score == bestScore && best is not null && best.IsMinimized && !candidate.IsMinimized)
-            {
-                best = candidate;
-            }
-            else if (score > bestScore)
-            {
-                bestScore = score;
-                best = candidate;
-            }
+            if (score < MinimumMatchScore) continue;
+            var rank = TieRank(target, candidate);
+            var take = best is null
+                || score > bestScore
+                || (score == bestScore && rank > bestRank)
+                || (score == bestScore && rank == bestRank && best.IsMinimized && !candidate.IsMinimized);
+            if (!take) continue;
+            best = candidate;
+            bestScore = score;
+            bestRank = rank;
         }
         return best?.Handle ?? IntPtr.Zero;
+    }
+
+    public static int TieRank(ModeTarget target, WindowCandidate candidate)
+    {
+        var title = (candidate.Title ?? "").Trim();
+        var label = (target.Label ?? "").Trim();
+        var process = NormalizeProcess(candidate.ProcessName);
+        var normalizedTitle = NormalizeProcess(title);
+        var rank = 0;
+        if (title.Length > 0 && label.Length > 0)
+        {
+            if (title.Equals(label, StringComparison.OrdinalIgnoreCase)) rank += 8;
+            else if (title.StartsWith(label + " ", StringComparison.OrdinalIgnoreCase)
+                || title.StartsWith(label + " -", StringComparison.Ordinal)
+                || title.StartsWith(label + " —", StringComparison.Ordinal)
+                || title.StartsWith(label + "｜", StringComparison.Ordinal))
+                rank += 4;
+            else if (title.Contains(label, StringComparison.OrdinalIgnoreCase))
+                rank += 2;
+        }
+        if (normalizedTitle.Length > 0 && process.Length > 0)
+        {
+            if (normalizedTitle.Equals(process, StringComparison.OrdinalIgnoreCase)) rank += 6;
+            else if (normalizedTitle.StartsWith(process + " ", StringComparison.OrdinalIgnoreCase)
+                || normalizedTitle.StartsWith(process + " -", StringComparison.Ordinal)
+                || normalizedTitle.StartsWith(process + "—", StringComparison.Ordinal)
+                || normalizedTitle.StartsWith(process + ":", StringComparison.Ordinal))
+                rank += 3;
+            else if (normalizedTitle.Contains(process, StringComparison.OrdinalIgnoreCase))
+                rank += 1;
+        }
+        return rank;
     }
 
     public static WindowCandidate? FindBestCandidate(ModeTarget target, IReadOnlyList<WindowCandidate> candidates, IReadOnlyCollection<IntPtr> used)
@@ -112,12 +144,15 @@ public static class ApplicationWindowResolver
         // Shell launchers sometimes start a child process whose binary name
         // differs from the shortcut executable (e.g. WPS Office -> wps.exe).
         // Match distinctive alphanumeric tokens at the start of a process name.
-        foreach (System.Text.RegularExpressions.Match match in
-                 System.Text.RegularExpressions.Regex.Matches(labelOrIdentity(target), "[a-z0-9][a-z0-9-]{2,}"))
+        if (string.IsNullOrWhiteSpace(executable))
         {
-            var token = match.Value;
-            if (token is "office" or "windows" or "microsoft" or "desktop" or "client" or "config") continue;
-            if (process.StartsWith(token, StringComparison.Ordinal)) return 700;
+            foreach (System.Text.RegularExpressions.Match match in
+                     System.Text.RegularExpressions.Regex.Matches(labelOrIdentity(target), "[a-z0-9][a-z0-9-]{2,}"))
+            {
+                var token = match.Value;
+                if (token is "office" or "windows" or "microsoft" or "desktop" or "client" or "config") continue;
+                if (process.StartsWith(token, StringComparison.Ordinal)) return 700;
+            }
         }
 
         var label = (target.Label ?? "").Trim();
