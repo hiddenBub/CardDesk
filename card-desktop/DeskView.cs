@@ -24,6 +24,7 @@ public sealed class DeskView : FrameworkElement
     private bool _recentPressSynthetic;
     private bool _recentEditMode;
     private double _recentWobblePhase;
+    private readonly Dictionary<string, double> _recentWobbleOffsets = new(StringComparer.OrdinalIgnoreCase);
     private const double RecentLongPressSeconds = 2.0;
     private const double RecentWobbleAmplitudeDegrees = 4.0;
     private HoverTooltipWindow? _hoverTooltip;
@@ -77,12 +78,17 @@ public sealed class DeskView : FrameworkElement
             _recentPressClock.Reset();
             _recentPressKey = null;
             _recentEditMode = false;
+            _recentWobbleOffsets.Clear();
         };
     }
 
     public DeskState State { get; set; } = new();
     public bool IsRecentEditMode => _recentEditMode;
-    public double RecentWobbleAngleDegrees => _recentEditMode ? Math.Sin(_recentWobblePhase) * RecentWobbleAmplitudeDegrees : 0.0;
+    public string RecentWobbleAnglesForVerification()
+    {
+        if (!_recentEditMode) return "inactive";
+        return string.Join(",", (State.RecentApps ?? new List<RecentAppItem>()).Select(item => GetRecentWobbleAngleDegrees(item.Key).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture)));
+    }
 
     public event Action? LayoutChanged;
     public event Action? LayoutSettled;
@@ -560,12 +566,12 @@ public sealed class DeskView : FrameworkElement
         var catalogHovered = _hoverKey == "catalog";
         dc.DrawRoundedRectangle(catalogHovered ? PillHover : PillFill, catalogHovered ? AccentPen : MakePen(PillStroke, 1), catalog, 13, 13);
         DrawIcon(dc, IconKind.Grid, catalog.Left + 12, catalog.Top + 12, 18, catalogHovered ? Accent : TextSecondary);
-        var wobbleAngle = _recentEditMode ? Math.Sin(_recentWobblePhase) * RecentWobbleAmplitudeDegrees : 0.0;
         foreach (var entry in GetRecentAppButtons(startX))
         {
             // Only the recent application buttons wobble; the app catalog above
             // stays upright. Each button rotates around its own center, including
             // its badge, so the whole button visibly swings clockwise/counterclockwise.
+            var wobbleAngle = _recentEditMode ? GetRecentWobbleAngleDegrees(entry.Item.Key) : 0.0;
             var rotate = _recentEditMode && Math.Abs(wobbleAngle) > 0.001;
             if (rotate)
             {
@@ -613,6 +619,19 @@ public sealed class DeskView : FrameworkElement
     private static Rect GetRecentRemoveVisualRect(Rect iconRect)
     {
         return new Rect(iconRect.Right - 11, iconRect.Top - 3, 14, 14);
+    }
+
+    private double GetRecentWobbleAngleDegrees(string key)
+    {
+        // Every button gets its own random initial phase on entering edit mode.
+        // Buttons therefore start at different angles and swing in different
+        // directions instead of moving as one synchronized row.
+        if (!_recentWobbleOffsets.TryGetValue(key, out var offset))
+        {
+            offset = Random.Shared.NextDouble() * Math.PI * 2.0;
+            _recentWobbleOffsets[key] = offset;
+        }
+        return Math.Sin(_recentWobblePhase + offset) * RecentWobbleAmplitudeDegrees;
     }
 
     private static Rect GetRecentRemoveHitRect(Rect iconRect)
@@ -725,7 +744,10 @@ public sealed class DeskView : FrameworkElement
         DrawCardTitle(dc, slot.Title, card.Left + 46, card.Top + 5, maxTextWidth, index);
         DrawText(dc, slot.Category, card.Left + 46, card.Top + 22, 9.5, SemiBoldTypeface, accentBrush, maxTextWidth);
 
-        if (slot.HasWindow)
+        // Action buttons must also be available when the app is only a stored
+        // binding waiting for a window (failed/slow launch). Otherwise a stuck
+        // "waiting" card cannot be switched, added to, or removed.
+        if (slot.HasWindow || !string.IsNullOrWhiteSpace(slot.AppKey))
         {
             var closeCenter = new Point(card.Right - 20, card.Top + 20);
             var addCenter = new Point(card.Right - 52, card.Top + 20);
@@ -1100,7 +1122,7 @@ public sealed class DeskView : FrameworkElement
             var card = columns[columnIndex];
             if (!card.Contains(point)) continue;
             var slot = State.Slots[cardIndex];
-            if (slot.HasWindow)
+            if (slot.HasWindow || !string.IsNullOrWhiteSpace(slot.AppKey))
             {
                 var add = new Rect(card.Right - 64, card.Top + 8, 24, 24);
                 var switchApp = new Rect(card.Right - 92, card.Top + 8, 24, 24);
@@ -1159,6 +1181,11 @@ public sealed class DeskView : FrameworkElement
         _recentPressTimer.Stop();
         _recentEditMode = true;
         _recentWobblePhase = 0;
+        _recentWobbleOffsets.Clear();
+        foreach (var item in State.RecentApps ?? new List<RecentAppItem>())
+        {
+            _recentWobbleOffsets[item.Key] = Random.Shared.NextDouble() * Math.PI * 2.0;
+        }
         _hoverKey = null;
         HideTooltip();
         _recentWobbleTimer.Start();
@@ -1176,6 +1203,7 @@ public sealed class DeskView : FrameworkElement
         _recentPressSynthetic = false;
         _recentEditMode = false;
         _recentWobblePhase = 0;
+        _recentWobbleOffsets.Clear();
         _hoverKey = null;
         HideTooltip();
         if (IsMouseCaptured && _drag is null) ReleaseMouseCapture();

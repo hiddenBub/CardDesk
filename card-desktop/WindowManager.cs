@@ -133,6 +133,15 @@ public sealed class WindowManager
             // inside the client (Weixin login/main). CardDesk owns the chrome.
             return false;
         }
+        if (string.Equals(className, "mintty", StringComparison.OrdinalIgnoreCase))
+        {
+            // Git Bash's visible top-level window is mintty.exe (the git-bash.exe
+            // launcher has no window). Mintty paints its client area itself; let
+            // CardDesk own the caption/actions so the card shows the same
+            // switch/add/close controls instead of leaving it as an unmanaged or
+            // permanently "waiting" card.
+            return false;
+        }
         // Classic Win32 framed windows already own a usable titlebar and resize frame.
         // Borderless/self-drawn shells (Chromium, Tauri, popup apps) do not have both
         // WS_CAPTION and WS_THICKFRAME, so they continue to use CardDesk custom chrome.

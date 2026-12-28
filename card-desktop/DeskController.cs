@@ -2051,6 +2051,13 @@ public sealed class DeskController : IDisposable
     private void OnWindowControl(int slotIndex, WindowAction action)
     {
         var managed = _managed.FirstOrDefault(item => item.SlotIndex == slotIndex);
+        if (action == WindowAction.Close)
+        {
+            // A waiting/placeholder card has no HWND yet but still owns a card
+            // slot and must be removable with its X button.
+            RemoveCardAt(slotIndex);
+            return;
+        }
         if (managed is null)
         {
             return;
@@ -2058,11 +2065,6 @@ public sealed class DeskController : IDisposable
         if (action == WindowAction.Minimize)
         {
             _windows.MinimizeWindow(managed.Handle);
-        }
-        else
-        {
-            RemoveCardAt(slotIndex);
-            return;
         }
         RefreshManagedMetadata();
         BuildSlots();
@@ -2709,7 +2711,7 @@ public sealed class DeskController : IDisposable
             }
             else if (command == "recenteditstate")
             {
-                AppLog.Write($"RecentEditState: active={_view.IsRecentEditMode} angle={_view.RecentWobbleAngleDegrees:0.00} count={_state.RecentApps.Count}");
+                AppLog.Write($"RecentEditState: active={_view.IsRecentEditMode} angles=[{_view.RecentWobbleAnglesForVerification()}] count={_state.RecentApps.Count}");
             }
             else if (command == "tray")
             {

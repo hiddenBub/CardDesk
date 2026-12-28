@@ -79,8 +79,8 @@
 审计时：
 
 - Git 干净：`main == origin/main == cff1c6c`，源码目录 102 文件已上传。
-- **初始审计时**，`dist/CardDesk.dll` 与安装 DLL hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`，因此当时安装版落后于源码。**R21 重新发布后**，安装版与 `dist` SHA256 均为 `2BA4863E31A8EACB82AE69E8BE6106D258C8BA20666083C787FB0E98975C5317`，已包含最近应用删除/长按编辑态以及先前离屏停放等源码改动。
-- 然而“已部署同一构建”不等于“全部行为已验收”：R20/R21 验证了最近应用删除/关闭确认/自动摘除、长按2秒编辑态及既有37项纯规则，未重新完成全类应用的隐藏恢复像素级矩阵、原生栏全类、崩溃恢复矩阵。离屏停放/Console等仍应按 `[未验收]` 风险跟踪。
+- **初始审计时**，`dist/CardDesk.dll` 与安装 DLL hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`，因此当时安装版落后于源码。**R22 最终重新发布后**，安装版与 `dist` SHA256 均为 `F679C728CF6EF42A3114CB313652B7235538D07F762A4A4763FDC8C1D43E69EA`，已包含最近应用删除/长按编辑态/随机相位、VS Code 身份修复、Git Bash mintty 接管及等待卡片按钮。
+- 然而“已部署同一构建”不等于“全部行为已验收”：R20–R22 验证了最近应用删除/关闭确认/自动摘除、长按2秒编辑态、随机独立相位、VS Code 身份修复、Git Bash/mintty 接管及既有规则（R22 扩至 41 项）；未重新完成全类应用的隐藏恢复像素级矩阵、原生栏全类、崩溃恢复矩阵。离屏停放/Console等仍应按 `[未验收]` 风险跟踪。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R20 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的规则/最近删除专项不等同通用关闭/原生栏/恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

@@ -154,7 +154,7 @@ BoundIdle ──用户打开──> Starting ──窗口匹配──> Visible(M
 
 该专项不等待全项目状态机完成，先解决用户可感知的“删除最近应用 = 关闭它全部实例；全部退出就自动摘除”：
 
-- **入口（R21）**：平时完全不显示叉号。任意最近应用图标按住 2 秒进入最近应用编辑态；此时除应用目录外的所有最近应用按钮都绕自身中心顺/逆时针交替晃动（同一时刻整组同向，下一相位反向），才显示各自右上角小 `×`。点击 `×` 进入自绘确认窗，显示实例数量与关闭/保留规则；也提供 `removeconfirm:<key>`、`recentdeleteyes` / `recentdeletecancel` 自动化路径；本地 CLI `--command removerecent:<key>` 是绕过确认的直接执行测试入口。R21 细节见 04。
+- **入口（R21/R22）**：平时完全不显示叉号。任意最近应用图标按住 2 秒进入最近应用编辑态；此时除应用目录外的所有最近应用按钮都绕自身中心晃动，才显示各自右上角小 `×`。R22 起每个按钮在进入编辑态时获得独立随机初始相位/角度（`sin(phase + offset) × 4°`，`offset ∈ [0,2π)`），不再整组同向同步摆动。点击 `×` 进入自绘确认窗，显示实例数量与关闭/保留规则；也提供 `removeconfirm:<key>`、`recentdeleteyes` / `recentdeletecancel` 自动化路径；本地 CLI `--command removerecent:<key>` 是绕过确认的直接执行测试入口。R21/R22 细节见 04。
 - **实例枚举**：`GetAppInstanceHandles` 以 `ApplicationWindowResolver` 身份匹配实时枚举的全部真实顶层实例（含未跟踪的隐藏窗口），并要求隐藏窗口具备正常窗口尺寸，排除 WinForms/GDI/IME 0×0 或 1×1 消息辅助窗；同时并入在管 `_managed` 句柄防漏。比仅在 `_bottom...`/`_backgroundMinimized` 中找更全面，覆盖同 exe 多进程、同进程多主窗、被切走/藏到托盘的真实窗口。
 - **事务**：确认后对全部实例仅发送一次 `WM_CLOSE`，每 180ms 重新枚举等待，最长 8 秒；期间条目置 `IsClosing`、图标变淡并有活动圈，其他会修改卡片/切模式/添加应用的操作被挡住。确认进程/所有目标窗口退出后，才 Forget 已销毁原始快照、清除历史项、刷新 dock/slots/布局并写 `RecentDelete: completed`。**不修改 `BoundApps/AppKey`**，所以应用仍占卡槽作为“未运行”期望配置；从卡占位重新启动会重新出现在最近应用。
 - **失败/取消**：点取消无任何关闭请求；保存确认/拒绝退出/8 秒超时则记录 `RecentDelete: failed reason=timeout-remaining=N`，目标进程和窗口保留，最近项恢复 ready 且显示失败提示；不做静默强杀。可再次删除或由用户处理应用弹窗后重试。

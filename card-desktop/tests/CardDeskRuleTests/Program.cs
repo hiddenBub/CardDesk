@@ -104,6 +104,57 @@ var roundTrip = JsonSerializer.Deserialize<DeskSettings>(JsonSerializer.Serializ
 roundTrip.Normalize();
 Check("MIG-03 BoundApps and active top JSON round-trip", roundTrip.Cards.Zip(multi.Cards).All(p => p.First.AppKey == p.Second.AppKey && p.First.BoundApps.SequenceEqual(p.Second.BoundApps)));
 
+// Installed-app identity regressions (2026-12-27): dotted shell AppIDs must not
+// degrade into broad process-name substrings, and Git Bash must resolve to mintty.
+AppCatalog.AddInstalledTarget(new InstalledAppInfo { Name = "Visual Studio Code", AppId = "Microsoft.VisualStudioCode" });
+var vscodeDynamic = AppCatalog.Get("Microsoft.VisualStudioCode")!;
+Check("IDENT-01 dotted shell AppID keeps its complete process pattern",
+    vscodeDynamic.ProcessPatterns.Contains("microsoft.visualstudiocode", StringComparer.OrdinalIgnoreCase)
+    && !vscodeDynamic.ProcessPatterns.Contains("microsoft", StringComparer.OrdinalIgnoreCase),
+    string.Join("|", vscodeDynamic.ProcessPatterns));
+var defenderCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(1),
+    ProcessId = 1,
+    ProcessName = "MicrosoftSecurityApp",
+    ImagePath = @"C:\Windows\System32\SecurityHealth\MicrosoftSecurityApp.exe",
+    ClassName = "HwndWrapper[MicrosoftSecurityApp.exe;;test]",
+    Title = "Microsoft Defender",
+    AppUserModelId = "",
+};
+Check("IDENT-02 VS Code identity rejects hidden Microsoft Defender window",
+    !ApplicationWindowResolver.IsMatch(vscodeDynamic, defenderCandidate),
+    $"score={ApplicationWindowResolver.Score(vscodeDynamic, defenderCandidate)} patterns={string.Join("|", vscodeDynamic.ProcessPatterns)}");
+var realVscodeCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(2),
+    ProcessId = 2,
+    ProcessName = "Code",
+    ImagePath = "",
+    ClassName = "Chrome_WidgetWin_1",
+    Title = "CardDesk - Visual Studio Code",
+    AppUserModelId = "",
+};
+Check("IDENT-03 VS Code identity still accepts real Code.exe window",
+    ApplicationWindowResolver.IsMatch(vscodeDynamic, realVscodeCandidate),
+    $"score={ApplicationWindowResolver.Score(vscodeDynamic, realVscodeCandidate)} patterns={string.Join("|", vscodeDynamic.ProcessPatterns)}");
+AppCatalog.AddInstalledTarget(new InstalledAppInfo { Name = "Git Bash", AppId = "Probe.GitBash.{TEST}" });
+var gitBashTarget = AppCatalog.Get("Probe.GitBash.{TEST}")!;
+var minttyCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(3),
+    ProcessId = 3,
+    ProcessName = "mintty",
+    ImagePath = @"C:\Program Files\Git\usr\bin\mintty.exe",
+    ClassName = "mintty",
+    Title = "MINGW64:/c/Users/test",
+    AppUserModelId = "",
+};
+Check("IDENT-04 Git Bash maps its launcher to the real mintty window",
+    gitBashTarget.ProcessPatterns.Contains("mintty", StringComparer.OrdinalIgnoreCase)
+    && ApplicationWindowResolver.IsMatch(gitBashTarget, minttyCandidate),
+    string.Join("|", gitBashTarget.ProcessPatterns));
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

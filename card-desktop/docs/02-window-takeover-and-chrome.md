@@ -19,8 +19,9 @@
 | 2 | `NativeChromeClasses`: `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS` | true | false | 保留系统标题栏/边框 |
 | 3 | `Chrome_WidgetWin_1`（Chromium/Electron/WebView2 外壳） | false | true | `ApplyCustomChrome` 移 caption 系样式；桌面/focus 可裁剪顶部条 |
 | 4 | `IsSelfDrawnQtClassName`: `Qt5*`/`Qt6*` 且类名含 `QWindow` | false | true | 微信等 Qt 自绘壳按自定义接管 |
-| 5 | 其他：`(style & WS_CAPTION)==WS_CAPTION` | true | false | 保留原生标题栏 |
-| 6 | 其他无 caption（常见 borderless Tauri、无边框 WPF 等） | false | true | 自绘/无边框，按自定义接管 |
+| 5 | `mintty`（Git Bash 的真实终端窗口） | false | true | 自绘客户端；CardDesk 自绘卡头并提供切换/添加/关闭；`git-bash.exe` 启动器本身无窗口，身份映射另加 `mintty` 进程模式 |
+| 6 | 其他：`(style & WS_CAPTION)==WS_CAPTION` | true | false | 保留原生标题栏 |
+| 7 | 其他无 caption（常见 borderless Tauri、无边框 WPF 等） | false | true | 自绘/无边框，按自定义接管 |
 
 > `Attach` 中 `CustomChrome = !IsNativeFramedWindow(...)`。因此上表“原生框架为 true、自定义为 false”是统一后的正确对应；经典控制台分支返回 false 只是“不按原生框架处理”的判定，**不是**控制台已经可靠的证据。
 
@@ -28,10 +29,10 @@
 
 不是某一个应用漏判，而是**两条策略同时存在**：
 
-1. **按类/样式白名单决定是否剥框**：典型 WPF 单窗口、WinForms 深色框架、固定尺寸 Win32 对话框/工具、带 `WS_CAPTION` 的经典桌面应用都会命中第 5 行，被有意视作 `CustomChrome=false`。
+1. **按类/样式白名单决定是否剥框**：典型 WPF 单窗口、WinForms 深色框架、固定尺寸 Win32 对话框/工具、带 `WS_CAPTION` 的经典桌面应用都会命中第 6 行，被有意视作 `CustomChrome=false`。
 2. **原生窗口明确不画 CardDesk 卡头**：`DeskView.DrawCards` 的 `showHeader = !slot.HasWindow || slot.Minimized || !slot.NativeChrome`。当原生应用正常显示时，`slot.HasWindow=true, Minimized=false, NativeChrome=true`，所以 CardDesk 自己的图标/标题/切换/添加/叉号被隐藏，只留应用原生标题栏。
 3. **UWP/打包应用与部分终端宿主被列为原生类**：`ApplicationFrameHost` 共享宿主不能用普通 `SetWindowLongPtr` 强行剥 caption；`CASCADIA_HOSTING_WINDOW_CLASS`（Windows Terminal 新宿主）同样保留原生栏。
-4. **Qt/Chromium 识别依赖类名/进程特征**：不是所有提权/特殊外壳都能改写成功；控件自绘高度不一定等于统一假设的 42 DIP。
+4. **Qt/Chromium/mintty 识别依赖类名/进程特征**：不是所有提权/特殊外壳都能改写成功；控件自绘高度不一定等于统一假设的 42 DIP。R22 之前 Git Bash 的 `git-bash.exe` 启动器没有可见窗口，真实窗口是 `mintty.exe`；曾因只按启动器身份匹配不到而长期显示“等待应用”，无法进入卡片。R22 的身份映射和 `mintty` 自绘规则修复了这一点。
 5. **裁剪只是 region，不会自己变成 CardDesk 控件**：`SetWindowRgn` 只截可见/可点区域；对于 `CustomChrome=false` 的窗口，原生标题栏仍在，CardDesk 也不会绘制自己的标题栏。因此不是“隐藏了原生栏”而是“允许原生栏存在”。
 6. **详情模式强制取消裁剪**：`RepositionAll` 在 `_viewMode=="detail"` 时将 `CropTitlebar=false` 且 `PositionManaged` 的 detail 分支清除可见性 mask；对本来保留 caption 的原生窗口，detail 时原生栏仍可见。
 
@@ -60,6 +61,7 @@
 |---|---|---|
 | Electron/Chromium（Edge、VS Code 等） | 自绘头，裁剪 42 DIP；有历史截图 pass | 成熟路径，但仍依赖固定 strip；原生菜单可能另开 |
 | Qt QWindow（微信等） | 自绘头；历史实测裁剪 | 登录窗/主窗切换 HWND、self-drawn 控件、固定 natural size 需继续适配 |
+| Git Bash（`git-bash.exe` → `mintty.exe`） | R22 起身份映射加入 `mintty`，`mintty` 类按自定义接管 | 实机确认进入中间卡、显示终端文本与 CardDesk 切换/添加/关闭按钮；历史上多个隐藏 mintty 仍会被最近应用实例统计计入 |
 | 经典控制台 PowerShell/`cmd.exe` | 当前源码改为 custom 并剥 caption | `[未验收]`：控制台是 conhost 子系统，自改样式/缩放可能光标错位、重排异常；仓库已有 R19 试验记录但不能当完成；**不建议继续在 `ConsoleWindowClass` 上暴力剥框作为通用方案** |
 | Windows Terminal (`CASCADIA_HOSTING_WINDOW_CLASS`) | 原生栏 | 若目标统一 CardDesk 顶部栏，必须单独做宿主内嵌/终端控件或声明例外 |
 | UWP `ApplicationFrameWindow` | 原生栏；无 AUMID 拒绝匹配 | 不应强行按普通 HWND 改；应做宿主级适配或显式例外 |

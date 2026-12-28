@@ -755,6 +755,16 @@ public static class AppCatalog
         {
             ResolvedExecutables[app.AppId] = executable;
         }
+        // Git Bash is a launcher: git-bash.exe starts the real mintty.exe
+        // terminal window. Match the terminal process, never a generic token
+        // such as the truncated "microsoft" from a dotted shell AppID.
+        var isGitBashLauncher = string.Equals(app.Name?.Trim(), "Git Bash", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(executable)
+                && string.Equals(Path.GetFileName(executable), "git-bash.exe", StringComparison.OrdinalIgnoreCase));
+        if (isGitBashLauncher)
+        {
+            patterns = patterns.Concat(new[] { "mintty" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
         if (app.IconSource is not null)
         {
             InstalledIconSources[app.AppId] = app.IconSource;
@@ -787,7 +797,13 @@ public static class AppCatalog
 
     private static ModeTarget CreateDynamicTarget(string key)
     {
-        var fake = new InstalledAppInfo { Name = Path.GetFileNameWithoutExtension(key), AppId = key };
+        // Dotted shell identities such as Microsoft.VisualStudioCode are not
+        // file extensions; keep the complete leaf as the fallback display name.
+        var leaf = Path.GetFileName(key);
+        var display = leaf.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || leaf.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetFileNameWithoutExtension(leaf)
+            : leaf;
+        var fake = new InstalledAppInfo { Name = string.IsNullOrWhiteSpace(display) ? key : display, AppId = key };
         AddInstalledTarget(fake);
         return _dynamicTargets.TryGetValue(key, out var target) ? target : null!;
     }
@@ -801,7 +817,25 @@ public static class AppCatalog
         }
         if (!IsAumid(app.AppId))
         {
-            var file = Path.GetFileNameWithoutExtension(app.AppId);
+            // Only real file-like shortcuts have an extension to strip. Shell
+            // identities can legitimately contain dots (Microsoft.VisualStudioCode);
+            // treating ".VisualStudioCode" as an extension produced the broad pattern
+            // "microsoft", which falsely matched hidden Microsoft Defender windows.
+            var file = Path.GetFileName(app.AppId);
+            var shortcutExtension = Path.GetExtension(file);
+            if (shortcutExtension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".msc", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".cpl", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".appref-ms", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".url", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".com", StringComparison.OrdinalIgnoreCase)
+                || shortcutExtension.Equals(".scr", StringComparison.OrdinalIgnoreCase))
+            {
+                file = Path.GetFileNameWithoutExtension(file);
+            }
             if (!string.IsNullOrWhiteSpace(file))
             {
                 patterns.Add(file.ToLowerInvariant());
