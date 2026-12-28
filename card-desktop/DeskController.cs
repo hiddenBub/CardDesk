@@ -1703,8 +1703,17 @@ public sealed class DeskController : IDisposable
     {
         if (_appCatalogWindow is not null)
         {
-            _appCatalogWindow.Activate();
-            return;
+            if (_appCatalogWindow.IsLoaded && _appCatalogWindow.IsVisible)
+            {
+                _appCatalogWindow.Topmost = true;
+                _appCatalogWindow.Activate();
+                _appCatalogWindow.Focus();
+                AppLog.Write("AppCatalog: activate existing");
+                return;
+            }
+            AppLog.Write("AppCatalog: discard stale window");
+            try { _appCatalogWindow.Close(); } catch { }
+            _appCatalogWindow = null;
         }
         var apps = InstalledAppService.GetAll();
         var window = new AppCatalogWindow(apps, app =>
@@ -1720,8 +1729,17 @@ public sealed class DeskController : IDisposable
             }
         });
         _appCatalogWindow = window;
-        window.Closed += (_, _) => _appCatalogWindow = null;
+        window.Closing += (_, _) =>
+        {
+            if (ReferenceEquals(_appCatalogWindow, window)) _appCatalogWindow = null;
+        };
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_appCatalogWindow, window)) _appCatalogWindow = null;
+        };
         window.Show();
+        window.Activate();
+        AppLog.Write($"AppCatalog: open apps={apps.Count}");
     }
 
     private void OpenFromAppCatalog(InstalledAppInfo app)

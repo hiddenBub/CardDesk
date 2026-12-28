@@ -4,6 +4,19 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R28：工作台应用目录点击加固
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `3DAF9495C6C65A66D57D3341265F403EFB9881340D28A06ACBAF7C2B8C3F31DA`。规则测试 `45 passed, 0 failed`。测试后卡片配置保持 `dsh | edge | 空卡`，CardDesk/EdgeGlide Responding，测试用记事本已关闭。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 目录按钮点击 | PASS | 普通模式、长按编辑态、点击工作台应用切换卡片后再点击目录均可打开；悬停 1.5 秒出现提示后原地点击也能打开。日志 `DeskView: catalog click` → `AppCatalog: open apps=124`；窗口枚举出现“应用目录”。 |
+| 目录关闭/重开 | PASS | 点击目录窗口右上角 X 后窗口消失；再次点击工作台目录按钮重新打开（`AppCatalog: open apps=124`），`_appCatalogWindow` 引用正常清理。 |
+| 目录条目点击 | PASS | 通过命令打开目录后点击“记事本”条目，日志 `AppCatalog: 记事本 / {1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe`、`PlaceApp ... origin=catalog -> slot=2`、`Attach ... Notepad custom=True`，C3 绑定并显示记事本；随后 `cardclose:2` 关闭并恢复干净配置。 |
+| 加固内容 | PASS | `HitKey` 普通/详情模式先判断 `GetAppCatalogRect`；`OpenAppCatalog` 检查 `IsLoaded && IsVisible`，失效则关闭重建，`Closing`/`Closed` 条件清空引用，Show 后 Activate 并记录日志；`HoverTooltipWindow` 追加 `WS_EX_TRANSPARENT / WS_EX_TOOLWINDOW / WS_EX_NOACTIVATE`。 |
+
+边界：本轮未稳定复现用户原始“点不了”状态；已覆盖按钮命中优先级、目录窗引用清理与提示窗鼠标穿透，并加入日志便于后续复核。目录窗打开后会覆盖卡片区域但不覆盖底部工作台按钮；关闭按钮与条目按钮仍按原位置工作。
+
 ## 2026-12-27 R27：工作台图标放大、移除文本说明
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `552DEB3DC5990236D6A7AA6EDE620CB5DE697747BB564B80527A53CC00698F38`。最终规则测试 `45 passed, 0 failed`。测试后配置保持 `dsh | edge | 空卡`，CardDesk/EdgeGlide Responding。

@@ -81,6 +81,7 @@
 - Git 干净：`main == origin/main == cff1c6c`，源码目录 102 文件已上传。
 - **初始审计时**，`dist/CardDesk.dll` 与安装 DLL hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`，因此当时安装版落后于源码。**R27 最终重新发布后**，安装版与 `dist` SHA256 均为 `552DEB3DC5990236D6A7AA6EDE620CB5DE697747BB564B80527A53CC00698F38`，已包含工作台纯图标（42×42 tile、30×30 真实图标、无名称文本）、更名与卡片头部关闭语义，以及此前全部修复。
 - 然而“已部署同一构建”不等于“全部行为已验收”：R20–R27 验证了最近应用/工作台删除、关闭确认/自动摘除、长按2秒编辑态、随机独立相位、VS Code 身份修复、Git Bash/mintty 接管、经典 Win32/Notepad/CabinetWClass 自定义卡片头部及恢复、UWP Calculator 裁剪头部及恢复、应用目录落卡、百度网盘主窗口替换、豆包删除后卡片收起、工作台纯大图标显示、卡片关闭单/多应用语义，规则测试 45 项通过；Windows Terminal 原生例外、全类应用的隐藏恢复像素级矩阵、崩溃恢复矩阵仍未完成。离屏停放/Console等仍应按 `[未验收]` 风险跟踪。
-- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R26 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
+- **R28 应用目录点击加固后**，安装版与 `dist` SHA256 均为 `3DAF9495C6C65A66D57D3341265F403EFB9881340D28A06ACBAF7C2B8C3F31DA`；R20–R28 实测包括目录按钮悬停提示后点击、点 X 关闭后重新点击、目录内记事本条目点击并落卡；规则测试 45 项通过。
+- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R28 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

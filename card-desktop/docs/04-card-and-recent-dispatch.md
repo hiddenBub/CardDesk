@@ -109,6 +109,8 @@
 - **R26 工作台显示与更名（R27 纯图标调整）**：用户可见的底部标签、删除确认窗、状态提示统一改为“工作台”（内部 `RecentApps`/`RecentAppItem` 与历史文档保留旧名）。`RecentAppItem.AppIcon` 取真实图标：`AppCatalog.GetAppIconSource` 优先 Start Menu 安装图标，否则从目标可执行路径用 `InstalledAppService.GetIconForPath`/`SHCreateItemFromParsingName` 提取关联图标，失败才回退原有矢量图标。R26 曾把工作项改为自适应宽度（52–76 DIP）的高 42 圆角卡片：上方 18×18 真实图标、下方 9.5px 应用名称；R27 按反馈改为 **42×42 纯图标 tile，真实图标放大到 30×30，不再绘制名称文本**（悬停 tooltip 仍显示名称），最多 10 项；命中区/编辑态叉号/随机摆动仍按每个 tile 自己的矩形与中心计算。截图确认底部标题“工作台”，项目仅显示放大的 AI 对话与 Edge 真实图标，无名称标签。
 - **R26 卡片头部“关闭”**：按钮提示从“关闭卡片”改为“关闭”，`OnWindowControl(Close)` 不再调用旧 `RemoveCardAt`，而是调用 `RemoveRecentAppCloseAllAsync(card.AppKey)`。卡片 `BoundCount()==1`：关闭应用全部实例→`RemoveDeletedAppFromCards` 移除绑定→空卡由可见卡计算隐藏（实机 Notepad `boundCount=1`、`activeSwitchNeeded=False`、C3 消失）；`BoundCount()>1`：只关闭当前顶部应用→移除该绑定→卡片保留并把剩余最后一个绑定应用设为顶部并 `ApplyConfigurationAsync`（实机 Calculator `boundCount=2`、`activeSwitchNeeded=True`、C3 切换到 Notepad）。`--command closecard`/`RemoveCardAt` 保留 legacy 语义，不属于 R26 头部按钮。
 
+- **R28 应用目录点击加固**：`DeskView.HitKey` 在普通与详情模式中先判断 `GetAppCatalogRect`，再判断工作项/分页，避免任何命中重叠；`OnMouseLeftButtonDown` 的 `catalog` 分支记录 `DeskView: catalog click`。`OpenAppCatalog` 在 `_appCatalogWindow` 存在时先检查 `IsLoaded && IsVisible`，可见则置顶/激活/聚焦并记录 `AppCatalog: activate existing`；否则丢弃失效引用并重建，`Closing`/`Closed` 都仅在仍是当前窗口时清空引用，`Show` 后调用 `Activate` 并记录 `AppCatalog: open apps=N`。`HoverTooltipWindow.OnSourceInitialized` 追加 `WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，确保提示窗不会拦截鼠标。实机日志 `DeskView: catalog click` → `AppCatalog: open apps=124`；悬停提示后点击、点 X 后重新点击均成功。
+
 ## 5. 分屏、聚焦、详情、分页状态
 
 - `desktop`：三/两/单列由 `Layout`、有效非空卡和 span 决定；`ApplyViewVisibility` 只展示可见卡，其余视图隐藏。

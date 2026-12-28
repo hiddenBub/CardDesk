@@ -1078,12 +1078,12 @@ public sealed class DeskView : FrameworkElement
             var detailStatus = GetStatusRect(ActualWidth);
             if (detailStatus.Width > 80 && detailStatus.Contains(point)) return "messages";
             var detailDockStart = GetBottomRailStart();
+            if (GetAppCatalogRect(detailDockStart).Contains(point)) return "catalog";
             foreach (var entry in GetRecentAppButtons(detailDockStart))
             {
                 if (_recentEditMode && !entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
                 if (entry.Rect.Contains(point)) return $"recent:{entry.Item.Key}";
             }
-            if (GetAppCatalogRect(detailDockStart).Contains(point)) return "catalog";
             if (point.Y <= DeskGeometry.TopBarHeight) return "topreturn";
             return null;
         }
@@ -1102,6 +1102,7 @@ public sealed class DeskView : FrameworkElement
             if (entry.Rect.Contains(point)) return $"mode:{entry.Mode.Id}";
         }
         var layoutStart = GetQuickStartX();
+        if (GetAppCatalogRect(layoutStart).Contains(point)) return "catalog";
         foreach (var entry in GetRecentAppButtons(layoutStart))
         {
             if (_recentEditMode && !entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
@@ -1111,7 +1112,6 @@ public sealed class DeskView : FrameworkElement
         {
             if (entry.Rect.Contains(point)) return $"page:{entry.Index}";
         }
-        if (GetAppCatalogRect(layoutStart).Contains(point)) return "catalog";
         if (GetReturnDesktopRect().Contains(point)) return "return";
         if (GetBottomSettingsRect().Contains(point)) return "settings";
         var bottomStatus = GetStatusRect(ActualWidth);
@@ -1363,7 +1363,11 @@ public sealed class DeskView : FrameworkElement
         else if (key == "wallpaper") WallpaperRequested?.Invoke();
         else if (key == "messages") MessagesRequested?.Invoke();
         else if (key.StartsWith("removerecent:", StringComparison.Ordinal)) RecentAppDeleteRequested?.Invoke(key.Substring("removerecent:".Length));
-        else if (key == "catalog") AppCatalogRequested?.Invoke();
+        else if (key == "catalog")
+        {
+            AppLog.Write("DeskView: catalog click");
+            AppCatalogRequested?.Invoke();
+        }
         else if (key.StartsWith("layout:", StringComparison.Ordinal)) LayoutRequested?.Invoke(key.Substring("layout:".Length));
         else if (key == "reset") ResetRatiosRequested?.Invoke();
         else if (key.StartsWith("mode:", StringComparison.Ordinal)) ModeRequested?.Invoke(key.Substring("mode:".Length));
