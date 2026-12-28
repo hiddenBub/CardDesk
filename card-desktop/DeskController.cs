@@ -1808,6 +1808,7 @@ public sealed class DeskController : IDisposable
         }
 
         var baselineHandles = new HashSet<IntPtr>(_windows.GetCandidates(includeMinimized: true).Select(item => item.Handle));
+        var baselineManaged = new HashSet<IntPtr>(_managed.Select(item => item.Handle));
         var started = DateTime.UtcNow;
         if (!PlaceNewApp(checkTarget.Key, fromButton: false, sourceSlot: -1,
                 highlightedForPlacement: _selectedCardIndex, origin: "adoptcheck"))
@@ -1823,14 +1824,32 @@ public sealed class DeskController : IDisposable
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(200);
+            // Wait until ApplyConfigurationAsync finishes replacing the old card
+            // window. Before that point the previous app's ManagedWindow can
+            // still sit in the target slot and must not be reported as the new app.
+            if (_modeSwitching)
+            {
+                continue;
+            }
             var candidates = _windows.GetCandidates(includeMinimized: true);
             var matches = candidates.Where(item =>
                 ApplicationWindowResolver.Score(checkTarget, item) >= ApplicationWindowResolver.MinimumMatchScore).ToList();
-            var homeSlot = FindHomeCard(checkTarget.Key);
-            adopted = _managed.FirstOrDefault(item => _windows.IsAlive(item) && (
-                matches.Any(candidate => candidate.Handle == item.Handle)
-                || (homeSlot >= 0 && item.SlotIndex == homeSlot
-                    && string.Equals(_settings.Cards[homeSlot].AppKey, checkTarget.Key, StringComparison.OrdinalIgnoreCase))));
+            adopted = _managed.FirstOrDefault(item => _windows.IsAlive(item)
+                && matches.Any(candidate => candidate.Handle == item.Handle));
+            if (adopted is null)
+            {
+                var homeSlot = FindHomeCard(checkTarget.Key);
+                if (homeSlot >= 0 && homeSlot < _settings.Cards.Count
+                    && string.Equals(_settings.Cards[homeSlot].AppKey, checkTarget.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Launch-ancestry fallback: only accept a window attached after
+                    // this check began, never a pre-existing managed window that is
+                    // waiting to be detached from the slot.
+                    adopted = _managed.FirstOrDefault(item => _windows.IsAlive(item)
+                        && item.SlotIndex == homeSlot
+                        && !baselineManaged.Contains(item.Handle));
+                }
+            }
             if (adopted is not null)
             {
                 adoptedCandidate = candidates.FirstOrDefault(candidate => candidate.Handle == adopted.Handle);
