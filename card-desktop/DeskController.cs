@@ -1904,6 +1904,46 @@ public sealed class DeskController : IDisposable
         return value.Length <= maxLength ? value : value.Substring(0, maxLength) + "…";
     }
 
+    /// <summary>
+    /// Non-destructive inventory of every installed app target. It records the
+    /// launch path, resolved executable hint and process patterns so dynamic
+    /// auditing can be planned in batches without launching admin/installer
+    /// entries blindly.
+    /// </summary>
+    private void RunStaticAdoptAudit()
+    {
+        var apps = InstalledAppService.GetAll();
+        var lines = new List<string> { "Name\tAppId\tKind\tLaunchPath\tExecutableHint\tPatterns" };
+        var uwp = 0;
+        var exe = 0;
+        var shell = 0;
+        foreach (var app in apps)
+        {
+            AppCatalog.AddInstalledTarget(app);
+            var target = AppCatalog.Get(app.AppId);
+            var launchPath = target?.LaunchPath ?? "";
+            var hint = target is null ? "" : AppCatalog.ResolveExecutableHint(target) ?? "";
+            var patterns = target is null ? "" : string.Join(",", target.ProcessPatterns ?? Array.Empty<string>());
+            var kind = (app.AppId ?? "").Contains('!') ? "uwp"
+                : (hint.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || launchPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? "exe" : "shell");
+            if (kind == "uwp") uwp++;
+            else if (kind == "exe") exe++;
+            else shell++;
+            lines.Add($"{AuditCell(app.Name)}\t{AuditCell(app.AppId)}\t{kind}\t{AuditCell(launchPath)}\t{AuditCell(hint)}\t{AuditCell(patterns)}");
+        }
+        var reportDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CardDesk");
+        Directory.CreateDirectory(reportDir);
+        var report = Path.Combine(reportDir, "adopt-audit-static.tsv");
+        File.WriteAllLines(report, lines, new System.Text.UTF8Encoding(false));
+        AppLog.Write($"AdoptAudit: static total={apps.Count} uwp={uwp} exe={exe} shell={shell} report={report}");
+        SetBottomStatus($"静态审计：{apps.Count} 个应用（UWP {uwp} / EXE {exe} / Shell {shell}）", 8000);
+    }
+
+    private static string AuditCell(string? value)
+    {
+        return (value ?? "").Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
+    }
+
     private void MonitorAppMessages()
     {
         if ((DateTime.UtcNow - _lastTitleMonitorUtc).TotalSeconds < 2)
@@ -3085,6 +3125,10 @@ public sealed class DeskController : IDisposable
             else if (command.StartsWith("adoptcheck:", StringComparison.Ordinal))
             {
                 _ = RunAdoptCheckAsync(command.Substring("adoptcheck:".Length));
+            }
+            else if (command == "adoptaudit:static")
+            {
+                RunStaticAdoptAudit();
             }
             else if (command.StartsWith("removerecent:", StringComparison.Ordinal))
             {

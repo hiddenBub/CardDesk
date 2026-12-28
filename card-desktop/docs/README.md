@@ -11,6 +11,7 @@
 > R27 工作台纯图标：工作台工作项改为 42×42 纯图标按钮，真实应用图标放大到 30×30，移除名称文本；“工作台”标题、真实图标、长按编辑/删除、最多 10 项以及关闭后同步移除保持不变。
 > R28 应用目录点击加固：工作台“应用目录”按钮命中检测优先于工作项；目录窗口关闭/重开时清理失效引用并激活已有窗口；悬停提示窗显式设置 `WS_EX_TRANSPARENT` 鼠标穿透；新增 `DeskView: catalog click` 与 `AppCatalog: open/activate` 日志便于复核。
 > R29 应用接管检查：新增 `--command "adoptcheck:<AppId|应用名|静态key>"` 和 `tests/carddesk-adopt-check.ps1`；通过正常落卡路径启动/派发应用并等待最多 20 秒，日志输出 `AdoptCheck: ADOPTED/NOT_ADOPTED/NOT_FOUND/...` 以及槽位、HWND、类名、PID、`customChrome`、裁剪参数、resolver 分数和候选窗口。当前适配为“通用身份+窗口特征规则优先、少量专项例外”，详见 [01 §7](./01-architecture-and-state.md)。
+> R30 全量适配审计（进行中）：新增 `--command adoptaudit:static`，生成全部 124 个安装应用的静态清单（75 EXE / 35 UWP / 14 Shell，报告 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`）。动态逐应用启动/接管审计尚未执行，因此撤回“通用规则已验证/正确”的结论；当前只能确认实现结构是通用规则优先，是否真正通用必须等逐应用实测后判定。
 
 ## 一句话结论
 
@@ -73,6 +74,7 @@
 | 工作台显示与命名（R26/R27） | 已实现 `[已实机验证]` | 底部标签/删除对话框/状态提示改为“工作台”；工作项显示真实应用图标（Start Menu 图标/可执行关联图标），R27 起改为 42×42 纯图标按钮、图标 30×30、不再显示名称文本（悬停 tooltip 仍显示名称）；最多仍 10 项 |
 | 工作台应用目录点击（R28） | 已实现 `[已实机验证]` | 目录按钮命中优先；目录窗关闭/重开清理 `_appCatalogWindow` 失效引用、已打开时重新激活；提示窗强制鼠标穿透；实测悬停提示出现后点击可打开，点 X 关闭后再次点击可重新打开，目录内记事本条目可启动并落卡 |
 | 应用接管检查（R29） | 已实现 `[已实机验证]` | `--command "adoptcheck:AppId/应用名/静态key"` + `tests/carddesk-adopt-check.ps1`；`adoptcheck:notepad`、已安装 AppId、已绑定应用复检、`NOT_FOUND` 均实测；`ADOPTED` 输出 slot/hwnd/class/pid/process/title/`customChrome`/裁剪/`fitClient`/`originalStyle`/`resolverScore`/耗时；检查走正常 `PlaceNewApp`，可能把应用加入卡片/新页，检查后按需移除 |
+| 全量应用适配审计（R30，进行中） | 部分完成 `[待动态验证]` | 静态清单 124 个安装应用：75 EXE / 35 UWP / 14 Shell；`adoptaudit:static` 不启动应用，报告写入 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`。逐应用启动/接管验证尚未执行；动态审计需受控运行并跳过或确认系统管理工具、UAC、登录/首次运行类条目 |
 | 卡片头部“关闭”按钮（R26） | 已实现 `[已实机验证]` | 单应用卡：关闭该应用全部实例→移除绑定→空卡收起；多应用卡：只关闭当前顶部应用→移除其绑定→保留卡片并切到剩余绑定应用；与工作台删除共用 8 秒宽限/托盘隐藏强制收尾；`--command closecard` 仍是旧 legacy 路径 |
 | 通用“关闭单个应用”入口（`closeapp`） | **未完整闭环** `[缺陷]` | 仍只向当前选中卡活动窗口发异步请求；生产删除入口已有事务，但其他打开的关闭路径未统一 |
 | 关闭整张卡 | **未闭环** `[缺陷]` | 立即移除跟踪和绑定，不等应用真正退出；后台枚举只覆盖一类隐藏状态 |

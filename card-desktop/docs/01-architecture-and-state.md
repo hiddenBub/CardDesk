@@ -72,7 +72,7 @@ CardDesk 是一个运行在当前用户桌面会话里的 WPF 壳，与外部应
 
 ## 7. 应用适配模型与接管检查（R29）
 
-当前应用托管**不是逐应用适配清单**，而是“通用规则优先、少量专项例外”：
+从源码结构看，当前应用托管是“通用规则优先、少量专项例外”；但这只是实现结构判断，**不代表已经对全部本机安装应用逐应用验证过通用性**。R29 只实测了少量样本（Notepad、已安装 AppId 等）；R30 已完成全量静态清单，124 个安装应用的动态启动/接管审计尚未执行，因此不能据此断言现有通用规则正确或足够。以下 1–6 条是当前实现结构和待审计假设：
 
 1. **目录目标**：`AppCatalog.All` 只有 7 个内置静态目标（`dsh`、`edge`、`clash`、`code`、`terminal`、`notepad`、`explorer`）；启动时 `RefreshInstalledTargets` 把 Windows 开始菜单安装应用全部加入动态目标（`AddInstalledTarget` 根据 AppId、名称、快捷方式 exe 生成 process patterns 与 launch path）。目录里的一百多个应用绝大多数没有专属代码。
 2. **窗口身份匹配**：`ApplicationWindowResolver.Score` 按 AUMID 精确 1000 → exe 完整路径 960 → exe 基名/进程名 930 → 静态别名 900/850 → 标题/token 700/690/610 评分，阈值 300；`ApplicationFrameHost` 无 AUMID 直接返回 0，避免把共享宿主误配给某个 UWP 应用。多数应用靠 exe/进程/标题特征自动匹配。
@@ -80,3 +80,10 @@ CardDesk 是一个运行在当前用户桌面会话里的 WPF 壳，与外部应
 4. **顶部栏策略**：`IsNativeFramedWindow` 目前仅 `CASCADIA_HOSTING_WINDOW_CLASS`（Windows Terminal）返回 true；其余走 `CustomChrome=true`。`IsSelfDrawnChromeShell`/`CropTitlebar` 再按窗口类/样式区分：`Chrome_WidgetWin_*`、Qt QWindow、`mintty`、`ApplicationFrameWindow` 等裁剪顶部条（UWP 用实测 `CropTitlebarDip`）；经典 Win32/WPF/WinForms/Notepad/`CabinetWClass` 不裁剪 42 DIP，保留菜单/状态栏。详见 [02-window-takeover-and-chrome.md](./02-window-takeover-and-chrome.md)。
 5. **专项例外**：Windows Terminal 原生栏例外；UWP `ApplicationFrameWindow` 实测标题行裁剪；Git Bash 启动器补 `mintty` 进程模式；VS Code 点分 shell 身份修复；`Microsoft.Windows.Computer/Explorer` 补 `explorer.exe` 身份；百度网盘启动器/欢迎窗→主窗口替换、豆包托盘隐藏强制收尾由通用替换/关闭事务覆盖，是已实测案例。当前**没有**正式的 per-app `AdaptationMode` 字段；行为由身份、类名、样式和这些专项判断共同决定。02 §5 建议未来抽象成带 `matchedRule` 的 `ChromePolicy`。
 6. **接管检查**：`--command "adoptcheck:<AppId|应用名|静态key>"` 通过正常 `PlaceNewApp` 路径启动/派发应用，最多等待 20 秒，在 `carddesk.log` 写 `AdoptCheck: begin/result=...`。`result=ADOPTED` 给出 slot/page/cardKey/hwnd/class/pid/process/title/`customChrome`/`cropTitlebar`/`cropDip`/`fitClient`/`originalStyle`/`resolverScore`/`elapsedMs`；`NOT_ADOPTED` 给出候选窗口的 class/pid/process/title/aumid/score/managed/new，便于判断是身份没匹配、候选被过滤还是窗口没出现；另有 `NOT_FOUND`/`BUSY`/`PLACEMENT_REJECTED`。脚本 `tests/carddesk-adopt-check.ps1 -App <...>` 自动发送命令并等待结果（Windows PowerShell 需 `-ExecutionPolicy Bypass`）；退出码 0=ADOPTED，1=其他结果，2=超时。检查走正常落卡路径，可能把应用加入卡片/新页，检查后请按需从卡片/工作台移除。
+
+## 8. 本机安装应用逐应用审计（R30 进行中）
+
+- **静态清单（已完成）**：`--command adoptaudit:static` 枚举 CardDesk 当前识别的全部安装应用，不启动任何应用，写入 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`（列：Name/AppId/Kind/LaunchPath/ExecutableHint/Patterns）。本机结果：**124 个应用 = 75 EXE + 35 UWP + 14 Shell**；其中 14 个 Shell 含系统管理工具（本地安全策略、打印管理、服务、事件查看器、任务计划、防火墙等），UWP 含系统设置/安全/商店/登录类应用。
+- **动态逐应用审计（待执行）**：必须逐个通过受控探测卡/临时配置启动、等待接管、记录窗口类/样式/`customChrome`/裁剪/`resolverScore`/候选，再关闭并清理。盲跑全部 124 个应用会弹出 UAC/登录/首次运行/重启提示并可能改动系统配置，因此需要明确的运行窗口和跳过/确认清单；不能把“静态清单 124 个”当作“已测试 124 个”。
+- **通用化原则**：动态结果按窗口类/样式/身份匹配结果分组；高频且行为一致的类别提升为正式通用 profile（计划以 `ChromePolicy` + `matchedRule` 取代分散判断）；只有无法归入通用 profile 的窗口/启动器/宿主才保留应用级例外。
+- **当前结论**：此前“通用规则已验证”的说法撤回；目前只有少量样本实测，全量通用性尚未证实。

@@ -4,6 +4,18 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R30：安装应用全量静态清单与审计状态（进行中）
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `E1199BC16499FA3EDC37F72665398560F5E56348C2E3D19FC9B29A0CB7FAAD12`。规则测试 `45 passed, 0 failed`。静态审计不启动任何应用；当前配置保持 `dsh | edge | 空卡`，CardDesk/EdgeGlide Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 静态全量清单 | PASS | `CardDesk.exe --command adoptaudit:static` 日志 `AdoptAudit: static total=124 uwp=35 exe=75 shell=14 report=...adopt-audit-static.tsv`；报告 124 行数据，列 Name/AppId/Kind/LaunchPath/ExecutableHint/Patterns。 |
+| 审计状态 | 进行中 | 静态清单只证明当前识别的目标分类，不代表启动/接管已通过。动态逐应用审计尚未执行；124 个应用含 35 UWP、14 Shell（含本地安全策略、打印管理、服务、事件查看器、任务计划、防火墙等系统管理工具），盲跑存在 UAC/登录/首次运行/重启提示与系统改动风险。 |
+| 结论纠正 | PASS | 撤回“通用规则已验证/正确”的表述；文档明确当前只是实现结构上的通用优先假设，需以逐应用动态结果验证后再抽象通用 profile，只有不可通用部分保留应用级例外。 |
+
+边界：本轮只完成非破坏性静态清单；`adopt-audit-static.tsv` 仅用于规划动态审计分组/跳过清单。动态审计需受控探测卡或临时配置、逐应用启动并关闭清理，并在用户确认的运行窗口内执行。
+
 ## 2026-12-27 R29：应用启动后接管检查（adoptcheck）
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `C96A1E420E069B2DC75F5D8F48F5ED3E3804F5CD06C10D3278BFBE38A51F82C5`。规则测试 `45 passed, 0 failed`。测试后配置恢复 `dsh | edge | 空卡`（settings SHA256 前缀 `C65830C94460BC88` 与备份一致），Notepad 进程数 0，CardDesk/EdgeGlide Responding。
