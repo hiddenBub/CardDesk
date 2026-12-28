@@ -108,6 +108,7 @@ public sealed class DeskView : FrameworkElement
     public event Action<int>? PageSelectedRequested;
     public event Action<int>? CardSwitchAppRequested;
     public event Action<int>? CardAddRequested;
+    public event Action<int>? CardAppsRequested;
     public event Action? MessagesRequested;
     public event Action<string>? RecentAppRequested;
     public event Action<string>? RecentAppDeleteRequested;
@@ -247,6 +248,7 @@ public sealed class DeskView : FrameworkElement
             else if (key.StartsWith("quick:", StringComparison.Ordinal)) text = "聚焦卡片";
             else if (key.StartsWith("close:", StringComparison.Ordinal)) text = "关闭";
             else if (key.StartsWith("app:", StringComparison.Ordinal)) text = "切换应用";
+            else if (key.StartsWith("cardapps:", StringComparison.Ordinal)) text = "查看卡片应用";
             else if (key.StartsWith("add:", StringComparison.Ordinal)) text = "添加卡片";
             else if (key.StartsWith("card:", StringComparison.Ordinal)) text = State.ViewMode == "focus" ? "返回三屏卡片布局" : "点击卡片聚焦";
             else if (key.StartsWith("layout:", StringComparison.Ordinal)) text = "切换分屏布局";
@@ -720,7 +722,7 @@ public sealed class DeskView : FrameworkElement
             var card = columns[columnIndex];
             var slot = State.Slots[cardIndex] ?? new DeskSlot();
             var accentBrush = new SolidColorBrush(slot.Accent);
-            var hovered = _hoverKey is not null && (_hoverKey.StartsWith($"close:{cardIndex}") || _hoverKey.StartsWith($"app:{cardIndex}") || _hoverKey.StartsWith($"add:{cardIndex}") || _hoverKey == $"card:{cardIndex}");
+            var hovered = _hoverKey is not null && (_hoverKey.StartsWith($"close:{cardIndex}") || _hoverKey.StartsWith($"app:{cardIndex}") || _hoverKey.StartsWith($"cardapps:{cardIndex}") || _hoverKey.StartsWith($"add:{cardIndex}") || _hoverKey == $"card:{cardIndex}");
             dc.DrawRoundedRectangle(ShadowSoftBrush, null, new Rect(card.Left + 2, card.Top + 8, card.Width, card.Height), DeskGeometry.CardRadius + 4, DeskGeometry.CardRadius + 4);
             dc.DrawRoundedRectangle(ShadowBrush, null, new Rect(card.Left + 1, card.Top + 4, card.Width, card.Height), DeskGeometry.CardRadius + 2, DeskGeometry.CardRadius + 2);
             var borderPen = cardIndex == State.SelectedCardIndex ? AccentPen : (hovered ? AccentPen : CardStrokePen);
@@ -752,7 +754,7 @@ public sealed class DeskView : FrameworkElement
         {
             DrawIcon(dc, slot.Icon, tile.Left + 6, tile.Top + 6, 14, accentBrush);
         }
-        var maxTextWidth = Math.Max(10, card.Width - 46 - 88);
+        var maxTextWidth = Math.Max(10, card.Width - 46 - 124);
         DrawCardTitle(dc, slot.Title, card.Left + 46, card.Top + 5, maxTextWidth, index);
         DrawText(dc, slot.Category, card.Left + 46, card.Top + 22, 9.5, SemiBoldTypeface, accentBrush, maxTextWidth);
 
@@ -764,9 +766,11 @@ public sealed class DeskView : FrameworkElement
             var closeCenter = new Point(card.Right - 20, card.Top + 20);
             var addCenter = new Point(card.Right - 52, card.Top + 20);
             var switchCenter = new Point(card.Right - 80, card.Top + 20);
+            var appsCenter = new Point(card.Right - 112, card.Top + 20);
             DrawHeaderControl(dc, closeCenter, WindowAction.Close, index, _hoverKey == $"close:{index}");
             DrawHeaderIconControl(dc, addCenter, IconKind.Add, _hoverKey == $"add:{index}");
             DrawHeaderIconControl(dc, switchCenter, IconKind.Switch, _hoverKey == $"app:{index}");
+            DrawHeaderIconControl(dc, appsCenter, IconKind.List, _hoverKey == $"cardapps:{index}");
         }
     }
 
@@ -1138,8 +1142,10 @@ public sealed class DeskView : FrameworkElement
             {
                 var add = new Rect(card.Right - 64, card.Top + 8, 24, 24);
                 var switchApp = new Rect(card.Right - 92, card.Top + 8, 24, 24);
+                var cardApps = new Rect(card.Right - 124, card.Top + 8, 24, 24);
                 if (add.Contains(point)) return $"add:{cardIndex}";
                 if (switchApp.Contains(point)) return $"app:{cardIndex}";
+                if (cardApps.Contains(point)) return $"cardapps:{cardIndex}";
                 var close = new Rect(card.Right - 32, card.Top + 8, 24, 24);
                 if (close.Contains(point)) return $"close:{cardIndex}";
             }
@@ -1358,6 +1364,7 @@ public sealed class DeskView : FrameworkElement
         else if (key.StartsWith("page:", StringComparison.Ordinal)) PageSelectedRequested?.Invoke(int.Parse(key.Substring("page:".Length), CultureInfo.InvariantCulture));
         else if (key == "topreturn") ReturnDesktopRequested?.Invoke();
         else if (key.StartsWith("app:", StringComparison.Ordinal)) CardSwitchAppRequested?.Invoke(int.Parse(key.Substring("app:".Length), CultureInfo.InvariantCulture));
+        else if (key.StartsWith("cardapps:", StringComparison.Ordinal)) CardAppsRequested?.Invoke(int.Parse(key.Substring("cardapps:".Length), CultureInfo.InvariantCulture));
         else if (key.StartsWith("add:", StringComparison.Ordinal)) CardAddRequested?.Invoke(int.Parse(key.Substring("add:".Length), CultureInfo.InvariantCulture));
         else if (key == "return") ReturnDesktopRequested?.Invoke();
         else if (key == "wallpaper") WallpaperRequested?.Invoke();
@@ -1616,6 +1623,14 @@ public sealed class DeskView : FrameworkElement
                 dc.DrawRoundedRectangle(null, pen, new Rect(13.5, 3.5, 7, 7), 1.8, 1.8);
                 dc.DrawRoundedRectangle(null, pen, new Rect(3.5, 13.5, 7, 7), 1.8, 1.8);
                 dc.DrawRoundedRectangle(null, pen, new Rect(13.5, 13.5, 7, 7), 1.8, 1.8);
+                break;
+            case IconKind.List:
+                dc.DrawLine(pen, new Point(9, 6), new Point(20, 6));
+                dc.DrawLine(pen, new Point(9, 12), new Point(20, 12));
+                dc.DrawLine(pen, new Point(9, 18), new Point(20, 18));
+                dc.DrawEllipse(brush, null, new Point(5, 6), 1.2, 1.2);
+                dc.DrawEllipse(brush, null, new Point(5, 12), 1.2, 1.2);
+                dc.DrawEllipse(brush, null, new Point(5, 18), 1.2, 1.2);
                 break;
             case IconKind.Switch:
                 dc.DrawLine(pen, new Point(4, 8), new Point(19, 8));

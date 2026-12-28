@@ -555,6 +555,7 @@ public sealed class DeskController : IDisposable
         _view.PageSelectedRequested += GoToPage;
         _view.CardSwitchAppRequested += OnCardSwitchApp;
         _view.CardAddRequested += OnCardAddRequested;
+        _view.CardAppsRequested += OnCardAppsRequested;
         _view.MessagesRequested += OpenMessageCenter;
         _view.RecentAppRequested += OpenRecentApp;
         _view.RecentAppDeleteRequested += OnRecentAppDeleteRequested;
@@ -1494,9 +1495,8 @@ public sealed class DeskController : IDisposable
             }
         }
         if (!changed) return (false, false);
+        RemoveEmptyPages();
         MarkCustom();
-        EnsureLayoutSpans();
-        UpdateVisibleLayout(applyVisibility: true);
         if (_selectedCardIndex < 0 || _selectedCardIndex >= _settings.Cards.Count
             || string.IsNullOrWhiteSpace(_settings.Cards[_selectedCardIndex].AppKey))
         {
@@ -1506,8 +1506,84 @@ public sealed class DeskController : IDisposable
             _state.SelectedCardIndex = _selectedCardIndex;
             _settings.CurrentPage = _selectedCardIndex / 3;
         }
+        EnsureLayoutSpans();
+        UpdateVisibleLayout(applyVisibility: true);
         SettingsStore.Save(_settings);
         return (true, needsApply);
+    }
+
+    /// <summary>
+    /// Drop completely empty pages (3-card groups) so a screen created for
+    /// overflow disappears again after its last application is closed/removed.
+    /// Keeps at least page 1 and shifts managed slot indices when a middle page
+    /// is compacted.
+    /// </summary>
+    private bool RemoveEmptyPages()
+    {
+        var changed = false;
+        while (_settings.Cards.Count > 3)
+        {
+            var pageCount = _settings.Cards.Count / 3;
+            var removePage = -1;
+            for (var page = 0; page < pageCount; page++)
+            {
+                var pageBaseSlot = page * 3;
+                var hasApps = false;
+                for (var i = 0; i < 3 && pageBaseSlot + i < _settings.Cards.Count; i++)
+                {
+                    var card = _settings.Cards[pageBaseSlot + i];
+                    if (card.BoundCount() > 0 || !string.IsNullOrWhiteSpace(card.AppKey))
+                    {
+                        hasApps = true;
+                        break;
+                    }
+                }
+                if (!hasApps)
+                {
+                    removePage = page;
+                    break;
+                }
+            }
+            if (removePage < 0) break;
+            var baseSlot = removePage * 3;
+            _settings.Cards.RemoveRange(baseSlot, 3);
+            changed = true;
+            if (_settings.CurrentPage > removePage) _settings.CurrentPage--;
+            else if (_settings.CurrentPage == removePage) _settings.CurrentPage = Math.Max(0, removePage - 1);
+            if (_selectedCardIndex >= baseSlot + 3) _selectedCardIndex -= 3;
+            else if (_selectedCardIndex >= baseSlot) _selectedCardIndex = Math.Max(0, baseSlot - 1);
+            foreach (var managed in _managed)
+            {
+                if (managed.SlotIndex >= baseSlot + 3) managed.SlotIndex -= 3;
+            }
+        }
+        if (!changed) return false;
+        var pageCountNow = Math.Max(1, _settings.Cards.Count / 3);
+        _settings.CurrentPage = Math.Clamp(_settings.CurrentPage, 0, pageCountNow - 1);
+        if (_selectedCardIndex < 0 || _selectedCardIndex >= _settings.Cards.Count
+            || string.IsNullOrWhiteSpace(_settings.Cards[_selectedCardIndex].AppKey))
+        {
+            var pageBase = _settings.CurrentPage * 3;
+            var chosen = -1;
+            for (var i = 0; i < 3 && pageBase + i < _settings.Cards.Count; i++)
+            {
+                if (!string.IsNullOrWhiteSpace(_settings.Cards[pageBase + i].AppKey))
+                {
+                    chosen = pageBase + i;
+                    break;
+                }
+            }
+            if (chosen < 0)
+            {
+                chosen = Enumerable.Range(0, _settings.Cards.Count)
+                    .FirstOrDefault(i => !string.IsNullOrWhiteSpace(_settings.Cards[i].AppKey), 0);
+                _settings.CurrentPage = chosen / 3;
+            }
+            _selectedCardIndex = chosen;
+            _state.SelectedCardIndex = _selectedCardIndex;
+        }
+        AppLog.Write($"PagesTrim: cards={_settings.Cards.Count} page={_settings.CurrentPage} selected={_selectedCardIndex}");
+        return true;
     }
 
     private void RefreshRecentApps()
@@ -2589,6 +2665,37 @@ public sealed class DeskController : IDisposable
         OpenAppPickerForCard(index, adding: false);
     }
 
+    private void OnCardAppsRequested(int index)
+    {
+        if (_modeSwitching || _exiting || index < 0 || index >= _settings.Cards.Count) return;
+        var card = _settings.Cards[index];
+        var bound = (card.BoundApps ?? new List<string>())
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .ToList();
+        if (bound.Count == 0)
+        {
+            SetBottomStatus("这张卡片没有绑定应用", 4000);
+            return;
+        }
+        var current = card.AppKey ?? "";
+        var dialog = new AppPickerWindow(
+            $"卡片应用 · 卡片 {index + 1}",
+            current,
+            Array.Empty<string>(),
+            allowEmpty: false,
+            restrictKeys: bound,
+            subtitle: $"当前卡片绑定 {bound.Count} 个应用，点击切换");
+        _appPicker = dialog;
+        AppLog.Write($"CardAppsOpen: slot={index} current={current} bound=[{string.Join(",", bound)}]");
+        var accepted = dialog.ShowDialog();
+        _appPicker = null;
+        RestoreBackdropOrder();
+        if (accepted != true || string.IsNullOrWhiteSpace(dialog.Result)) return;
+        if (string.Equals(dialog.Result, current, StringComparison.OrdinalIgnoreCase)) return;
+        AppLog.Write($"CardAppsSwitch: slot={index} from={current} to={dialog.Result}");
+        ActivateBoundApp(index, dialog.Result, fromRecent: false);
+    }
+
     private void OnCardAddRequested(int index)
     {
         if (_modeSwitching || _exiting)
@@ -2730,6 +2837,7 @@ public sealed class DeskController : IDisposable
             SetDetailChrome(false);
             _viewMode = "desktop";
         }
+        RemoveEmptyPages();
         MarkCustom();
         SettingsStore.Save(_settings);
         RefreshManagedMetadata();

@@ -48,11 +48,17 @@ public sealed class AppPickerWindow : Window
         if (_searchForVerification is not null) _searchForVerification.Text = query;
     }
 
-    public AppPickerWindow(string title, string currentKey, IReadOnlyCollection<string> usedKeys, bool allowEmpty)
+    public AppPickerWindow(
+        string title,
+        string currentKey,
+        IReadOnlyCollection<string> usedKeys,
+        bool allowEmpty,
+        IReadOnlyCollection<string>? restrictKeys = null,
+        string? subtitle = null)
     {
         Title = title;
         Width = 420;
-        Height = 610;
+        Height = restrictKeys is null ? 610 : Math.Clamp(220 + restrictKeys.Count * 62, 300, 560);
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -63,7 +69,7 @@ public sealed class AppPickerWindow : Window
         Foreground = TextPrimary;
         FontFamily = new FontFamily("Microsoft YaHei UI");
         FontSize = 13;
-        Content = BuildContent(title, currentKey, usedKeys, allowEmpty);
+        Content = BuildContent(title, currentKey, usedKeys, allowEmpty, restrictKeys, subtitle);
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
@@ -74,7 +80,13 @@ public sealed class AppPickerWindow : Window
         };
     }
 
-    private UIElement BuildContent(string title, string currentKey, IReadOnlyCollection<string> usedKeys, bool allowEmpty)
+    private UIElement BuildContent(
+        string title,
+        string currentKey,
+        IReadOnlyCollection<string> usedKeys,
+        bool allowEmpty,
+        IReadOnlyCollection<string>? restrictKeys,
+        string? subtitle)
     {
         var panel = new Border
         {
@@ -100,7 +112,7 @@ public sealed class AppPickerWindow : Window
         });
         header.Children.Add(new TextBlock
         {
-            Text = "选择要放入这张卡片的软件",
+            Text = string.IsNullOrWhiteSpace(subtitle) ? "选择要放入这张卡片的软件" : subtitle,
             FontSize = 11.5,
             Foreground = TextSecondary,
             Margin = new Thickness(0, 6, 0, 0),
@@ -123,7 +135,16 @@ public sealed class AppPickerWindow : Window
         header.Children.Add(search);
         _searchForVerification = search;
 
-        var targets = AppCatalog.GetCardPickerTargets();
+        var targets = restrictKeys is null
+            ? AppCatalog.GetCardPickerTargets()
+            : restrictKeys
+                .Where(key => !string.IsNullOrWhiteSpace(key))
+                .Select(key => AppCatalog.Get(key))
+                .Where(target => target is not null)
+                .Cast<ModeTarget>()
+                .GroupBy(target => target.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.First())
+                .ToArray();
         var currentTarget = AppCatalog.Get(currentKey);
         var currentIdentity = currentTarget is null ? "" : AppCatalog.AppIdentityKey(currentTarget);
         var usedIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -327,7 +348,7 @@ public sealed class AppPickerWindow : Window
         public string Title => Empty ? "设为空闲卡片（不启动应用）" : Target?.Label ?? "";
         public string Subtitle => Empty ? "" : UsedByOther ? "已用于其他卡片" : Visual.Category + (Current ? " · 当前应用" : "");
         public string Marker => Empty ? "设为空闲卡片（不启动应用）" : "";
-        public ImageSource? Icon => Empty || Target is null ? null : AppCatalog.GetInstalledIconSource(Target.Key);
+        public ImageSource? Icon => Empty || Target is null ? null : AppCatalog.GetAppIconSource(Target.Key);
     }
 
     private static Style BuildPickerItemStyle()
@@ -458,4 +479,3 @@ public sealed class AppPickerWindow : Window
         return brush;
     }
 }
-

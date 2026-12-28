@@ -28,6 +28,7 @@ public enum IconKind
     Code,
     Pen,
     Grid,
+    List,
     Switch,
     CloseApp,
     CloseCard,

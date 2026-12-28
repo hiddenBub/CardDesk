@@ -111,6 +111,8 @@
 
 - **R28 应用目录点击加固**：`DeskView.HitKey` 在普通与详情模式中先判断 `GetAppCatalogRect`，再判断工作项/分页，避免任何命中重叠；`OnMouseLeftButtonDown` 的 `catalog` 分支记录 `DeskView: catalog click`。`OpenAppCatalog` 在 `_appCatalogWindow` 存在时先检查 `IsLoaded && IsVisible`，可见则置顶/激活/聚焦并记录 `AppCatalog: activate existing`；否则丢弃失效引用并重建，`Closing`/`Closed` 都仅在仍是当前窗口时清空引用，`Show` 后调用 `Activate` 并记录 `AppCatalog: open apps=N`。`HoverTooltipWindow.OnSourceInitialized` 追加 `WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，确保提示窗不会拦截鼠标。实机日志 `DeskView: catalog click` → `AppCatalog: open apps=124`；悬停提示后点击、点 X 后重新点击均成功。
 
+- **R32 空屏回收与卡片应用列表**：`RemoveDeletedAppFromCards`（工作台删除/卡片头部关闭）和旧 `RemoveCardAt` 在绑定变化后调用 `RemoveEmptyPages`：按 3 卡一页扫描，完全无 `BoundApps/AppKey` 的页整页移除（至少保留第 1 页），同步调整 `CurrentPage`、`_selectedCardIndex` 与后续页 `_managed.SlotIndex`，并写 `PagesTrim` 日志。实机日志 `CardClose: slot=3 app=explorer boundCount=1` → `PagesTrim: cards=3 page=0 selected=2`，第二屏消失。`DeskView` 卡片头部新增列表按钮（`cardapps:N`，位于切换/添加/关闭左侧），`OnCardAppsRequested` 用 `AppPickerWindow` 的 `restrictKeys` 模式只列出该卡 `BoundApps`，显示图标/名称/当前应用标记，点击其他绑定应用调用 `ActivateBoundApp` 切换并写 `CardAppsSwitch`。分页仍由 `CardPlacementPlanner.Plan` 判断当前屏三张卡是否都满 3 个应用；C3 单独满不会新建第二屏。
+
 ## 5. 分屏、聚焦、详情、分页状态
 
 - `desktop`：三/两/单列由 `Layout`、有效非空卡和 span 决定；`ApplyViewVisibility` 只展示可见卡，其余视图隐藏。

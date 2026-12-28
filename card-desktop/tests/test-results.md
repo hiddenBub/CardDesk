@@ -4,6 +4,19 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R32：空屏自动回收与卡片应用列表
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `7CB02D67946E4BDCE0C688D30BDCEF5BD18801701E92A5309B551B1BF328B914`。规则测试 `45 passed, 0 failed`。验证时用户状态：C1=`dsh/CardDesk/VS Code` 当前 CardDesk，C2=`edge/clash/terminal` 当前 edge，C3=`微信/此电脑/画图` 当前微信，cards=3、page=0；随后用户继续操作（例如 C1 绑定变为 `dsh/VS Code/code` 当前 code），本轮未覆盖用户实时配置。CardDesk/EdgeGlide Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 第二屏空页自动回收 | PASS | 实机日志 `CardClose: slot=3 app=explorer boundCount=1` → `PagesTrim: cards=3 page=0 selected=2` → `RecentDelete: completed ... activeSwitchNeeded=False`；C4 explorer 关闭后 6 卡变 3 卡、page 0，屏幕二消失。`RemoveEmptyPages` 同时调整 `_selectedCardIndex` 与后续页 `_managed.SlotIndex`。 |
+| 卡片绑定应用列表 | PASS | 卡片头部新增列表按钮；日志 `CardAppsOpen: slot=0 current=dsh bound=[dsh,carddesk.exe,microsoft.visualstudiocode]`；弹窗通过 `AppPickerWindow` 的 `restrictKeys` 模式只列该卡绑定应用，显示图标/名称/当前标记。 |
+| 列表内切换应用 | PASS | 日志 `CardAppsSwitch: slot=0 from=dsh to=C:\Users\wangwei\AppData\Local\Programs\CardDesk\CardDesk.exe`；C1 当前应用切换为 CardDesk，卡片其余绑定保留。 |
+| 分页规则核对 | PASS | `CardPlacementPlanner.Plan` 需当前页三张卡均满 3 个应用才 `next-screen-new-page`；若仅 C3 满而 C1/C2 有空位会进入 `first-available-card`，不是只看 C3。第一阶段探针测试中 C1/C2/C3 都满 3 个时第 4 个画图才触发新页。 |
+
+边界：`RemoveEmptyPages` 只移除完全空的 3 卡页并至少保留第 1 页；有任意绑定/`AppKey` 的页保留。卡片列表弹窗仅展示该卡 `BoundApps`；选择当前应用不切换，选择其他绑定应用才调用 `ActivateBoundApp`。本轮保留用户当前配置，没有恢复旧备份。
+
 ## 2026-12-27 R31：第一批 20 应用动态审计与卡片规则验证
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `D5419795DC36585678E3E3780B6343DE155292CB19E00EBC80FA6C1AF7C38BCF`。规则测试 `45 passed, 0 failed`。测试后停止 CardDesk、恢复基线设置并重启：3 卡、C1=`dsh/CardDesk/VS Code`、C2=`edge/clash/explorer`、C3=`WeChat`，settings SHA256 前缀 `A40BE4F84A8B5C84` 与备份一致；CardDesk/EdgeGlide Responding。

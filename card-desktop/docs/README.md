@@ -13,6 +13,7 @@
 > R29 应用接管检查：新增 `--command "adoptcheck:<AppId|应用名|静态key>"` 和 `tests/carddesk-adopt-check.ps1`；通过正常落卡路径启动/派发应用并等待最多 20 秒，日志输出 `AdoptCheck: ADOPTED/NOT_ADOPTED/NOT_FOUND/...` 以及槽位、HWND、类名、PID、`customChrome`、裁剪参数、resolver 分数和候选窗口。当前适配为“通用身份+窗口特征规则优先、少量专项例外”，详见 [01 §7](./01-architecture-and-state.md)。
 > R30 全量适配审计（进行中）：新增 `--command adoptaudit:static`，生成全部 124 个安装应用的静态清单（75 EXE / 35 UWP / 14 Shell，报告 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`）。动态逐应用启动/接管审计尚未执行，因此撤回“通用规则已验证/正确”的结论；当前只能确认实现结构是通用规则优先，是否真正通用必须等逐应用实测后判定。
 > R31 第一批 20 应用动态审计：17 ADOPTED / 3 NOT_ADOPTED（截图工具、步骤记录器、任务管理器）；固定归属、每卡 3 应用、第 4 个跨页新建、单/多应用卡关闭均实测通过；修复 `adoptcheck` 把切换前旧窗口误判为新应用的问题。详见 [adopt-audit-batch1.md](../tests/adopt-audit-batch1.md) 与 [01 §8](./01-architecture-and-state.md)。
+> R32 空屏回收与卡片应用列表：三卡组完全无绑定时自动移除空页（第二屏在最后一个应用关闭/移除后消失），同步修正页码、选中卡和托管槽位；分页规划仍要求当前屏三张卡各满 3 个应用，不是只看 C3。卡片头部新增“列表”按钮，打开仅列出该卡绑定应用的弹窗（真实图标/名称/当前标记，点击切换）。
 
 ## 一句话结论
 
@@ -77,6 +78,7 @@
 | 应用接管检查（R29） | 已实现 `[已实机验证]` | `--command "adoptcheck:AppId/应用名/静态key"` + `tests/carddesk-adopt-check.ps1`；`adoptcheck:notepad`、已安装 AppId、已绑定应用复检、`NOT_FOUND` 均实测；`ADOPTED` 输出 slot/hwnd/class/pid/process/title/`customChrome`/裁剪/`fitClient`/`originalStyle`/`resolverScore`/耗时；检查走正常 `PlaceNewApp`，可能把应用加入卡片/新页，检查后按需移除 |
 | 全量应用适配审计（R30，进行中） | 部分完成 `[待动态验证]` | 静态清单 124 个安装应用：75 EXE / 35 UWP / 14 Shell；`adoptaudit:static` 不启动应用，报告写入 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`。逐应用启动/接管验证尚未执行；动态审计需受控运行并跳过或确认系统管理工具、UAC、登录/首次运行类条目 |
 | 第一批 20 应用动态审计（R31） | 部分完成 `[已实机验证]` | 17/20 ADOPTED，3 NOT_ADOPTED（截图工具/步骤记录器/任务管理器）；经典 Win32 与 UWP ApplicationFrameWindow 通用路径重复验证；固定归属、每卡 3 应用、跨页新建、单/多应用关闭规则通过；详细表见 `tests/adopt-audit-batch1.md` |
+| 空屏回收与卡片应用列表（R32） | 已实现 `[已实机验证]` | 完全空的三卡页自动移除（日志 `PagesTrim: cards=3 page=0 selected=2`）；卡片头部列表按钮弹出该卡绑定应用（日志 `CardAppsOpen` / `CardAppsSwitch`），实机在 C1 查看 3 个应用并切换到 CardDesk；分页规则仍检查当前屏三张卡容量 |
 | 卡片头部“关闭”按钮（R26） | 已实现 `[已实机验证]` | 单应用卡：关闭该应用全部实例→移除绑定→空卡收起；多应用卡：只关闭当前顶部应用→移除其绑定→保留卡片并切到剩余绑定应用；与工作台删除共用 8 秒宽限/托盘隐藏强制收尾；`--command closecard` 仍是旧 legacy 路径 |
 | 通用“关闭单个应用”入口（`closeapp`） | **未完整闭环** `[缺陷]` | 仍只向当前选中卡活动窗口发异步请求；生产删除入口已有事务，但其他打开的关闭路径未统一 |
 | 关闭整张卡 | **未闭环** `[缺陷]` | 立即移除跟踪和绑定，不等应用真正退出；后台枚举只覆盖一类隐藏状态 |

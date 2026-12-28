@@ -85,6 +85,7 @@
 - **R29 应用接管检查后**，安装版与 `dist` SHA256 均为 `C96A1E420E069B2DC75F5D8F48F5ED3E3804F5CD06C10D3278BFBE38A51F82C5`；新增 `adoptcheck` 命令与 `tests/carddesk-adopt-check.ps1`，实测 Notepad 静态 key、已安装 AppId、已绑定应用复检和 `NOT_FOUND`，规则测试 45 项通过。
 - **R30 全量静态审计后**，安装版与 `dist` SHA256 均为 `E1199BC16499FA3EDC37F72665398560F5E56348C2E3D19FC9B29A0CB7FAAD12`；新增 `adoptaudit:static`，本机 124 个安装应用静态清单为 75 EXE / 35 UWP / 14 Shell，报告 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`；动态逐应用启动审计尚未执行，规则测试 45 项通过。
 - **R31 第一批 20 应用动态审计后**，安装版与 `dist` SHA256 均为 `D5419795DC36585678E3E3780B6343DE155292CB19E00EBC80FA6C1AF7C38BCF`；17/20 ADOPTED，3 NOT_ADOPTED（截图工具/步骤记录器/任务管理器）；固定归属/每卡 3 应用/跨页/关闭规则通过；`adoptcheck` 旧窗口误判已修复；详见 [adopt-audit-batch1.md](../tests/adopt-audit-batch1.md)，规则测试 45 项通过。
-- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R31 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
+- **R32 空屏回收与卡片应用列表后**，安装版与 `dist` SHA256 均为 `7CB02D67946E4BDCE0C688D30BDCEF5BD18801701E92A5309B551B1BF328B914`；实机日志 `PagesTrim: cards=3 page=0 selected=2` 与 `CardAppsOpen` / `CardAppsSwitch` 验证空页回收和卡片绑定应用列表；规则测试 45 项通过。
+- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。
