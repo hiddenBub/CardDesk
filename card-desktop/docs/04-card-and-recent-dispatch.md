@@ -90,10 +90,11 @@
 - **何时显示叉号**：仅 `_recentEditMode==true` 且该项不是 `IsClosing` 时绘制右上角叉号；命中区在图标本体之前判定，点击触发 `RecentAppDeleteRequested(key)`。样式/像素对比见测试记录。
 - **退出/保持**：点击任何空白/卡片区域、再次点击某个最近图标本体（只退出，不切换）、`recenteditexit` 命令、或所有最近项消失时退出；点击 `×` 后弹确认窗，取消/关闭失败保持编辑态以便重试；成功删除后若还有其他最近应用按钮则保持晃动以便连续删除，全部删空自动退出。退出时停止两枚计时器、清相位、隐藏 tooltip、恢复直立无叉号。点击应用目录或其它功能按钮先退出编辑态，再继续其原动作（应用目录始终不晃）。
 - **防冲突**：普通最近点击从原来的鼠标按下触发改为按下计时、抬起仍命中才触发 `RecentAppRequested`；长按触发编辑态后抬起不再切换；编辑态中点击最近图标本体只退出不激活；删除事务期间 `IsClosing` 的项不显示叉号，`OnTick` 刷新时若没有最近项会自动退出编辑态。
-- `OnRecentAppDeleteRequested` 异步弹出 `RecentAppDeleteDialog`，显示名称/实例数量，提醒会关闭全部实例、卡片归属不变、保存取消或拒绝退出会保留；取消只写日志不发送关闭请求。`--command removerecent:<key>` 为直接验证入口（跳过确认）；`removeconfirm:<key>` 打开真实确认窗，`recentdeleteyes` / `recentdeletecancel` 用于自动化确认/取消。测试命令属于本地诊断，不改变普通点击的确认行为。
+- `OnRecentAppDeleteRequested` 异步弹出 `RecentAppDeleteDialog`，显示名称/实例数量，提醒会关闭全部实例、成功退出后同时移除卡片绑定并收起空卡；可见保存确认/拒绝退出会保留，仅隐藏/最小化到托盘会在宽限后强制结束进程。取消只写日志不发送关闭请求。`--command removerecent:<key>` 为直接验证入口（跳过确认）；`removeconfirm:<key>` 打开真实确认窗，`recentdeleteyes` / `recentdeletecancel` 用于自动化确认/取消。测试命令属于本地诊断，不改变普通点击的确认行为。
 - 确认后 `RemoveRecentAppCloseAllAsync`：对 `GetAppInstanceHandles` 枚举的全部真实实例各发一次 `WM_CLOSE`，每180ms重新枚举，最长8秒。期间最近项 `IsClosing`，会修改调度/卡片的入口暂时拒绝以保证一致性；不阻塞 UI/dispatcher。
-- 全部目标 HWND 退出后清理已销毁句柄快照/最近历史、刷新并 `RecentDelete: completed`；**不从卡片删除 `BoundApps/AppKey`**。如果仅隐藏到托盘或拒绝退出，窗口仍在则超时失败 `RecentDelete: failed reason=timeout-remaining=N`，条目恢复可操作，不强制结束。用户可重试。
-- 正常关闭/崩溃/外部结束后，`RefreshRecentApps` 无运行实例即移除；刷新在每 Tick 末尾，因此自动消失最迟一个 Tick。保留的绑定由 `BuildSlots` 显示“未运行”卡占位，可点击重开。
+- **R25 强制收尾**：8 秒宽限后若剩余目标窗口全部隐藏/最小化（托盘驻留），`TryForceCloseTrayHiddenApp` 结束剩余窗口所属 PID 的进程树，并额外匹配目标 `ResolveExecutableHint` 可执行路径的启动器进程（BaiduNetdisk.exe 与 BaiduNetdiskUnite.exe 都结束，防止启动器重新拉起）；可见的保存确认/拒绝退出不强制，仍超时失败。共享系统进程（explorer/ApplicationFrameHost 等）跳过。
+- **R25 卡片清理**：全部实例确认退出后 `RemoveDeletedAppFromCards(key)` 从所有卡片 `BoundApps` 移除该应用；若 `AppKey` 是它，则选剩余绑定应用为顶部（`activeSwitchNeeded=True`）或清空（空卡由可见卡计算隐藏）。日志 `cardBindingsUpdated=True activeSwitchNeeded=...`。普通关闭（非最近删除）仍保留绑定并显示等待/未运行占位。
+- 正常关闭/崩溃/外部结束后，`RefreshRecentApps` 无运行实例即移除；刷新在每 Tick 末尾，因此自动消失最迟一个 Tick。普通关闭保留的绑定由 `BuildSlots` 显示“未运行”卡占位，可点击重开；显式最近删除成功后不再保留该绑定。
 
 ### 4.2 仍存在的通用调度接缝
 
@@ -103,6 +104,8 @@
 - **R22 身份修复**：`AppCatalog.BuildPatterns` 不再把 `Microsoft.VisualStudioCode` 这类点分 shell 身份当文件名去扩展名（此前误生成通配模式 `microsoft`，把隐藏的 Microsoft Defender 窗口计为 VS Code 实例，导致真实 VS Code 关闭后最近项仍显示并反复 8 秒超时）。仅剥离已知快捷方式/文件扩展名，保留完整 shell 身份；`Microsoft.VisualStudioCode` 的目标匹配不再命中 Defender。`git-bash.exe` 启动器的目标模式追加真实窗口进程 `mintty`。
 - **R22 等待卡片按钮**：绑定了应用但当前没有托管 HWND（启动中/失败/刚关闭）的卡片，也用 `Slot.AppKey` 非空判定显示并响应卡片头部切换、添加、关闭按钮；`OnWindowControl` 的关闭路径不再要求 `_managed` 非空，因此等待卡片可通过 `×` 移除。空槽（无任何绑定）仍只显示添加/选择入口。
 - **R24 打开入口统一**：应用目录回调不再直接调用 `InstalledAppService.Launch(app)`，改为 `OpenFromAppCatalog(app)` → `AppCatalog.AddInstalledTarget(app)` → `PlaceNewApp(app.AppId, fromButton:false, sourceSlot:-1, highlightedForPlacement:_selectedCardIndex, origin:"catalog")`，因此应用目录与最近应用 dock 共用同一容量/归属/分页/满载拒绝规则；卡片头部添加/切换选择器仍用 `fromButton:true` 的按钮上下文。`Microsoft.Windows.Computer`（此电脑）没有快捷方式可执行路径，R24 为其补 `explorer.exe` 身份提示，解决英文窗口标题 `This PC` 与中文 App 名 `此电脑` 不匹配导致 15 秒匹配失败、窗口悬浮在卡片外的问题。实机验证 `catalogapp:Microsoft.Windows.Computer` 日志 `PlaceApp origin=catalog -> slot=2` 后 `Attach ... CabinetWClass custom=True`；`IDENT-05` 覆盖。
+- **R25 启动器/欢迎窗替换主窗口**：`AdoptPendingTargets` 不再只处理空槽；当某槽的托管窗口已隐藏/最小化（且不是 `_viewHidden`/`_backgroundMinimized` 的视图/后台状态），且存在同一目标、另一进程名的可见候选时，`Detach` 旧窗口并从 `_managed` 移除，`Attach` 新主窗口并写 `AdoptReplacement: slot=... old=... new=...`。百度网盘先由 `BaiduNetdisk.exe` 显示 `DuiHostWnd`“欢迎使用百度网盘”启动窗，随后由 `BaiduNetdiskUnite.exe` 创建 `Chrome_WidgetWin_1` 真正主界面；旧逻辑因槽内已有隐藏欢迎窗而不接管主界面，导致主窗口悬浮成原生页面。实机日志 `Attach hwnd=0x560606 class=Chrome_WidgetWin_1 custom=True`、`AdoptReplacement: slot=2 ... old=0x6602AA(BaiduNetdisk) new=0x560606(BaiduNetdiskUnite)`；主窗口按 Chrome 自绘壳裁剪 42 DIP 并显示 CardDesk 头部。
+- **R25 防误判 F11/选中回退**：`PositionManaged` 只在窗口实际覆盖显示器时才认定原生全屏并发送 F11；普通几何瞬态只触发重试定位。`UpdateSelectedCardFromForeground` 在 `_modeSwitching`/最近删除期间不抢占 `_selectedCardIndex`，避免慢启动应用（豆包约 2.2 秒出现窗口）刚接管就被旧前台 Edge 改回选中卡。实机豆包新启动日志 `ApplyConfig: activated slot=2 app=doubao.chatapp`，无 `Native fullscreen detected`。
 
 ## 5. 分屏、聚焦、详情、分页状态
 

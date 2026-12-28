@@ -30,6 +30,7 @@
 - **R22 及之前**：`IsNativeFramedWindow` 最后用 `hasCaption = (style & WS_CAPTION)==WS_CAPTION` 把典型 WPF/WinForms/经典 Win32/固定对话框都归为原生；`DeskView.DrawCards` 对 `NativeChrome=true` 不画 CardDesk 卡头，所以只剩原生 caption。这是设计上的白名单选择，不是个别漏判。
 - **R23 已修复普通经典窗口**：带 `WS_CAPTION` 的经典 Win32/WPF/WinForms/固定对话框全部走 `CustomChrome=true`，清除 caption/边框样式并加 `WS_POPUP`，由 CardDesk 绘制标题/切换/添加/关闭。实机验证了 `CabinetWClass`（控制面板/此电脑）与 `Notepad`。
 - **R24 已修复 UWP 宿主**：`ApplicationFrameWindow` 不再列为原生例外，也走 `CustomChrome=true` 并去掉 caption。UWP Calculator/Settings 在 `CoreWindow` 内自己绘制标题行（`ApplicationFrameTitleBarWindow` 只是输入子窗，隐藏它或剥样式不会去掉画面按钮）。`MeasureApplicationFrameTitlebarDip` 以 `ApplicationFrameInputSinkWindow.Top - frame.Top` 实测标题行高度（Calculator 32.67 DIP @150% DPI），`CropTitlebarDip` 取代固定 42 用于该窗口的 `target.Top` 位移和窗口 region 顶部裁剪；截图确认 CardDesk 头部下方直接是 Scientific 工具条，原生最小化/最大化/关闭不再出现。
+- **R25 启动器/欢迎窗替换主窗口**：百度网盘先由 `BaiduNetdisk.exe` 创建 `DuiHostWnd`“欢迎使用百度网盘”启动窗，随后由 `BaiduNetdiskUnite.exe` 创建 `Chrome_WidgetWin_1` 主界面。`AdoptPendingTargets` 在槽内托管窗隐藏/最小化且出现另一进程可见候选时，`AdoptReplacement` 用主窗口替换旧窗口；主界面按 Chrome 自绘壳 `CropTitlebar=true` 裁掉 42 DIP 顶条并由 CardDesk 头部承载。实机日志 `Attach ... Chrome_WidgetWin_1 custom=True`、`AdoptReplacement ... old=... (BaiduNetdisk) new=... (BaiduNetdiskUnite)`，截图确认不再悬浮原生主窗口。
 - **经典外框与自绘窗口的几何区别**：Chromium/Qt/Console/mintty 等原本就是自绘顶条，`FitClientToTarget=true` 继续用 `CompensateClientInsets`；Chromium/Qt/Console 还按 42 DIP 顶条裁剪。UWP 也使用 `FitClientToTarget=true`（去 caption 后 client origin 对齐窗口顶）并按实测 `CropTitlebarDip` 裁剪自绘标题行。经典 Win32/WPF/WinForms 的 caption 是真实非客户区，去掉后不需要裁剪；`FitClientToTarget=false` 不把客户区顶到 body 顶端，避免 Notepad 的 Win32 菜单栏/状态栏被拉到 CardDesk 头部下面遮住按钮。对应位置/区域检查与圆角遮罩对经典外框改用外层 `GetWindowRect`。
 - **鼠标守护已收紧**：`ShouldBlockManagedMouse` 对 `CustomChrome=true` 直接返回 false；只有仍保留原生 caption 的 `NativeChromeClasses`（现仅 Windows Terminal）才按旧坐标拦最大化按钮/双击。否则经典/自绘/UWP 窗口顶部内容的点击会被误拦。
 - **仍然露原生栏的显式例外**：仅 `CASCADIA_HOSTING_WINDOW_CLASS`（Windows Terminal）继续保留原生栏；UWP `ApplicationFrameWindow` 已在 R24 统一。Windows Terminal 的标签/标题由其客户端绘制，本轮不强行剥框，需未来做宿主内嵌或明确不支持策略。
@@ -65,6 +66,7 @@
 | Windows Terminal (`CASCADIA_HOSTING_WINDOW_CLASS`) | **仍是原生栏例外（唯一一个）** | 若目标统一 CardDesk 顶部栏，必须单独做宿主内嵌/终端控件或声明例外；未在 R24 强行改 |
 | UWP `ApplicationFrameWindow`（Calculator/Settings 等） | **R24 已统一为 CardDesk 自定义头部**：去除原生 caption；按实测 `CropTitlebarDip` 裁掉应用自绘标题行（Calculator 32.67 DIP @150% DPI）；走 `CustomChrome=true` 后 `NativeChrome=false` 正常画卡头 | 实机截图验证 Calculator；其他 UWP 应用（Settings 等）标题行高度应由同一实测逻辑适配，仍建议补各应用截图矩阵；已实测 CardDesk 退出后恢复原样式/位置 |
 | 普通 WPF/WinForms/经典 Win32（Notepad、CabinetWClass 等） | **R23 已统一为 CardDesk 自定义头部**：真实 caption 被剥掉，不裁剪 42 DIP；`FitClientToTarget=false` 保留菜单/状态栏；鼠标守护不拦自定义窗口 | 实机截图验证 Control Panel（CabinetWClass）与 Notepad（Notepad 类）；WPF/WinForms 由 `CHROME-01` 分类测试覆盖，更多应用类型仍建议补截图回归 |
+| 百度网盘（`BaiduNetdisk.exe` → `BaiduNetdiskUnite.exe`） | **R25 已实机验证**：启动窗 `DuiHostWnd` 被隐藏后由主进程 `Chrome_WidgetWin_1` 替换接管，主界面裁剪 42 DIP 并显示 CardDesk 头部 | 启动/欢迎窗本身也是自绘 `DuiHostWnd`；接管替换前有短暂启动画面，主界面显示后由 AdoptReplacement 替换；删除时目标启动器进程也纳入强制收尾 |
 | 无边框 Tauri/自定义壳 | 仍归 custom；`CropTitlebar=false` | 需实际截图验证顶部内容/圆角；不要假定都有 42 DIP 顶条 |
 
 ### 建议 `[建议]`

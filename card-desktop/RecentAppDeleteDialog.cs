@@ -63,14 +63,14 @@ public sealed class RecentAppDeleteDialog : Window
         });
         body.Children.Add(new TextBlock
         {
-            Text = $"将关闭该应用的 {Math.Max(1, instanceCount)} 个运行实例。全部退出后会同时从最近应用移除；卡片归属不变。",
+            Text = $"将关闭该应用的 {Math.Max(1, instanceCount)} 个运行实例。全部退出后会同时从最近应用移除，并移除卡片中的该应用绑定；空出的卡片会自动收起。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush(198, 213, 225),
             LineHeight = 21,
         });
         body.Children.Add(new TextBlock
         {
-            Text = "若应用弹出保存确认或拒绝退出，它会保留在最近应用中，不会强制结束进程。",
+            Text = "若应用弹出保存确认或保持窗口可见地拒绝退出，它会保留在最近应用和卡片中；若应用只是隐藏/最小化到托盘，CardDesk 会在宽限后结束该应用进程。",
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush(143, 162, 177),
             FontSize = 12,

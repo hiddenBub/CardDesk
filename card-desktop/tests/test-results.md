@@ -4,6 +4,23 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R25：百度网盘主窗口替换、豆包删除收尾与卡片清理
+
+部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `9E58269618F66AEA6F3C8F19661CA9E60BBAB6F297C23CC752D34B9A97425C5B`。最终规则测试 `45 passed, 0 failed`。测试结束后恢复干净配置（settings SHA256 前缀 `1ECFDE150B4F4BF9`，`dsh | edge | 空卡`），关闭测试用豆包/百度网盘进程，CardDesk/EdgeGlide Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 百度网盘主界面悬浮（根因） | PASS | 用户从目录打开百度网盘后，日志先 `Attach hwnd=0xC10D24 class=DuiHostWnd custom=True style=0x96090000->0x96000000`（`欢迎使用百度网盘` 启动窗）；随后出现真正的可见主窗口 `0x7C0B98`（PID 12228，`BaiduNetdiskUnite.exe`，类 `Chrome_WidgetWin_1`，标题 `百度网盘`），但 `AdoptPendingTargets` 因槽内已有托管欢迎窗而跳过，主窗口保持未接管、悬浮覆盖卡片。 |
+| 百度网盘 AdoptReplacement | PASS | 最终构建从目录新启动日志：`PlaceApp ... origin=catalog -> slot=2`、`Attach hwnd=0x6602AA class=DuiHostWnd custom=True`，随后 `Attach hwnd=0x560606 class=Chrome_WidgetWin_1 custom=True style=0x14C70000->0x96000000`、`AdoptReplacement: slot=2 ... old=0x6602AA(BaiduNetdisk) new=0x560606(BaiduNetdiskUnite)`。同流程截图 `carddesk-r25-baidu-fresh.png`（前一次同代码验证）确认右卡显示百度网盘主界面（文件/传输/同步/工具与文件列表），顶部只有 CardDesk `百度网盘 / 百度网盘` 头部与切换/添加/关闭按钮，不再有悬浮原生页面。 |
+| 豆包首次打开误判 F11/选中回退（根因） | PASS | 用户测试日志：豆包从目录 `PlaceApp -> slot=2`、`Attach hwnd=0x2302F6 class=Chrome_WidgetWin_1 custom=True` 后约 0.1s 出现 `Native fullscreen detected -> F11 exit requested hwnd=0x2302F6`，随后 `ApplyConfig: activated slot=1 app=edge`。原因是 `PositionManaged` 把任意 >3px 几何偏差都当全屏并发送 F11；同时 `_selectionOverrideUntilUtc` 2 秒过期后，`UpdateSelectedCardFromForeground` 在 ApplyConfig 等待豆包启动（约 2.2s）期间把选中卡改回旧前台 Edge。 |
+| 豆包新启动回归 | PASS | 修复：仅当窗口外矩形实际覆盖 `backdropRect` 全屏时才 F11；`UpdateSelectedCardFromForeground` 在 `_modeSwitching`/最近删除期间不改选中。最终新启动日志 `PlaceApp key=doubao.chatapp origin=catalog -> slot=2`、`Attach hwnd=0x1404C4 class=Chrome_WidgetWin_1 custom=True style=0x16CF0000->0x96000000`、`ApplyConfig: activated slot=2 app=doubao.chatapp hwnd=0x1404C4`，没有 `Native fullscreen detected`；截图 `carddesk-r25-doubao-open.png` 确认右卡 CardDesk 头部 `豆包 / 豆包` + 聊天界面完整，最近应用显示 `豆包[Doubao.ChatApp]x1`。 |
+| 豆包删除超时/卡片残留（根因） | PASS | 用户测试：长按删除豆包，`request-close hwnd=0x2302F6 posted=True` 后 8 秒 `RecentDelete: failed reason=timeout-remaining=1`，最近项仍在；豆包主窗被 Electron 收到 WM_CLOSE 后设为隐藏（`vis=False, iconic=False, style=0x86000000`）但进程树继续运行，旧逻辑只等待退出并在成功前不删卡片绑定；`RecentDelete` 旧实现也从不移除卡片 `BoundApps`，所以程序窗口消失但卡片仍为“已最小化”占位。 |
+| 豆包托盘隐藏强制收尾 | PASS | 最终删除日志：`RecentDelete: request-close ... hwnd=0x1404C4 posted=True`；8 秒后 `RecentDelete: force-kill pid=12496 name=Doubao tree=true`（其子 PID 已随树退出，日志中“not running”为已退出子进程）→ `RecentDelete: grace timeout; app only hid/minimized, force-closing` → `RecentDelete: completed ... cardBindingsUpdated=True activeSwitchNeeded=False`。删除后 14 秒 `DoubaoProcCount=0`；截图 `carddesk-r25-after-doubao-delete.png` 只剩 DSH/Edge 两张卡（空出的 C3 收起），底部状态“豆包的全部实例已关闭，已从最近应用移除”，最近 dock 无豆包。 |
+| 百度网盘删除与启动器防复活 | PASS | 第一次只杀主窗 PID 后 `BaiduNetdisk.exe` 启动器又拉起新 `BaiduNetdiskUnite`（旧问题复现）；最终 `TryForceCloseTrayHiddenApp` 额外纳入目标可执行路径对应进程。日志：`request-close` 两个窗口；8 秒后 `force-kill pid=16812 name=BaiduNetdiskUnite tree=true`、`force-kill pid=29544 name=BaiduNetdisk tree=true`、`completed ... cardBindingsUpdated=True activeSwitchNeeded=False`；14 秒后 `BaiduProcessCount=0`，C3 active/bound 为空，无复活。 |
+| 保护与回归 | PASS | 强制收尾只针对全部剩余窗口隐藏/最小化的托盘驻留；可见保存确认/拒绝退出仍走超时失败并保留最近项/卡片；`explorer`、`ApplicationFrameHost` 等共享系统进程跳过。最终构建 0 警告 0 错误、规则测试 45/45；安装版/dist hash 相同；最终配置恢复 `dsh | edge | 空卡`，无测试应用残留。 |
+
+边界：空卡收起与豆包/百度网盘单应用卡删除已实机验证；卡片仍有其他绑定应用时“移除当前绑定并切换剩余顶部应用”的路径已实现但未单独实机覆盖。Windows Terminal 原生例外与通用 `closeapp/closecard` 的其余旧缺口不在本轮范围。
+
 ## 2026-12-27 R24：应用目录落卡与 UWP Calculator 自定义头部
 
 部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `BEBC2E496903EE94CDDB82A0813F28FB3C6761B44904DAB978A1FC0757D26A10`。最终规则测试 `45 passed, 0 failed`（R23 44 项 + `IDENT-05`；`CHROME-02` 已更新为 UWP 走 custom、仅 Windows Terminal 原生）。测试结束后正常退出 CardDesk，关闭测试用 Calculator / This PC 窗口，恢复测试前用户设置（备份 SHA256 前缀 `1ECFDE150B4F4BF9`，`dsh | edge | 空卡`），重新启动最终构建；CardDesk/EdgeGlide 均 Responding，无 CalculatorApp 测试进程残留。

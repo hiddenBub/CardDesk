@@ -79,8 +79,8 @@
 审计时：
 
 - Git 干净：`main == origin/main == cff1c6c`，源码目录 102 文件已上传。
-- **初始审计时**，`dist/CardDesk.dll` 与安装 DLL hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`，因此当时安装版落后于源码。**R24 最终重新发布后**，安装版与 `dist` SHA256 均为 `BEBC2E496903EE94CDDB82A0813F28FB3C6761B44904DAB978A1FC0757D26A10`，已包含应用目录走落卡规则、This PC Explorer 身份提示、UWP ApplicationFrameWindow 实测标题行裁剪及此前全部修复。
-- 然而“已部署同一构建”不等于“全部行为已验收”：R20–R24 验证了最近应用删除/关闭确认/自动摘除、长按2秒编辑态、随机独立相位、VS Code 身份修复、Git Bash/mintty 接管、经典 Win32/Notepad/CabinetWClass 自定义卡片头部及恢复、UWP Calculator 裁剪头部及恢复、应用目录落卡，规则测试扩至 45 项；Windows Terminal 原生例外、全类应用的隐藏恢复像素级矩阵、崩溃恢复矩阵仍未完成。离屏停放/Console等仍应按 `[未验收]` 风险跟踪。
-- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R24 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
+- **初始审计时**，`dist/CardDesk.dll` 与安装 DLL hash相同，时间 `2026-12-27 03:39:08`；`WindowManager.cs` 修改 `04:26:47`、`DeskController.cs` 修改 `04:27:04`，因此当时安装版落后于源码。**R25 最终重新发布后**，安装版与 `dist` SHA256 均为 `9E58269618F66AEA6F3C8F19661CA9E60BBAB6F297C23CC752D34B9A97425C5B`，已包含应用落卡、启动器/欢迎窗替换主窗口、最近删除强制收尾及卡片清理，以及此前全部修复。
+- 然而“已部署同一构建”不等于“全部行为已验收”：R20–R25 验证了最近应用删除/关闭确认/自动摘除、长按2秒编辑态、随机独立相位、VS Code 身份修复、Git Bash/mintty 接管、经典 Win32/Notepad/CabinetWClass 自定义卡片头部及恢复、UWP Calculator 裁剪头部及恢复、应用目录落卡、百度网盘主窗口替换、豆包删除后卡片收起，规则测试 45 项通过；Windows Terminal 原生例外、全类应用的隐藏恢复像素级矩阵、崩溃恢复矩阵仍未完成。离屏停放/Console等仍应按 `[未验收]` 风险跟踪。
+- 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R25 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

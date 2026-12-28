@@ -349,17 +349,34 @@ public sealed class DeskController : IDisposable
                 || Math.Abs(actual.Right - target.Right) > 3
                 || Math.Abs(actual.Bottom - target.Bottom) > 3))
         {
-            var now = DateTime.UtcNow;
-            var lastAttempt = _fullscreenExitLastAttempt.TryGetValue(managed.Handle, out var last) ? last : DateTime.MinValue;
-            if ((!_fullscreenExitAttempts.TryGetValue(managed.Handle, out var attempts) || attempts < 2)
-                && (now - lastAttempt).TotalMilliseconds > 1500)
+            // Only a window that actually covers the monitor is a native
+            // fullscreen takeover. A small/transient geometry mismatch (Electron
+            // client insets, initial resize, DWM rounding) must be corrected by
+            // repositioning, never by sending F11 which toggles the app's own
+            // fullscreen mode and can hide/minimize it.
+            Native.GetWindowRect(managed.Handle, out var windowRect);
+            var coversMonitor = windowRect.Left <= backdropRect.Left + 4
+                && windowRect.Top <= backdropRect.Top + 4
+                && windowRect.Right >= backdropRect.Right - 4
+                && windowRect.Bottom >= backdropRect.Bottom - 4;
+            if (!coversMonitor)
             {
-                _fullscreenExitAttempts[managed.Handle] = attempts + 1;
-                _fullscreenExitLastAttempt[managed.Handle] = now;
-                Native.PostMessage(managed.Handle, 0x0100, (IntPtr)0x7A, IntPtr.Zero);
-                Native.PostMessage(managed.Handle, 0x0101, (IntPtr)0x7A, IntPtr.Zero);
-                AppLog.Write($"Native fullscreen detected -> F11 exit requested hwnd=0x{managed.Handle.ToInt64():X}");
                 EnsureRepositionRetryTimer();
+            }
+            else
+            {
+                var now = DateTime.UtcNow;
+                var lastAttempt = _fullscreenExitLastAttempt.TryGetValue(managed.Handle, out var last) ? last : DateTime.MinValue;
+                if ((!_fullscreenExitAttempts.TryGetValue(managed.Handle, out var attempts) || attempts < 2)
+                    && (now - lastAttempt).TotalMilliseconds > 1500)
+                {
+                    _fullscreenExitAttempts[managed.Handle] = attempts + 1;
+                    _fullscreenExitLastAttempt[managed.Handle] = now;
+                    Native.PostMessage(managed.Handle, 0x0100, (IntPtr)0x7A, IntPtr.Zero);
+                    Native.PostMessage(managed.Handle, 0x0101, (IntPtr)0x7A, IntPtr.Zero);
+                    AppLog.Write($"Native fullscreen detected -> F11 exit requested hwnd=0x{managed.Handle.ToInt64():X}");
+                    EnsureRepositionRetryTimer();
+                }
             }
         }
         else
@@ -1265,7 +1282,10 @@ public sealed class DeskController : IDisposable
         var postedOk = 0;
         var postFailed = 0;
         var success = false;
+        var needApply = false;
         var failure = "";
+        var forceAttempted = false;
+        var forceDeadline = DateTime.MaxValue;
         var deadline = DateTime.UtcNow.AddMilliseconds(RecentRemovalTimeoutMs);
         AppLog.Write($"RecentDelete: begin key={key} label={target.Label}");
         try
@@ -1293,8 +1313,31 @@ public sealed class DeskController : IDisposable
                 }
                 if (DateTime.UtcNow >= deadline)
                 {
-                    failure = $"timeout-remaining={handles.Count}";
-                    break;
+                    if (!forceAttempted)
+                    {
+                        forceAttempted = true;
+                        var anyVisible = handles.Any(handle => Native.IsWindow(handle)
+                            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle));
+                        // A hidden/minimized-only remainder means the app intercepted
+                        // WM_CLOSE by going to tray. Explicit recent deletion must
+                        // finish in that case; visible save/confirm dialogs are never
+                        // force-killed here and remain a reported failure.
+                        if (!anyVisible && TryForceCloseTrayHiddenApp(key, handles))
+                        {
+                            forceDeadline = DateTime.UtcNow.AddMilliseconds(4000);
+                            AppLog.Write($"RecentDelete: grace timeout; app only hid/minimized, force-closing key={key}");
+                        }
+                        else
+                        {
+                            failure = $"timeout-remaining={handles.Count}";
+                            break;
+                        }
+                    }
+                    else if (DateTime.UtcNow >= forceDeadline)
+                    {
+                        failure = $"force-timeout-remaining={handles.Count}";
+                        break;
+                    }
                 }
                 RefreshRecentApps();
                 BuildSlots();
@@ -1317,11 +1360,13 @@ public sealed class DeskController : IDisposable
                 }
                 RemoveRecentHistoryKey(key);
                 RefreshManagedMetadata();
+                var cardResult = RemoveDeletedAppFromCards(key);
+                needApply = cardResult.NeedsApply;
                 RefreshRecentApps();
                 BuildSlots();
                 RepositionAll();
                 SetBottomStatus($"{target.Label} 的全部实例已关闭，已从最近应用移除");
-                AppLog.Write($"RecentDelete: completed key={key} requested={requested.Count} posted={postedOk} postFailed={postFailed}");
+                AppLog.Write($"RecentDelete: completed key={key} requested={requested.Count} posted={postedOk} postFailed={postFailed} cardBindingsUpdated={cardResult.Changed} activeSwitchNeeded={cardResult.NeedsApply}");
             }
             else
             {
@@ -1333,7 +1378,136 @@ public sealed class DeskController : IDisposable
             _removingRecentKey = null;
             RefreshRecentApps();
             _view.InvalidateVisual();
+            if (success && needApply && !_exiting)
+            {
+                _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换");
+            }
         }
+    }
+
+    /// <summary>
+    /// Kill process trees whose windows already hid/minimized themselves after
+    /// WM_CLOSE. Never touches shell/shared system hosts (explorer, UWP frame
+    /// host, input host, etc.); if none are killable returns false so the caller
+    /// keeps the recent entry and card binding and reports the failure.
+    /// </summary>
+    private static bool TryForceCloseTrayHiddenApp(string key, List<IntPtr> handles)
+    {
+        var pids = new HashSet<int>();
+        foreach (var handle in handles)
+        {
+            if (!Native.IsWindow(handle)) continue;
+            Native.GetWindowThreadProcessId(handle, out var pid);
+            if (pid != 0) pids.Add((int)pid);
+        }
+        // A launcher process may have no matching top-level window anymore (or
+        // only a hidden helper) yet still respawn the main app after the window
+        // owner is killed (e.g. BaiduNetdisk.exe -> BaiduNetdiskUnite.exe).
+        // Include processes whose executable is the target's resolved launcher.
+        try
+        {
+            var target = AppCatalog.Get(key);
+            var executableHint = target is null ? null : AppCatalog.ResolveExecutableHint(target);
+            if (!string.IsNullOrWhiteSpace(executableHint))
+            {
+                var expectedName = Path.GetFileNameWithoutExtension(executableHint);
+                foreach (var candidate in Process.GetProcesses())
+                {
+                    try
+                    {
+                        var path = candidate.MainModule?.FileName;
+                        var samePath = !string.IsNullOrWhiteSpace(path)
+                            && string.Equals(Path.GetFullPath(path), Path.GetFullPath(executableHint), StringComparison.OrdinalIgnoreCase);
+                        var sameExactName = string.Equals(candidate.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase);
+                        if (samePath || sameExactName) pids.Add(candidate.Id);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Write($"RecentDelete: launcher enumeration failed key={key}: {ex.Message}");
+        }
+        var killed = 0;
+        var ownPid = Environment.ProcessId;
+        foreach (var pid in pids)
+        {
+            if (pid == ownPid) continue;
+            try
+            {
+                var process = Process.GetProcessById(pid);
+                var name = process.ProcessName;
+                if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("dwm", StringComparison.OrdinalIgnoreCase))
+                {
+                    AppLog.Write($"RecentDelete: force-kill skipped shared system process pid={pid} name={name} key={key}");
+                    continue;
+                }
+                process.Kill(entireProcessTree: true);
+                killed++;
+                AppLog.Write($"RecentDelete: force-kill pid={pid} name={name} tree=true key={key}");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Write($"RecentDelete: force-kill pid={pid} failed key={key}: {ex.Message}");
+            }
+        }
+        return killed > 0;
+    }
+
+    /// <summary>
+    /// A successful explicit recent-app deletion removes that app's bindings from
+    /// all cards. Cards left with no other bound apps become empty and are hidden
+    /// by the normal visible-card computation. If another bound app remains, make
+    /// it the card's top app and let ApplyConfiguration attach/launch it.
+    /// </summary>
+    private (bool Changed, bool NeedsApply) RemoveDeletedAppFromCards(string key)
+    {
+        var changed = false;
+        var needsApply = false;
+        foreach (var card in _settings.Cards)
+        {
+            if (!card.HasBoundApp(key)) continue;
+            changed = true;
+            card.BoundApps?.RemoveAll(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
+            if (string.Equals(card.AppKey, key, StringComparison.OrdinalIgnoreCase))
+            {
+                var next = card.BoundApps?.LastOrDefault();
+                if (!string.IsNullOrWhiteSpace(next))
+                {
+                    card.AppKey = next;
+                    needsApply = true;
+                }
+                else
+                {
+                    card.AppKey = "";
+                }
+            }
+        }
+        if (!changed) return (false, false);
+        MarkCustom();
+        EnsureLayoutSpans();
+        UpdateVisibleLayout(applyVisibility: true);
+        if (_selectedCardIndex < 0 || _selectedCardIndex >= _settings.Cards.Count
+            || string.IsNullOrWhiteSpace(_settings.Cards[_selectedCardIndex].AppKey))
+        {
+            var fallback = Enumerable.Range(0, _settings.Cards.Count)
+                .FirstOrDefault(i => !string.IsNullOrWhiteSpace(_settings.Cards[i].AppKey));
+            _selectedCardIndex = fallback;
+            _state.SelectedCardIndex = _selectedCardIndex;
+            _settings.CurrentPage = _selectedCardIndex / 3;
+        }
+        SettingsStore.Save(_settings);
+        return (true, needsApply);
     }
 
     private void RefreshRecentApps()
@@ -2481,7 +2655,7 @@ public sealed class DeskController : IDisposable
 
     private void UpdateSelectedCardFromForeground()
     {
-        if (_exiting || _viewMode == "detail")
+        if (_exiting || _viewMode == "detail" || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey))
         {
             return;
         }
@@ -2921,7 +3095,7 @@ public sealed class DeskController : IDisposable
 
     private void AdoptPendingTargets()
     {
-        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey) || _managed.Count >= _settings.Cards.Count)
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
         {
             return;
         }
@@ -2933,13 +3107,40 @@ public sealed class DeskController : IDisposable
         var used = new HashSet<IntPtr>(_managed.Select(item => item.Handle));
         for (var i = 0; i < _settings.Cards.Count; i++)
         {
-            if (_managed.Any(item => item.SlotIndex == i))
-            {
-                continue;
-            }
             var target = AppCatalog.Get(_settings.Cards[i].AppKey);
             if (target is null)
             {
+                continue;
+            }
+            var existing = _managed.FirstOrDefault(item => item.SlotIndex == i);
+            if (existing is not null)
+            {
+                if (!_windows.IsAlive(existing)) continue;
+                if (_viewHidden.Contains(existing.Handle) || _backgroundMinimized.Contains(existing.Handle)) continue;
+                if (Native.IsWindowVisible(existing.Handle) && !Native.IsIconic(existing.Handle)) continue;
+                // Launchers/splash windows often hide themselves and hand off to a
+                // different main process (BaiduNetdisk.exe -> BaiduNetdiskUnite.exe).
+                // Adopt that visible replacement; never steal a user-minimized window
+                // from the same process/app.
+                var replacement = candidates.FirstOrDefault(candidate =>
+                    Native.IsWindowVisible(candidate.Handle)
+                    && !Native.IsIconic(candidate.Handle)
+                    && !used.Contains(candidate.Handle)
+                    && !string.Equals(candidate.ProcessName, existing.ProcessName, StringComparison.OrdinalIgnoreCase)
+                    && ApplicationWindowResolver.IsMatch(target, candidate));
+                if (replacement is null) continue;
+                try { _windows.Detach(existing, minimize: true); }
+                catch (Exception ex) { AppLog.Write("AdoptReplacement detach error: " + ex.Message); }
+                _managed.Remove(existing);
+                _viewHidden.Remove(existing.Handle);
+                _backgroundMinimized.Remove(existing.Handle);
+                _windows.Forget(existing.Handle);
+                used.Remove(existing.Handle);
+                var replacementManaged = _windows.Attach(replacement, i);
+                _managed.Add(replacementManaged);
+                used.Add(replacement.Handle);
+                _backgroundMinimized.Remove(replacement.Handle);
+                AppLog.Write($"AdoptReplacement: slot={i} app={target.Key} old=0x{existing.Handle.ToInt64():X}({existing.ProcessName}) new=0x{replacement.Handle.ToInt64():X}({replacement.ProcessName})");
                 continue;
             }
             var candidate = ApplicationWindowResolver.FindBestCandidate(target, candidates, used);
