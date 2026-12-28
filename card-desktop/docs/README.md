@@ -19,6 +19,7 @@
 > R35 全量闭环验收与修复：修复应用目录点击“记事本”触发 `Deactivated` 重入关闭导致 CardDesk 崩溃；修复 Internet Explorer 目标因标签 token 误匹配所有 Explorer 窗口的虚假工作台项；启动时按 `AppIdentityKey` 归一化旧重复绑定（本次移除 C4/C5 的 explorer 重复别名和 C6 的 Clash 重复别名，6 卡→3 卡、空第二屏回收）；工作台改为按应用身份聚合（唯一 6 个图标），左键多实例循环并把目标实例接管进卡片，右键新实例在卡片顶部时自动接入卡片；未处理窗口隐藏扩展到可见但最小化的窗口；Resolver 增加主窗优先 tie-break（微信选 `Weixin` 主窗而非 `Photos and Videos` 辅助窗）。详见 [04 调度](./04-card-and-recent-dispatch.md)、[05 可见性](./05-visibility-restore-and-compatibility.md)、[07 路线](./07-roadmap-and-acceptance.md) 与 [测试记录](../tests/test-results.md)。
 > R36 关闭闭环修复：`ApplyConfigurationAsync` 增加 `launchSlot` 启动范围控制——启动/模式切换默认允许启动全部缺失目标；新增应用、切换顶部应用、点击等待卡片只启动明确目标；删除后的自动切换、实例循环接管和右键新实例接管不启动其它缺失目标。修复“从应用自身 Alt+F4 关闭后，切换其他卡片会把它自动重启”的缺陷。实机验证卡片头部关闭多应用卡（Notepad 关闭并从 C1 绑定移除）、外部关闭后点击 Clash 不再自动启动 Notepad、点击等待中的 C1 卡片才启动 Notepad。详见 [04 调度](./04-card-and-recent-dispatch.md) 与 [测试记录](../tests/test-results.md)。
 > R37 UI 边界复验：真实点击底部设置按钮打开设置，再点击设置窗外空白，日志 `Settings: dialog closed accepted=False`、CardDesk 存活；真实拖动 C1/C2 列间分隔条，`ThreeSpans` 从 4/4/4 吸附为 3/5/4，再拖回 4/4/4，settings 哈希恢复 `F6DD5D6BC8334021`。多页页码圆点/Win 快捷键沿用 R33 历史验证；详情模式因设置窗口滚动区未定位到“单屏”按钮，本轮未重跑，保持为未验证边界。
+> R38 应用切换闪屏修复：普通应用切换不再用 `Detach`（先 Restore 原样式/位置再 SW_MINIMIZE/SW_HIDE），旧托管窗口改为 `ParkOffscreen` 保留渲染表面；`TrackAndPark` 为已绑定但非当前顶部的可见/最小化/隐藏窗口记录原始位置，把正常位置改到屏幕外后在屏幕外用 `SW_SHOWNOACTIVATE` 恢复渲染；`ApplyConfigurationAsync` 先 attach 并 `RepositionAll` 新窗口、再停靠旧窗口；退出时 `RestoreEverything` 恢复停靠窗口原位置，`anyVisible` 排除停靠窗口，`visibleOthers` 跳过已停靠窗口。高频截图验证 Clash↔Edge 双向不再出现黑屏内容、空卡片或原位置闪窗（测试截图见 [测试记录](../tests/test-results.md) R38）。
 
 ## 一句话结论
 
@@ -89,6 +90,7 @@
 | 全量闭环验收与回归修复（R35） | 已实现 `[已实机验证]`（部分边界待补测） | 修复应用目录点击崩溃与 IE 误匹配；启动同身份绑定归一化（6→3 卡）；工作台按身份聚合 6 图标；多实例左键循环/右键接入卡片；hide-unhandled 包含最小化可见窗；微信主窗优先选择。实测覆盖应用目录、工作台长按取消/确认删除、多实例循环与删除、卡片应用列表切换；卡片头部关闭/外部关闭自动重启/设置弹窗/多页页码/宽度拖拽尚未在本轮重新覆盖。详见 [测试记录](../tests/test-results.md) |
 | 关闭闭环与启动范围控制（R36） | 已实现 `[已实机验证]` | `ApplyConfigurationAsync` 增加 `launchSlot`：启动/模式切换可启动全部，点开/切换/点击等待卡片只启动指定目标，删除后自动切换不启动其他应用。实测 C1 多应用卡头部关闭（`CardClose boundCount=3`、Notepad 退出、C1 恢复 `dsh,code`）；Alt+F4 关闭 Notepad 后点击 C2 Clash，Notepad 保持 0 个不被自动重启；点击 C1 等待卡片才 `Launch notepad` 并 Attach。设置弹窗/多页页码/宽度/详情仍以历史 R33 验证为主，本轮未重跑。详见 [测试记录](../tests/test-results.md) |
 | UI 边界复验（R37） | 设置外点关闭/宽度拖拽 `[已实机验证]`；详情 `[未验证]` | 真实点击设置按钮后点击窗外：`Settings: dialog closed accepted=False`，CardDesk 存活；真实拖动列间分隔条 `ThreeSpans 4/4/4→3/5/4→4/4/4`，settings 哈希恢复。详情模式未重跑；多页页码/Win 快捷键沿用 R33 历史验证。详见 [测试记录](../tests/test-results.md) |
+| 应用切换闪屏修复（R38） | 已实现 `[已实机验证，限 Clash/Edge]` | 旧窗口改为屏幕外停靠保留渲染表面；新窗口先定位再停靠旧窗口；iconic/hidden 绑定窗口预停靠到屏幕外。截图对比：修复前 Edge 切入时内容区黑屏一帧；修复后 Clash→Edge 与 Edge→Clash 均直接显示完整目标页面，无空卡片/黑屏/原位置闪窗。截图采样约 120–140ms，亚帧级闪屏仍需肉眼确认。详见 [测试记录](../tests/test-results.md) |
 | 卡片头部“关闭”按钮（R26） | 已实现 `[已实机验证]` | 单应用卡：关闭该应用全部实例→移除绑定→空卡收起；多应用卡：只关闭当前顶部应用→移除其绑定→保留卡片并切到剩余绑定应用；与工作台删除共用 8 秒宽限/托盘隐藏强制收尾；`--command closecard` 仍是旧 legacy 路径 |
 | 通用“关闭单个应用”入口（`closeapp`） | **未完整闭环** `[缺陷]` | 仍只向当前选中卡活动窗口发异步请求；生产删除入口已有事务，但其他打开的关闭路径未统一 |
 | 关闭整张卡 | **未闭环** `[缺陷]` | 立即移除跟踪和绑定，不等应用真正退出；后台枚举只覆盖一类隐藏状态 |

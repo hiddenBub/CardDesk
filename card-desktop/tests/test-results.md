@@ -4,6 +4,23 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R38：应用切换闪屏修复
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `7D94383B812632814B6824551764156A6FC209E1CF5B30E274221A2FE89AD54C`。规则测试 `45 passed, 0 failed`。最终状态：CardDesk pid `17024`、EdgeGlide pid `18704` Responding；settings SHA256 `070ECA683E6A9CE6`，cards=3、page=0，C1=dsh（绑定 dsh）、C2=clash（绑定 edge,clash,terminal）、C3=微信（绑定 微信,此电脑,画图）。
+
+测试方式：CardDesk 主窗口为 `WS_EX_TOOLWINDOW/NOACTIVATE`，CUA provider 无法枚举；使用真实桌面鼠标点击工作台图标，并用独立 PowerShell 进程每 ~120–140ms 截取一张 2560×1600 全屏 PNG（CopyFromScreen+PNG 保存开销使实际间隔约 120–140ms，不是 60fps 录屏），逐帧对比切换前后。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 修复前：Clash→Edge 黑屏内容 | FAIL（已修） | 帧目录 `%TEMP%\carddesk-flicker-before`：f04(08.228) 仍为 Clash，f05(08.375) 中 Edge 已进入 C2 正确位置但内容区全黑，f06(08.512) 才恢复网页。日志 `ApplyConfig: handles=0x404AE,0x3E087E,0x300988` → `Attach: hwnd=0x3E087E Chrome_WidgetWin_1` → completed。根因旧窗口 `Detach` 先 Restore 原样式/位置再 SW_MINIMIZE/SW_HIDE，切回时 `Attach` 对 hidden/iconic 窗口 SW_RESTORE 触发 Chromium 合成表面重建。 |
+| 第一次修复：先停靠旧窗口，出现空卡片帧 | FAIL→继续修 | 帧目录 `%TEMP%\carddesk-flicker-after`：日志 `park-old hwnd=0x4065E slot=1`(12.745) → `Attach 0x3E087E`(12.769) → completed(12.773)；f10(12.850) C2 为空白深色卡片，f11(12.973) 才显示完整 Edge。黑屏内容消失但出现空卡片帧。 |
+| 第二次修复：先定位新窗口再停靠旧窗口；iconic Clash 首次闪原位置 | FAIL→继续修 | 帧目录 `%TEMP%\carddesk-flicker-after2`：Clash 启动时 `hide-unhandled hwnd=0x4065E`（iconic/hidden 未预停靠）；Edge→Clash 时 f04(42.810) 出现带原生标题栏的 Clash 窗口浮在 C3/右侧原位置，f05(42.931) 才进入 C2。日志 `Attach 0x4065E`(42.716) → `park-old 0x3E087E`(42.732) → completed(42.737)。 |
+| 最终修复：Clash→Edge（iconic/hidden 预停靠到屏幕外） | PASS | 最终版启动日志 `ApplyConfig: park-background hwnd=0x3E087E class=Chrome_WidgetWin_1 title=API 密钥...Edge`；帧目录 `%TEMP%\carddesk-flicker-after3`：切换日志 04:53:21.761–21.952（`Attach 0x3E087E` → `park-old 0x4065E` → completed）；f11(21.961) 仍是 Clash，f12(22.122) 直接显示完整 Edge 页面，采样帧中无空卡片/黑屏内容/原位置闪窗。 |
+| 最终修复：Edge→Clash 反向 | PASS | 帧目录 `%TEMP%\carddesk-flicker-after4`：切换日志 04:54:07.234–07.400（`Attach 0x4065E` → `park-old 0x3E087E` → completed）；f05(07.479) 仍是 Edge，f06(07.600) 直接显示完整 Clash（C2 正确位置），无异常中间帧；C2 已恢复 Clash 基线。 |
+| 退出恢复与状态 | PASS | `RestoreEverything` 新增恢复 `_backgroundParked` 的原位置/样式并 SW_SHOW（若不可见），随后从 `_backgroundMinimized` 移除；多次部署重启后 Clash/Edge 窗口均存在，启动日志继续把非当前绑定的 Edge 预停靠为 `park-background 0x3E087E`，当前顶部 Clash 正常接管；最终设置哈希 `070ECA683E6A9CE6`。 |
+
+边界：截图采样约 120–140ms/帧，只能证明采样帧中无异常，不能排除亚帧级闪烁；本轮仅对 Clash（Tauri/WebView2）与 Edge（Chromium）双向切换做了帧对比，微信 Qt、Explorer、UWP/Console 未逐个录帧。改动为：`WindowManager.ParkOffscreen` 用于普通切换后台化；新增 `WindowManager.TrackAndPark` 预停靠 visible/iconic/hidden 绑定窗口（屏幕外用 SW_SHOWNOACTIVATE 恢复渲染）；`ApplyConfig` 先 attach/RepositionAll 新窗口再 park 旧窗口；`_backgroundParked` 退出恢复；`anyVisible` 排除停靠窗口；`visibleOthers` 跳过已停靠窗口；各清理/移除路径同步移除 `_backgroundParked`。
+
 ## 2026-12-28 R37：UI 边界复验（设置外点关闭、宽度拖拽）
 
 部署：沿用 R36 安装版，安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`；规则测试 45/45。最终状态 CardDesk pid `21652`、EdgeGlide 存活；settings SHA256 `F6DD5D6BC8334021`，cards=3、page=0、layout=three、ThreeSpans=4/4/4，C1=dsh、C2=clash、C3=微信；Notepad 0 个。

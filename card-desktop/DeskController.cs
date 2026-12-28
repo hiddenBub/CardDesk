@@ -22,6 +22,7 @@ public sealed class DeskController : IDisposable
     private readonly DispatcherTimer _timer;
     private readonly List<ManagedWindow> _managed = new();
     private readonly HashSet<IntPtr> _backgroundMinimized = new();
+    private readonly Dictionary<IntPtr, ManagedWindow> _backgroundParked = new();
     private readonly HashSet<IntPtr> _viewHidden = new();
     private readonly List<DeskMessage> _messages = new();
     private readonly Queue<DeskMessage> _messageQueue = new();
@@ -1368,9 +1369,9 @@ public sealed class DeskController : IDisposable
                     if (!forceAttempted)
                     {
                         forceAttempted = true;
-                        var anyVisible = handles.Any(handle => Native.IsWindow(handle)
-                            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle)
-                            && !_viewHidden.Contains(handle));
+        var anyVisible = handles.Any(handle => Native.IsWindow(handle)
+            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle)
+            && !_viewHidden.Contains(handle) && !_backgroundMinimized.Contains(handle));
                         // A hidden/minimized-only remainder means the app intercepted
                         // WM_CLOSE by going to tray. Explicit recent deletion must
                         // finish in that case; visible save/confirm dialogs are never
@@ -2652,6 +2653,7 @@ public sealed class DeskController : IDisposable
             }
             _viewHidden.Remove(managed.Handle);
             _backgroundMinimized.Remove(managed.Handle);
+            _backgroundParked.Remove(managed.Handle);
         }
         BuildSlots();
         RepositionAll();
@@ -2837,15 +2839,24 @@ public sealed class DeskController : IDisposable
                 }
             }
 
+            var oldManagedToPark = new List<ManagedWindow>();
             foreach (var managed in _managed.ToList())
             {
                 if (handles.Contains(managed.Handle))
                 {
                     continue;
                 }
-                _windows.Detach(managed, minimize: true);
-                _backgroundMinimized.Add(managed.Handle);
+                if (!_windows.IsAlive(managed))
+                {
+                    _managed.Remove(managed);
+                    _viewHidden.Remove(managed.Handle);
+                    _backgroundMinimized.Remove(managed.Handle);
+                    _backgroundParked.Remove(managed.Handle);
+                    continue;
+                }
+                _viewHidden.Remove(managed.Handle);
                 _managed.Remove(managed);
+                oldManagedToPark.Add(managed);
             }
 
             for (var i = 0; i < cards.Count; i++)
@@ -2863,6 +2874,7 @@ public sealed class DeskController : IDisposable
                         Native.ShowWindow(existing.Handle, Native.SW_RESTORE);
                     }
                     _backgroundMinimized.Remove(existing.Handle);
+                    _backgroundParked.Remove(existing.Handle);
                     continue;
                 }
                 var candidate = candidates.FirstOrDefault(item => item.Handle == handles[i]);
@@ -2873,6 +2885,7 @@ public sealed class DeskController : IDisposable
                 var managed = _windows.Attach(candidate, i);
                 _managed.Add(managed);
                 _backgroundMinimized.Remove(managed.Handle);
+                _backgroundParked.Remove(managed.Handle);
                 if (!Native.IsWindowVisible(managed.Handle) || Native.IsIconic(managed.Handle))
                 {
                     _windows.Unpark(managed);
@@ -2880,11 +2893,44 @@ public sealed class DeskController : IDisposable
                 }
             }
 
+            if (oldManagedToPark.Count > 0)
+            {
+                // Position and show the incoming windows first while the outgoing
+                // windows still occupy their cards; then park the outgoing ones.
+                // This avoids a blank card frame between detach and attach.
+                RepositionAll();
+                foreach (var managed in oldManagedToPark)
+                {
+                    if (!_windows.IsAlive(managed)) continue;
+                    _windows.ParkOffscreen(managed);
+                    _backgroundMinimized.Add(managed.Handle);
+                    _backgroundParked[managed.Handle] = managed;
+                    AppLog.Write($"ApplyConfig: park-old hwnd=0x{managed.Handle.ToInt64():X} slot={managed.SlotIndex}");
+                }
+            }
+
+            var boundTargets = _settings.Cards
+                .SelectMany(card => card.BoundApps ?? new List<string>())
+                .Select(key => AppCatalog.Get(key))
+                .Where(target => target is not null)
+                .ToList();
             var visibleOthers = _windows.GetCandidates(includeMinimized: true);
             foreach (var candidate in visibleOthers)
             {
                 if (handles.Contains(candidate.Handle) || _managed.Any(item => item.Handle == candidate.Handle))
                 {
+                    continue;
+                }
+                if (_backgroundMinimized.Contains(candidate.Handle))
+                {
+                    continue;
+                }
+                if (boundTargets.Any(target => ApplicationWindowResolver.IsMatch(target!, candidate)))
+                {
+                    var parked = _windows.TrackAndPark(candidate);
+                    _backgroundMinimized.Add(parked.Handle);
+                    _backgroundParked[parked.Handle] = parked;
+                    AppLog.Write($"ApplyConfig: park-background hwnd=0x{parked.Handle.ToInt64():X} class={candidate.ClassName} title={candidate.Title}");
                     continue;
                 }
                 if (Native.IsWindowVisible(candidate.Handle))
@@ -3362,6 +3408,7 @@ public sealed class DeskController : IDisposable
             _managed.Remove(managed);
             _viewHidden.Remove(managed.Handle);
             _backgroundMinimized.Remove(managed.Handle);
+            _backgroundParked.Remove(managed.Handle);
             _windows.Forget(managed.Handle);
         }
         CloseOtherBoundApps(removed, index);
@@ -3434,9 +3481,10 @@ public sealed class DeskController : IDisposable
             foreach (var candidate in candidates.Where(item =>
                          _backgroundMinimized.Contains(item.Handle) && ApplicationWindowResolver.IsMatch(target, item)))
             {
-                Native.PostMessage(candidate.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                _backgroundMinimized.Remove(candidate.Handle);
-                _windows.Forget(candidate.Handle);
+            Native.PostMessage(candidate.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            _backgroundMinimized.Remove(candidate.Handle);
+            _backgroundParked.Remove(candidate.Handle);
+            _windows.Forget(candidate.Handle);
                 AppLog.Write($"RemoveCard: closing stored background key={key} hwnd=0x{candidate.Handle.ToInt64():X} from slot={removedSlot}");
             }
         }
@@ -4059,15 +4107,17 @@ public sealed class DeskController : IDisposable
                 if (replacement is null) continue;
                 try { _windows.Detach(existing, minimize: true); }
                 catch (Exception ex) { AppLog.Write("AdoptReplacement detach error: " + ex.Message); }
-                _managed.Remove(existing);
-                _viewHidden.Remove(existing.Handle);
-                _backgroundMinimized.Remove(existing.Handle);
-                _windows.Forget(existing.Handle);
+            _managed.Remove(existing);
+            _viewHidden.Remove(existing.Handle);
+            _backgroundMinimized.Remove(existing.Handle);
+            _backgroundParked.Remove(existing.Handle);
+            _windows.Forget(existing.Handle);
                 used.Remove(existing.Handle);
                 var replacementManaged = _windows.Attach(replacement, i);
-                _managed.Add(replacementManaged);
-                used.Add(replacement.Handle);
-                _backgroundMinimized.Remove(replacement.Handle);
+            _managed.Add(replacementManaged);
+            used.Add(replacement.Handle);
+            _backgroundMinimized.Remove(replacement.Handle);
+            _backgroundParked.Remove(replacement.Handle);
                 AppLog.Write($"AdoptReplacement: slot={i} app={target.Key} old=0x{existing.Handle.ToInt64():X}({existing.ProcessName}) new=0x{replacement.Handle.ToInt64():X}({replacement.ProcessName})");
                 continue;
             }
@@ -4080,6 +4130,7 @@ public sealed class DeskController : IDisposable
             _managed.Add(managed);
             used.Add(candidate.Handle);
             _backgroundMinimized.Remove(candidate.Handle);
+            _backgroundParked.Remove(candidate.Handle);
             AppLog.Write($"AdoptPending: slot={i} app={target.Key} hwnd=0x{candidate.Handle.ToInt64():X}");
         }
     }
@@ -4122,9 +4173,10 @@ public sealed class DeskController : IDisposable
                 {
                 }
                 _windows.Forget(extra.Handle);
-                _managed.Remove(extra);
-                _viewHidden.Remove(extra.Handle);
-                _backgroundMinimized.Remove(extra.Handle);
+            _managed.Remove(extra);
+            _viewHidden.Remove(extra.Handle);
+            _backgroundMinimized.Remove(extra.Handle);
+            _backgroundParked.Remove(extra.Handle);
                 AppLog.Write($"Managed duplicate hidden: slot={extra.SlotIndex} hwnd=0x{extra.Handle.ToInt64():X}");
             }
         }
@@ -4146,6 +4198,7 @@ public sealed class DeskController : IDisposable
             _managed.Remove(managed);
             _viewHidden.Remove(managed.Handle);
             _backgroundMinimized.Remove(managed.Handle);
+            _backgroundParked.Remove(managed.Handle);
             AppLog.Write($"Managed orphan hidden: slot={managed.SlotIndex} hwnd=0x{managed.Handle.ToInt64():X}");
         }
     }
@@ -4265,9 +4318,10 @@ public sealed class DeskController : IDisposable
         {
             if (!_windows.IsAlive(managed))
             {
-                _managed.Remove(managed);
-                _backgroundMinimized.Remove(managed.Handle);
-                _viewHidden.Remove(managed.Handle);
+            _managed.Remove(managed);
+            _backgroundMinimized.Remove(managed.Handle);
+            _backgroundParked.Remove(managed.Handle);
+            _viewHidden.Remove(managed.Handle);
                 _windows.Forget(managed.Handle);
                 continue;
             }
@@ -4278,6 +4332,7 @@ public sealed class DeskController : IDisposable
         foreach (var handle in _backgroundMinimized.Where(item => !Native.IsWindow(item)).ToList())
         {
             _backgroundMinimized.Remove(handle);
+            _backgroundParked.Remove(handle);
             _viewHidden.Remove(handle);
             _windows.Forget(handle);
         }
@@ -4777,6 +4832,24 @@ public sealed class DeskController : IDisposable
         }
         _managed.Clear();
         _viewHidden.Clear();
+        foreach (var parked in _backgroundParked.Values.ToList())
+        {
+            try
+            {
+                if (!Native.IsWindow(parked.Handle)) continue;
+                _windows.Restore(parked);
+                if (!Native.IsWindowVisible(parked.Handle))
+                {
+                    Native.ShowWindow(parked.Handle, Native.SW_SHOW);
+                }
+                _backgroundMinimized.Remove(parked.Handle);
+            }
+            catch
+            {
+                // Continue restoring the remaining parked windows.
+            }
+        }
+        _backgroundParked.Clear();
         foreach (var handle in _backgroundMinimized.ToList())
         {
             if (Native.IsWindow(handle) && (Native.IsIconic(handle) || !Native.IsWindowVisible(handle)))

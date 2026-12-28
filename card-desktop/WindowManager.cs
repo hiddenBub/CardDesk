@@ -251,6 +251,74 @@ public sealed class WindowManager
         return candidates;
     }
 
+    /// <summary>
+    /// Capture the original placement/style of a visible app window that is not
+    /// currently managed, then move it offscreen without changing its chrome or
+    /// minimizing it. Keeping the rendered surface alive avoids the black frame
+    /// Chromium/Electron windows show after a hide/minimize/restore cycle.
+    /// </summary>
+    public ManagedWindow TrackAndPark(WindowCandidate candidate)
+    {
+        var hWnd = candidate.Handle;
+        if (!_originalStates.TryGetValue(hWnd, out var original))
+        {
+            var originalStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_STYLE).ToInt64();
+            original = new OriginalWindowState
+            {
+                Style = originalStyle,
+                ExStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_EXSTYLE).ToInt64(),
+                Placement = GetPlacement(hWnd),
+                CustomChrome = !IsNativeFramedWindow(candidate.ClassName, originalStyle),
+            };
+            _originalStates[hWnd] = original;
+        }
+        var managed = new ManagedWindow
+        {
+            Handle = hWnd,
+            ProcessId = candidate.ProcessId,
+            Title = candidate.Title,
+            ClassName = candidate.ClassName,
+            ProcessName = candidate.ProcessName,
+            SlotIndex = 0,
+            OriginalPlacement = original.Placement,
+            OriginalStyle = original.Style,
+            OriginalExStyle = original.ExStyle,
+            CustomChrome = false,
+            FitClientToTarget = false,
+        };
+        if (Native.IsWindow(hWnd))
+        {
+            var x = -32000 - 64;
+            var y = -32000;
+            if (Native.IsIconic(hWnd) || !Native.IsWindowVisible(hWnd))
+            {
+                var placement = original.Placement;
+                placement.length = Marshal.SizeOf<Native.WINDOWPLACEMENT>();
+                placement.showCmd = Native.SW_SHOWNOACTIVATE;
+                var width = Math.Max(320, placement.rcNormalPosition.Width);
+                var height = Math.Max(240, placement.rcNormalPosition.Height);
+                placement.rcNormalPosition = new Native.RECT
+                {
+                    Left = x,
+                    Top = y,
+                    Right = x + width,
+                    Bottom = y + height,
+                };
+                Native.SetWindowPlacement(hWnd, ref placement);
+                Native.ShowWindow(hWnd, Native.SW_SHOWNOACTIVATE);
+            }
+            Native.SetWindowPos(
+                hWnd,
+                IntPtr.Zero,
+                x,
+                y,
+                0,
+                0,
+                Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | 0x0400);
+        }
+        return managed;
+    }
+
     public ManagedWindow Attach(WindowCandidate candidate, int slotIndex)
     {
         var hWnd = candidate.Handle;

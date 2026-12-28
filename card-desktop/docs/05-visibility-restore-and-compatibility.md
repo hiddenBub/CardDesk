@@ -24,6 +24,7 @@
 - **R34 已有隐藏实例复用**：默认单实例守卫的 `ApplyConfigurationAsync` 会用 `includeUntrackedHidden:true` 查找已有隐藏实例并回退到 `ApplyConfig: existing hidden ... -> reveal`，随后对 Attach 的隐藏窗口执行 `Unpark`；`FocusOrLaunchApp` 也把未跟踪隐藏窗口纳入候选。这样隐藏/托盘中的已有实例不会被再次启动；实际记事本左键/右键与 C6 重复别名启动跳过已验证，普通窗口隐藏回退的完整应用矩阵仍未逐类验收。
 - **R35 未处理窗口与主窗优先级**：`ApplyConfigurationAsync` 的未处理窗口隐藏循环改用 `GetCandidates(includeMinimized:true)`，对可见但已最小化的窗口也执行 `MinimizeWindow`/隐藏并写 `ApplyConfig: hide-unhandled`，避免旧微信窗口在卡片顶部残留；Resolver `FindBest` 同分时先比较 `TieRank`（标题匹配目标标签/进程名）再比较非最小化，微信 `Weixin` 主窗优先于 `Photos and Videos` 辅助窗；`GetAppDisplayInstanceHandles` 对高置信主窗只保留主窗用于工作台计数/左键循环，删除仍用完整 `GetAppInstanceHandles` 集合。
 - **R36 外部关闭与启动范围**：`ApplyConfigurationAsync(..., launchSlot)` 的 `LaunchAllSlots=-2` 仅用于启动/模式切换，`LaunchNoSlots=-1` 用于删除后的自动切换，具体槽位用于新增应用/切换顶部/点击等待卡片/实例接管；普通切换不再对其它缺失目标调用 `TryLaunch`，因此应用自行退出后绑定保留但不会因切换其他卡片被自动重启。R35/R36 实测 Notepad 外部 Alt+F4 关闭后点击 Clash 切换，Notepad 保持 0 个；点击等待中的 C1 卡片才按明确意图重新启动。
+- **R38 应用切换后台窗口改为停靠**：普通应用切换不再对旧托管窗口 `Detach`（Restore 原样式/位置 + 最小化 + 隐藏），改为 `ParkOffscreen` 保留合成表面；`TrackAndPark` 对已绑定但非当前顶部的 visible/iconic/hidden 窗口记录原始位置后把 `rcNormalPosition` 移出屏幕并用 `SW_SHOWNOACTIVATE` 在屏幕外恢复渲染，避免 Chromium/Tauri 切回时黑屏重建与首次恢复原位置闪窗。`ApplyConfig` 先定位新窗口再停靠旧窗口；退出 `RestoreEverything` 恢复 `_backgroundParked` 的原位置/样式，`anyVisible` 排除停靠窗口。实测 Clash↔Edge 双向切换帧无黑屏/空卡片/原位置闪窗，细节见 [测试记录](../tests/test-results.md) R38。
 
 这是 `[实现]` 但 **`[未验收]`**：R19 的临时实机记录显示旧的隐藏方案会让合成窗口恢复为空白/浅蓝伪影，新离屏方案尚未完成全量验证；页面卡隐藏时普通 Win32 窗口也满足“可见但离屏”，候选枚举、Alt+Tab、任务栏缩略图、截图采集和 smoke helper 都可能把它们当可见窗口。
 
@@ -95,6 +96,7 @@
 - **R35 全量闭环验收与修复后**，安装版与 `dist` SHA256 均为 `A9B8B73FB144DB1CE56DA0754AC5370861B0FA19F3F01CDFE7142A8AA564AC66`；实机验证应用目录点击不崩溃、工作台身份聚合为 6 图标、Explorer 三实例左键循环、Notepad 右键新实例直接接入 C1、左键在双实例间循环、长按删除关闭双实例、微信主窗 `Weixin`（0x300988）正确接管而非图片辅助窗；启动归一化移除 C4/C5 的 explorer 重复别名与 C6 的 Clash 重复别名（6→3 卡、第二屏回收）；规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
 - **R36 关闭闭环与启动范围控制后**，安装版与 `dist` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`；实机验证卡片头部关闭多应用卡、Alt+F4 外部关闭后切换 Clash 不自动重启 Notepad、点击等待中的 C1 卡片才启动 Notepad；最终恢复 3 卡、C1=dsh、C2=clash、C3=微信，settings 哈希 `F6DD5D6BC8334021`，规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
 - **R37 UI 边界复验后**（同一构建 `E8061DBD...`）：真实点击设置窗外部关闭（`Settings: dialog closed accepted=False`），真实拖动列间分隔条 `ThreeSpans 4/4/4→3/5/4→4/4/4` 且 settings 哈希恢复 `F6DD5D6BC8334021`；详情模式未重跑，多页页码/Win 快捷键沿用 R33 历史验证。
+- **R38 应用切换闪屏修复后**，安装版与 `dist` SHA256 均为 `7D94383B812632814B6824551764156A6FC209E1CF5B30E274221A2FE89AD54C`；Clash↔Edge 双向切换高频截图对比无黑屏内容/空卡片/原位置闪窗；退出/重启后停靠窗口恢复位置，C2 回到 Clash，settings 哈希 `070ECA683E6A9CE6`。规则测试 45 项通过。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

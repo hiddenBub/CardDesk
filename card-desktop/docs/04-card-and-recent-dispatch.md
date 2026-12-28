@@ -136,7 +136,15 @@
 - **列间宽度拖拽**：真实拖动 C1/C2 分隔条（物理约 858,780 → 700,780），`ThreeSpans` 由 `4/4/4` 吸附为 `3/5/4`；再从新分隔条拖回，恢复 `4/4/4`，settings 哈希恢复 `F6DD5D6BC8334021`。拖拽条为 5×64 圆角提示条，拖拽仅吸附整数列。
 - **未重跑**：详情模式（设置滚动区未定位到“单屏”按钮，未修改布局）；多页页码圆点/Win 快捷键沿用 R33 历史验证；真实 Clash Verge 强制删除未执行。
 
-### 4.7 仍存在的通用调度接缝
+### 4.7 R38 应用切换闪屏修复
+
+- **现象与根因**：高频截图对比发现修复前 Clash→Edge 时，Edge 已进入 C2 正确位置但内容区全黑约 100–150ms 才恢复；根因是 `ApplyConfigurationAsync` 对旧托管窗口调用 `WindowManager.Detach`（先 `Restore` 原样式/原位置，再 `SW_MINIMIZE`+`SW_HIDE`），切回时 `Attach` 对 iconic/hidden 窗口 `SW_RESTORE`，触发 Chromium/Tauri 合成表面重建；同时旧窗口 Restore 原位置也可能短暂闪回原桌面位置。
+- **停靠替代隐藏**：旧托管窗口从 `_managed` 移出时改为 `_windows.ParkOffscreen(managed)`（不 Restore、不 minimize/hide），记入 `_backgroundMinimized` 与 `_backgroundParked`；新目标从 offscreen 位置 `Attach`，`ApplyCustomChrome` 在屏幕外完成。`ApplyConfig` 先 attach 新窗口并调用 `RepositionAll` 定位（旧窗口此时仍留在卡片原位），随后再 `ParkOffscreen` 旧窗口（日志 `ApplyConfig: park-old`），避免“旧已停靠、新未显示”的空卡片帧。
+- **预停靠**：`WindowManager.TrackAndPark` 为已绑定但非当前顶部的可见/iconic/hidden 窗口记录原始 `OriginalPlacement`/样式，将 `WINDOWPLACEMENT.rcNormalPosition` 改到 `-32000` 后用 `SW_SHOWNOACTIVATE` 在屏幕外恢复渲染（不激活、不显示原位置），随后 `SetWindowPos` 保持在屏幕外；`visibleOthers` 对绑定目标优先 `park-background` 而不是 `hide-unhandled`。`_backgroundParked` 的窗口退出时由 `RestoreEverything` 调 `_windows.Restore` 恢复原位置/样式并 `SW_SHOW`（若不可见），随后从 `_backgroundMinimized` 移除；`anyVisible` 排除 `_backgroundMinimized`（停靠窗口不算可见保存框），`visibleOthers`、`RefreshManagedMetadata`、`RemoveCardAt`、`CloseOtherBoundApps`、`AdoptPendingTargets` 等路径清理 `_backgroundParked`。
+- **实测证据**：修复前帧目录 `%TEMP%\carddesk-flicker-before`：f05 显示 Edge 内容区全黑、f06 恢复页面；中间版本 `carddesk-flicker-after` f10 出现空卡片帧、`carddesk-flicker-after2` f04 出现 Clash 原位置原生标题栏闪窗。最终版 `carddesk-flicker-after3`：Clash→Edge 时 f11 仍是 Clash、f12 直接是完整 Edge 页面；`carddesk-flicker-after4`：Edge→Clash 时 f05 仍是 Edge、f06 直接是完整 Clash；采样帧中无空卡片/黑屏内容/原位置闪窗。切换日志 `Attach 0x3E087E` → `park-old 0x4065E` → completed，反向 `Attach 0x4065E` → `park-old 0x3E087E` → completed；启动日志 `park-background 0x3E087E`（Edge）。
+- **边界**：截图采样约 120–140ms/帧（CopyFromScreen+PNG 开销），不能排除亚帧级闪烁；本轮只对 Clash（Tauri/WebView2）与 Edge（Chromium）双向切换做了帧对比，微信 Qt、Explorer、UWP/Console 的切换未逐个录帧；若其他应用仍出现闪屏再按同框架补测。
+
+### 4.8 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

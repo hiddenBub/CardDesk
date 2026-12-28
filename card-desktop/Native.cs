@@ -195,6 +195,7 @@ public static class Native
     public const uint SWP_NOOWNERZORDER = 0x0200;
 
     public const int SW_RESTORE = 9;
+    public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_MINIMIZE = 6;
     public const int SW_MAXIMIZE = 3;
     public const int SW_HIDE = 0;
