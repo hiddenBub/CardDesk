@@ -17,7 +17,7 @@
 - 旧配置只有 `AppKey` 时迁移 `BoundApps=[AppKey]`；绑定重复/越界/`AppKey` 不属于绑定则修复。保留活动顶部。
 - 至少 3 槽，仍保持每屏 3 个槽位。实际可见卡由 `ComputeVisibleIndices` 按非空顶部应用、当前布局和选中卡过滤，不足 3 张时按一/两列自适应铺满。
 
-持久化边界：关闭应用不会自动改 `BoundApps`（这一点需后续明确实现，见 [03](./03-close-lifecycle.md)）。当前没有独立的 `RuntimeState`。
+持久化边界：普通关闭/应用自行退出不会自动改 `BoundApps`（保留为期望配置，显示未运行占位）；R20/R25/R26 的显式工作台删除、卡片头部关闭在确认实例退出后会移除绑定并收起空卡。当前没有独立的 `RuntimeState`。
 
 ## 2. 新应用放置：规则与唯一决策器
 
@@ -58,7 +58,7 @@
 ### 3.2 `PlaceNewApp`
 
 1. `_modeSwitching` / `_exiting` 时拒绝。
-2. `CanonicalAppKey` 规范化；若已属于任一卡，绝不重复/移动，转 `ActivateBoundApp(home)`。
+2. `CanonicalAppKey` 规范化；若已属于任一卡，绝不重复/移动，转 `ActivateBoundApp(home)`。R33 起还会用 `FindHomeCardByIdentity` 检查同一应用身份的其它别名绑定（例如静态 `notepad` 与安装应用 `{1AC14E77...}\notepad.exe`）；命中时激活已有的 `boundKey`，不再把同身份应用重复塞进另一张卡。
 3. 调用纯规划器；null → 底部提示已满并返回。
 4. `NeedsNewPage` 时追加 3 个空 `CardConfig`；补足目标索引。
 5. `Card.TryAddBoundApp(key,3)`：新键追加到 `BoundApps` 尾部并把 `AppKey=新键`；不覆盖旧成员。
@@ -79,7 +79,7 @@
 
 1. `visibleOrTracked = GetCandidates(true)` 枚举可见/最小化及受跟踪后台窗；`allInstances = GetCandidates(true, includeUntrackedHidden:true)` 额外包含同身份的隐藏顶层真实实例，但隐藏候选必须有正常的窗口矩形；WinForms/GDI/IME 等 0×0/1×1 辅助 HWND 排除在实例和计数外。
 2. `openKeys` 只有两类：当前有可见/最小化/受跟踪候选命中，或**上一次已经在最近 dock 中且仍有隐藏真实实例**（防应用关闭主窗只藏托盘时被误判为已退出）。`BoundApps`、`AppKey` 或固定键本身**不再自动产生最近项**：关闭或删除后它们会消失，即使仍保留卡片绑定。重新从卡片占位启动后才重新出现。
-3. 最近的稳定顺序仍是：正在运行的 `dsh`、`edge` 固定优先（缺席时后面的项左移），其余按 `SemanticBucket` 去重、`SemanticRank`、`AppKey` 排序，不按点击时间；最多 10 项，应用目录独立在左。
+3. 最近的稳定顺序仍是：正在运行的 `dsh`、`edge` 固定优先（缺席时后面的项左移），其余按 `SemanticRank`、`AppKey` 排序，不按点击时间；R33 起不再按 `SemanticBucket` 去重，同一应用的静态/动态别名可同时显示；最多 20 项，应用目录独立在左。`GetRecentAppButtons` 根据项数自适应间距：≤16 项 6 DIP、≤18 项 4 DIP、≤19 项 2 DIP、20 项 0 DIP，避免第 17–20 个已运行应用被旧上限挤掉。
 4. 每项 `InstanceCount` 取全部真实实例数（含隐藏、多进程/多窗口），`IsActive` 比选中卡 `AppKey`，`IsClosing` 对应删除事务中的键；刷新后只在签名变化时写 `RecentApps:` 日志便于验证。
 
 ### 4.1 长按编辑态、删除入口与事务
@@ -92,11 +92,18 @@
 - **防冲突**：普通最近点击从原来的鼠标按下触发改为按下计时、抬起仍命中才触发 `RecentAppRequested`；长按触发编辑态后抬起不再切换；编辑态中点击最近图标本体只退出不激活；删除事务期间 `IsClosing` 的项不显示叉号，`OnTick` 刷新时若没有最近项会自动退出编辑态。
 - `OnRecentAppDeleteRequested` 异步弹出 `RecentAppDeleteDialog`，显示名称/实例数量，提醒会关闭全部实例、成功退出后同时移除卡片绑定并收起空卡；可见保存确认/拒绝退出会保留，仅隐藏/最小化到托盘会在宽限后强制结束进程。取消只写日志不发送关闭请求。`--command removerecent:<key>` 为直接验证入口（跳过确认）；`removeconfirm:<key>` 打开真实确认窗，`recentdeleteyes` / `recentdeletecancel` 用于自动化确认/取消。测试命令属于本地诊断，不改变普通点击的确认行为。
 - 确认后 `RemoveRecentAppCloseAllAsync`：对 `GetAppInstanceHandles` 枚举的全部真实实例各发一次 `WM_CLOSE`，每180ms重新枚举，最长8秒。期间最近项 `IsClosing`，会修改调度/卡片的入口暂时拒绝以保证一致性；不阻塞 UI/dispatcher。
-- **R25 强制收尾**：8 秒宽限后若剩余目标窗口全部隐藏/最小化（托盘驻留），`TryForceCloseTrayHiddenApp` 结束剩余窗口所属 PID 的进程树，并额外匹配目标 `ResolveExecutableHint` 可执行路径的启动器进程（BaiduNetdisk.exe 与 BaiduNetdiskUnite.exe 都结束，防止启动器重新拉起）；可见的保存确认/拒绝退出不强制，仍超时失败。共享系统进程（explorer/ApplicationFrameHost 等）跳过。
-- **R25 卡片清理**：全部实例确认退出后 `RemoveDeletedAppFromCards(key)` 从所有卡片 `BoundApps` 移除该应用；若 `AppKey` 是它，则选剩余绑定应用为顶部（`activeSwitchNeeded=True`）或清空（空卡由可见卡计算隐藏）。日志 `cardBindingsUpdated=True activeSwitchNeeded=...`。普通关闭（非最近删除）仍保留绑定并显示等待/未运行占位。
+- **R25 强制收尾与 R33 停靠窗修复**：8 秒宽限后若剩余目标窗口全部隐藏/最小化（托盘驻留），`TryForceCloseTrayHiddenApp` 结束剩余窗口所属 PID 的进程树，并额外匹配目标 `ResolveExecutableHint` 可执行路径的启动器进程（BaiduNetdisk.exe 与 BaiduNetdiskUnite.exe 都结束，防止启动器重新拉起）；可见的保存确认/拒绝退出不强制，仍超时失败。共享系统进程（explorer/ApplicationFrameHost 等）跳过。R33 起 `anyVisible` 额外排除 `_viewHidden`：被 `ParkOffscreen` 移到 `(-32000,-32000)` 的停靠窗口虽然仍 `IsWindowVisible=true`，但用户看不到，不再被误判为“可见保存确认”而拒绝 force-kill。真实 Clash Verge 删除尚未重新实测（见测试记录）；记事本停放后工作台删除已实测。
+- **R25/R33 卡片清理**：全部实例确认退出后 `RemoveDeletedAppFromCards(key, removeIdentityAliases)` 从所有卡片 `BoundApps` 移除该应用；工作台删除与 `--command removerecent:` 传 `removeIdentityAliases:true`，会按 `AppCatalog.AppIdentityKey` 同时移除同身份的其它别名绑定（例如 C2 静态 `clash` 与 C6 `io.github.clash-verge-rev.clash-verge-rev`）；卡片头部关闭只移除精确 key。若 `AppKey` 是它，则选剩余绑定应用为顶部（`activeSwitchNeeded=True`）或清空（空卡由可见卡计算隐藏）。日志 `cardBindingsUpdated=True activeSwitchNeeded=...`。普通关闭（非最近删除）仍保留绑定并显示等待/未运行占位。
 - 正常关闭/崩溃/外部结束后，`RefreshRecentApps` 无运行实例即移除；刷新在每 Tick 末尾，因此自动消失最迟一个 Tick。普通关闭保留的绑定由 `BuildSlots` 显示“未运行”卡占位，可点击重开；显式最近删除成功后不再保留该绑定。
 
-### 4.2 仍存在的通用调度接缝
+### 4.2 R33 弹窗外点关闭
+
+- `AppPickerWindow`（卡片应用列表/切换/添加选择器）、`SettingsWindow`、`AppCatalogWindow` 均改为非模态 `Show()`，由调用方通过 `Closed` 回调读取 `Result` 并执行保存/切换。
+- 三个窗口在 `Deactivated`（点击弹窗外）时延迟关闭：`Closing` 时置 `_closing`，`Dispatcher.BeginInvoke` 中再次检查 `_closing` 与 `IsVisible`，避免 WPF 在窗口正在关闭时重入 `Close()` 抛出 `InvalidOperationException`（R33 修复了 02:34 卡片列表点击外部导致 CardDesk 崩溃的问题）。`SettingsWindow` 在打开壁纸文件选择框期间用 `_suppressDeactivatedClose` 保护。
+- 控制器在弹窗打开期间调用 `DeskView.SetOverlayInputBlocked(true)`，阻止鼠标移动/按下/抬起/滚轮穿透到底层卡片；关闭回调恢复输入并重绘背景。
+- 实机验证：应用目录、设置、卡片列表打开后点击弹窗外空白均关闭，日志 `Settings: dialog closed accepted=False`，CardDesk 存活；详见 [测试记录](../tests/test-results.md)。
+
+### 4.3 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
@@ -106,7 +113,7 @@
 - **R24 打开入口统一**：应用目录回调不再直接调用 `InstalledAppService.Launch(app)`，改为 `OpenFromAppCatalog(app)` → `AppCatalog.AddInstalledTarget(app)` → `PlaceNewApp(app.AppId, fromButton:false, sourceSlot:-1, highlightedForPlacement:_selectedCardIndex, origin:"catalog")`，因此应用目录与最近应用 dock 共用同一容量/归属/分页/满载拒绝规则；卡片头部添加/切换选择器仍用 `fromButton:true` 的按钮上下文。`Microsoft.Windows.Computer`（此电脑）没有快捷方式可执行路径，R24 为其补 `explorer.exe` 身份提示，解决英文窗口标题 `This PC` 与中文 App 名 `此电脑` 不匹配导致 15 秒匹配失败、窗口悬浮在卡片外的问题。实机验证 `catalogapp:Microsoft.Windows.Computer` 日志 `PlaceApp origin=catalog -> slot=2` 后 `Attach ... CabinetWClass custom=True`；`IDENT-05` 覆盖。
 - **R25 启动器/欢迎窗替换主窗口**：`AdoptPendingTargets` 不再只处理空槽；当某槽的托管窗口已隐藏/最小化（且不是 `_viewHidden`/`_backgroundMinimized` 的视图/后台状态），且存在同一目标、另一进程名的可见候选时，`Detach` 旧窗口并从 `_managed` 移除，`Attach` 新主窗口并写 `AdoptReplacement: slot=... old=... new=...`。百度网盘先由 `BaiduNetdisk.exe` 显示 `DuiHostWnd`“欢迎使用百度网盘”启动窗，随后由 `BaiduNetdiskUnite.exe` 创建 `Chrome_WidgetWin_1` 真正主界面；旧逻辑因槽内已有隐藏欢迎窗而不接管主界面，导致主窗口悬浮成原生页面。实机日志 `Attach hwnd=0x560606 class=Chrome_WidgetWin_1 custom=True`、`AdoptReplacement: slot=2 ... old=0x6602AA(BaiduNetdisk) new=0x560606(BaiduNetdiskUnite)`；主窗口按 Chrome 自绘壳裁剪 42 DIP 并显示 CardDesk 头部。
 - **R25 防误判 F11/选中回退**：`PositionManaged` 只在窗口实际覆盖显示器时才认定原生全屏并发送 F11；普通几何瞬态只触发重试定位。`UpdateSelectedCardFromForeground` 在 `_modeSwitching`/最近删除期间不抢占 `_selectedCardIndex`，避免慢启动应用（豆包约 2.2 秒出现窗口）刚接管就被旧前台 Edge 改回选中卡。实机豆包新启动日志 `ApplyConfig: activated slot=2 app=doubao.chatapp`，无 `Native fullscreen detected`。
-- **R26 工作台显示与更名（R27 纯图标调整）**：用户可见的底部标签、删除确认窗、状态提示统一改为“工作台”（内部 `RecentApps`/`RecentAppItem` 与历史文档保留旧名）。`RecentAppItem.AppIcon` 取真实图标：`AppCatalog.GetAppIconSource` 优先 Start Menu 安装图标，否则从目标可执行路径用 `InstalledAppService.GetIconForPath`/`SHCreateItemFromParsingName` 提取关联图标，失败才回退原有矢量图标。R26 曾把工作项改为自适应宽度（52–76 DIP）的高 42 圆角卡片：上方 18×18 真实图标、下方 9.5px 应用名称；R27 按反馈改为 **42×42 纯图标 tile，真实图标放大到 30×30，不再绘制名称文本**（悬停 tooltip 仍显示名称），最多 10 项；命中区/编辑态叉号/随机摆动仍按每个 tile 自己的矩形与中心计算。截图确认底部标题“工作台”，项目仅显示放大的 AI 对话与 Edge 真实图标，无名称标签。
+- **R26 工作台显示与更名（R27 纯图标调整）**：用户可见的底部标签、删除确认窗、状态提示统一改为“工作台”（内部 `RecentApps`/`RecentAppItem` 与历史文档保留旧名）。`RecentAppItem.AppIcon` 取真实图标：`AppCatalog.GetAppIconSource` 优先 Start Menu 安装图标，否则从目标可执行路径用 `InstalledAppService.GetIconForPath`/`SHCreateItemFromParsingName` 提取关联图标，失败才回退原有矢量图标。R26 曾把工作项改为自适应宽度（52–76 DIP）的高 42 圆角卡片：上方 18×18 真实图标、下方 9.5px 应用名称；R27 按反馈改为 **42×42 纯图标 tile，真实图标放大到 30×30，不再绘制名称文本**（悬停 tooltip 仍显示名称），R27 时最多 10 项（R33 起扩为 20 项）；命中区/编辑态叉号/随机摆动仍按每个 tile 自己的矩形与中心计算。截图确认底部标题“工作台”，项目仅显示放大的 AI 对话与 Edge 真实图标，无名称标签。
 - **R26 卡片头部“关闭”**：按钮提示从“关闭卡片”改为“关闭”，`OnWindowControl(Close)` 不再调用旧 `RemoveCardAt`，而是调用 `RemoveRecentAppCloseAllAsync(card.AppKey)`。卡片 `BoundCount()==1`：关闭应用全部实例→`RemoveDeletedAppFromCards` 移除绑定→空卡由可见卡计算隐藏（实机 Notepad `boundCount=1`、`activeSwitchNeeded=False`、C3 消失）；`BoundCount()>1`：只关闭当前顶部应用→移除该绑定→卡片保留并把剩余最后一个绑定应用设为顶部并 `ApplyConfigurationAsync`（实机 Calculator `boundCount=2`、`activeSwitchNeeded=True`、C3 切换到 Notepad）。`--command closecard`/`RemoveCardAt` 保留 legacy 语义，不属于 R26 头部按钮。
 
 - **R28 应用目录点击加固**：`DeskView.HitKey` 在普通与详情模式中先判断 `GetAppCatalogRect`，再判断工作项/分页，避免任何命中重叠；`OnMouseLeftButtonDown` 的 `catalog` 分支记录 `DeskView: catalog click`。`OpenAppCatalog` 在 `_appCatalogWindow` 存在时先检查 `IsLoaded && IsVisible`，可见则置顶/激活/聚焦并记录 `AppCatalog: activate existing`；否则丢弃失效引用并重建，`Closing`/`Closed` 都仅在仍是当前窗口时清空引用，`Show` 后调用 `Activate` 并记录 `AppCatalog: open apps=N`。`HoverTooltipWindow.OnSourceInitialized` 追加 `WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`，确保提示窗不会拦截鼠标。实机日志 `DeskView: catalog click` → `AppCatalog: open apps=124`；悬停提示后点击、点 X 后重新点击均成功。
@@ -118,7 +125,9 @@
 - `desktop`：三/两/单列由 `Layout`、有效非空卡和 span 决定；`ApplyViewVisibility` 只展示可见卡，其余视图隐藏。
 - `focus`：进入 `EnterFocus(slot)`，只把该卡大窗显示，其余进视图隐藏；再点已选中最近同一顶部可放大；点击返回/再次卡头 title 返回桌面。`SetDetailChrome(false)`。
 - `detail`：`EnterDetail`；活动窗口占满内容区（`backdropRect`）、`CropTitlebar=false`、`ClipToCard=false`；`DetailTopShieldWindow` 作顶部返回层；detail 若窗口消失，Tick `ExitToDesktop("three")`；原生最大化被 guard 退回桌面。
-- `CurrentPage` 与每屏 3 槽、最多4屏。`GoToPage`：选择目标屏第一个非空顶部卡，退出 focus/detail 回 desktop；保存；激活其 managed（若有）。底部 `GetPageTabButtons` 绘“屏幕一/二…”胶囊；点击 `page:N` → `PageSelectedRequested` → `GoToPage`；`PageRequested` 仍负责相对 page 命令。
+- `CurrentPage` 与每屏 3 槽、最多4屏。`GoToPage`：选择目标屏第一个非空顶部卡，退出 focus/detail 回 desktop；保存；激活其 managed（若有）。R33 起底部不再绘制“屏幕一/二…”文字页签；`PageCount>1` 时 `DeskView.DrawPageDots` 在底部工作条顶部居中绘制页点（当前页白色、其余灰色、悬停强调色，命中区 18×18，tooltip `page:N`）。点击 `page:N` → `PageSelectedRequested` → `GoToPage`；`PageRequested` 仍负责相对 page 命令。
+- **R33 切屏快捷键**：`ManagedKeyboardGuard` 在前台为受管窗口或 CardDesk 自身进程时拦截 Win+1..9（`PageSelected`，0 基）和 Win+Left/Win+Right（`PageStepRequested(-1/+1)`）；控制器通过 Dispatcher 调用 `HandlePageShortcut`/`HandlePageStepShortcut`，有 overlay、模式切换或退出时忽略。F11、Win+Up/Down/Home/Z、Alt+Space 的原有拦截逻辑保留（F11 仅对受管窗口）。
+- **R33 列间宽度提示条**：`DeskView.DrawSplitters` 在每两列卡片间隙中心绘制 5×64、圆角 2.5 的竖条；普通为 `rgb(92,105,118)`，悬停/拖动时为 `Accent`；detail 模式不画。间隙仍负责拖拽和吸附宽度。
 
 四规则/调度测试记录：
 

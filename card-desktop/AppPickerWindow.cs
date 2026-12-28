@@ -21,6 +21,7 @@ public sealed class AppPickerWindow : Window
     private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
 
     public string? Result { get; private set; }
+    private bool _closing;
     private Action? _scrollToEndForVerification;
     private List<PickerRow>? _rowsForVerification;
     private TextBox? _searchForVerification;
@@ -39,7 +40,6 @@ public sealed class AppPickerWindow : Window
             && string.Equals(item.Target.Key, appKey, StringComparison.OrdinalIgnoreCase));
         if (row?.Target is null) return;
         Result = row.Target.Key;
-        DialogResult = true;
         Close();
     }
 
@@ -70,6 +70,15 @@ public sealed class AppPickerWindow : Window
         FontFamily = new FontFamily("Microsoft YaHei UI");
         FontSize = 13;
         Content = BuildContent(title, currentKey, usedKeys, allowEmpty, restrictKeys, subtitle);
+        Closing += (_, _) => _closing = true;
+        Deactivated += (_, _) =>
+        {
+            if (_closing || !IsVisible) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_closing && IsVisible) Close();
+            }));
+        };
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
@@ -294,13 +303,11 @@ public sealed class AppPickerWindow : Window
                 if (row.Empty)
                 {
                     Result = "";
-                    DialogResult = true;
                     Close();
                 }
                 else if (!row.UsedByOther && row.Target is not null)
                 {
                     Result = row.Target.Key;
-                    DialogResult = true;
                     Close();
                 }
             }
@@ -327,7 +334,6 @@ public sealed class AppPickerWindow : Window
         cancel.Click += (_, _) =>
         {
             Result = null;
-            DialogResult = false;
             Close();
         };
         footer.Children.Add(cancel);

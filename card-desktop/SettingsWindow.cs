@@ -40,6 +40,8 @@ public sealed class SettingsWindow : Window
     private ComboBox _wifiProfiles = null!;
     private Button _wifiConnectButton = null!;
     private bool _syncingVolume;
+    private bool _suppressDeactivatedClose;
+    private bool _closing;
 
     public DeskSettings? Result { get; private set; }
 
@@ -65,6 +67,15 @@ public sealed class SettingsWindow : Window
         FontSize = 13;
 
         Content = BuildContent();
+        Closing += (_, _) => _closing = true;
+        Deactivated += (_, _) =>
+        {
+            if (_closing || _suppressDeactivatedClose || OwnedWindows.Count > 0 || !IsVisible) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_closing && IsVisible) Close();
+            }));
+        };
         LoadSystemControls();
         SourceInitialized += (_, _) =>
         {
@@ -320,7 +331,7 @@ public sealed class SettingsWindow : Window
         footer.Children.Add(defaults);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
-        var cancel = BuildButton("取消", () => { DialogResult = false; Close(); }, false);
+        var cancel = BuildButton("取消", () => { Result = null; Close(); }, false);
         cancel.Margin = new Thickness(0, 0, 10, 0);
         var save = BuildButton("保存并应用", Save, true);
         actions.Children.Add(cancel);
@@ -464,10 +475,18 @@ public sealed class SettingsWindow : Window
             CheckFileExists = true,
             Multiselect = false,
         };
-        if (dialog.ShowDialog(this) == true)
+        _suppressDeactivatedClose = true;
+        try
         {
-            _draft.WallpaperPath = dialog.FileName;
-            UpdateWallpaperLabel();
+            if (dialog.ShowDialog(this) == true)
+            {
+                _draft.WallpaperPath = dialog.FileName;
+                UpdateWallpaperLabel();
+            }
+        }
+        finally
+        {
+            _suppressDeactivatedClose = false;
         }
     }
 
@@ -605,7 +624,6 @@ public sealed class SettingsWindow : Window
         }
         Result = _draft.Clone();
         Result.Normalize();
-        DialogResult = true;
         Close();
     }
 

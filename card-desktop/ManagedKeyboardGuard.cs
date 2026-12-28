@@ -50,10 +50,16 @@ public sealed class ManagedKeyboardGuard : IDisposable
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int vKey);
 
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    private readonly uint _ownProcessId = (uint)Environment.ProcessId;
     private IntPtr _hook;
     private LowLevelKeyboardProc? _proc;
 
     public Func<IntPtr, bool>? ShouldBlockForeground { get; set; }
+    public Action<int>? PageSelected { get; set; }
+    public Action<int>? PageStepRequested { get; set; }
 
     public bool Install()
     {
@@ -72,18 +78,38 @@ public sealed class ManagedKeyboardGuard : IDisposable
                 var info = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
                 var foreground = GetForegroundWindow();
                 var managed = ShouldBlockForeground?.Invoke(foreground) == true;
-                if (!managed)
+                GetWindowThreadProcessId(foreground, out var foregroundPid);
+                var pageShortcutTarget = managed || foregroundPid == _ownProcessId;
+                if (!managed && !pageShortcutTarget)
                 {
                     return CallNextHookEx(_hook, nCode, wParam, lParam);
                 }
-                if (info.vkCode == VK_F11)
+                if (managed && info.vkCode == VK_F11)
                 {
                     return (IntPtr)1;
                 }
                 var winDown = (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
                 var altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                if (winDown && (info.vkCode == VK_UP || info.vkCode == VK_DOWN
-                    || info.vkCode == VK_LEFT || info.vkCode == VK_RIGHT
+                var ctrlDown = (GetAsyncKeyState(0x11) & 0x8000) != 0;
+                if (pageShortcutTarget && winDown && !altDown && !ctrlDown)
+                {
+                    if (info.vkCode == VK_LEFT)
+                    {
+                        PageStepRequested?.Invoke(-1);
+                        return (IntPtr)1;
+                    }
+                    if (info.vkCode == VK_RIGHT)
+                    {
+                        PageStepRequested?.Invoke(1);
+                        return (IntPtr)1;
+                    }
+                    if (info.vkCode >= 0x31 && info.vkCode <= 0x39)
+                    {
+                        PageSelected?.Invoke((int)info.vkCode - 0x31);
+                        return (IntPtr)1;
+                    }
+                }
+                if (managed && winDown && (info.vkCode == VK_UP || info.vkCode == VK_DOWN
                     || info.vkCode == VK_HOME || info.vkCode == VK_Z))
                 {
                     return (IntPtr)1;

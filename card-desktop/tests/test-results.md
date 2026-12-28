@@ -4,6 +4,21 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R33：弹窗外点关闭、页点快捷键、工作台扩容与同身份删除修复
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `CF32A8AC392AF7B277E933E121798A07786E073873F74B22D5A493279A14F498`。规则测试 `45 passed, 0 failed`。本轮测试结束时（02:56）CardDesk pid `33668`、EdgeGlide pid `23636`，均 Responding；settings SHA256 前缀 `CFA32FFC168EE42B` 与测试开始备份 `%TEMP%\carddesk-r38-user-settings.json` 一致：C1 当前 `dsh` 绑定 `dsh,code`，C2 当前 `clash` 绑定 `edge,clash,terminal`，C3 当前微信绑定 `微信,此电脑,画图`，C4 当前 `Microsoft.Windows.Explorer`，C5 当前 `explorer`，C6 当前 `io.github.clash-verge-rev.clash-verge-rev`，cards=6、page=0。用户可能继续操作，以上只是本轮结束时的状态。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 应用目录/设置/卡片应用列表点击弹窗外关闭 | PASS | 最终构建：`catalogOpened=True`、`catalogClosedByOutside=True`；`settingsOpened=True`、`settingsClosedByOutside=True`；`listOpened=True`、`listClosedByOutside=True`；日志 `Settings: dialog closed accepted=False`，CardDesk 存活。修复前 02:34 卡片列表点击外部曾触发 `InvalidOperationException: Cannot ... Close while a Window is closing`（`AppPickerWindow.Deactivated` 直接 `Close()`）；改为 `_closing` + `Closing` + `Dispatcher.BeginInvoke` 延迟关闭并复查 `IsVisible`，三个弹窗统一处理；`DeskView.SetOverlayInputBlocked` 防止鼠标穿透底层卡片。 |
+| 卡片间宽度提示条 | PASS | `%TEMP%\carddesk-r35-gap.png` 截图可见列间灰色竖条；实现为 5×64、圆角 2.5，普通 `rgb(92,105,118)`，hover/drag 使用 `Accent`，detail 模式不画。 |
+| 页码圆点与快捷键 | PASS | 2 页时底部工作条顶部显示当前页白点/其余灰点（`%TEMP%\carddesk-r35-bottom.png`、`carddesk-r35b-bottom.png`）。最终构建实测：`startPage=0` → `afterDot1=1` → `afterDot0=0` → `Win+2=1` → `Win+1=0` → `Win+Right=1` → `Win+Left=0`；CardDesk 存活。点击命中区 18×18；日志 `Page: 屏幕一/屏幕二`。 |
+| 工作台扩容、自适应间距与去重 | PASS | `RefreshRecentApps` 不再用 `SemanticBucket` 的 `seenSemantic` 隐藏同语义项，`_state.RecentApps` 与 `DeskView.GetRecentAppButtons` 上限均为 20；间距按 ≤16 项 6 DIP、≤18 项 4 DIP、≤19 项 2 DIP、20 项 0 DIP 自适应。最终日志 `RecentApps` 有 18 项，包含微信；`%TEMP%\carddesk-r35b-bottom.png` 截图显示 13 个图标和 2 个页点。 |
+| 同身份应用复用与停放的 Notepad 工作台删除 | PASS | 安全测试（不改用户真实应用绑定）：`adoptcheck:notepad` 后 C1=`dsh,code,notepad`、当前 notepad；再用动态别名 `adoptcheck:{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe`，日志 `PlaceApp: key=...\notepad.exe already-bound-identity-home=0 boundKey=notepad origin=adoptcheck -> dispatch`，C1 绑定保持 3 项、未产生重复卡。切到第二屏停放 C1 后执行 `--command removerecent:notepad`：`RecentDelete: request-close key=notepad hwnd=0x8E00C0 posted=True`、`completed key=notepad requested=1 posted=1 postFailed=0 cardBindingsUpdated=True activeSwitchNeeded=True`；Notepad 进程数 0，C1 恢复 `dsh,code`。最后执行 `recentapp:dsh` 将 C1 顶部恢复为 dsh，settings SHA256 回到测试开始备份 `CFA32FFC168EE42B`。 |
+| Clash Verge 工作台删除根因与修复 | 已修复，待用户重试实测 | 02:46:59 日志 `RecentDelete: request-close key=io.github.clash-verge-rev.clash-verge-rev hwnd=0x4065E posted=True`；02:47:07 `RecentDelete: failed ... reason=timeout-remaining=1 requested=1 remaining=1`。Clash Verge 窗口（Tauri Window，pid 27024）实际由 C2 静态 `clash` 绑定持有，C6 动态 `io.github...clash-verge-rev` 为同应用身份别名重复绑定；C2 非当前页被 `ParkOffscreen` 后仍 `IsWindowVisible=true`，旧 `anyVisible` 误判为可见保存确认窗，未进入强制结束。修复：`RemoveRecentAppCloseAllAsync(key, removeIdentityAliases:true)` 的 `anyVisible` 排除 `_viewHidden`；`RemoveDeletedAppFromCards` 按 `AppIdentityKey` 清理所有别名绑定；工作台删除/`removerecent` 传 true，卡片头部关闭保持精确 key；`PlaceNewApp` 增加 `FindHomeCardByIdentity` 防止新应用重复绑定。实际强制结束 Clash Verge 会关闭用户代理，未执行实杀；Notepad 停放删除已验证该工作台路径，真实 Clash 需用户重试或确认后复测。 |
+
+边界：本轮只验证上述路径，不改变“整个项目未闭环”的结论；工作台仍可能同时显示同一应用的不同别名（未按身份合并显示），可见的保存确认窗仍不会被强制结束。Clash Verge 修复的强制结束分支尚未用真实进程复测。
+
 ## 2026-12-28 R32：空屏自动回收与卡片应用列表
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `7CB02D67946E4BDCE0C688D30BDCEF5BD18801701E92A5309B551B1BF328B914`。规则测试 `45 passed, 0 failed`。验证时用户状态：C1=`dsh/CardDesk/VS Code` 当前 CardDesk，C2=`edge/clash/terminal` 当前 edge，C3=`微信/此电脑/画图` 当前微信，cards=3、page=0；随后用户继续操作（例如 C1 绑定变为 `dsh/VS Code/code` 当前 code），本轮未覆盖用户实时配置。CardDesk/EdgeGlide Responding。

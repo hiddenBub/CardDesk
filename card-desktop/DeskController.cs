@@ -164,6 +164,8 @@ public sealed class DeskController : IDisposable
         _keyboardGuard = new ManagedKeyboardGuard
         {
             ShouldBlockForeground = handle => _managed.Any(item => item.Handle == handle),
+            PageSelected = page => _view.Dispatcher.BeginInvoke(new Action(() => HandlePageShortcut(page))),
+            PageStepRequested = step => _view.Dispatcher.BeginInvoke(new Action(() => HandlePageStepShortcut(step))),
         };
         if (!_keyboardGuard.Install())
         {
@@ -902,6 +904,18 @@ public sealed class DeskController : IDisposable
         GoToPage(next);
     }
 
+    private void HandlePageShortcut(int pageIndex)
+    {
+        if (_exiting || _modeSwitching || _appPicker is not null || _settingsWindow is not null || _appCatalogWindow is not null) return;
+        GoToPage(pageIndex);
+    }
+
+    private void HandlePageStepShortcut(int step)
+    {
+        if (_exiting || _modeSwitching || _appPicker is not null || _settingsWindow is not null || _appCatalogWindow is not null) return;
+        ChangePage(step);
+    }
+
     private void GoToPage(int next)
     {
         if (_viewMode == "detail") return;
@@ -960,6 +974,29 @@ public sealed class DeskController : IDisposable
         return -1;
     }
 
+    private int FindHomeCardByIdentity(string appKey, out string boundKey)
+    {
+        boundKey = "";
+        var target = AppCatalog.Get(appKey);
+        if (target is null) return -1;
+        var identity = AppCatalog.AppIdentityKey(target);
+        for (var i = 0; i < _settings.Cards.Count; i++)
+        {
+            foreach (var bound in _settings.Cards[i].BoundApps ?? new List<string>())
+            {
+                if (string.Equals(bound, appKey, StringComparison.OrdinalIgnoreCase)) continue;
+                var boundTarget = AppCatalog.Get(bound);
+                if (boundTarget is not null
+                    && string.Equals(AppCatalog.AppIdentityKey(boundTarget), identity, StringComparison.OrdinalIgnoreCase))
+                {
+                    boundKey = bound;
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
     private string CardsSummary()
     {
         return string.Join(" | ", _settings.Cards.Select((card, index) =>
@@ -984,6 +1021,13 @@ public sealed class DeskController : IDisposable
         {
             AppLog.Write($"PlaceApp: key={normalized} already-bound-home={existingHome} origin={origin} -> dispatch");
             ActivateBoundApp(existingHome, normalized, fromRecent: false);
+            return true;
+        }
+        var identityHome = FindHomeCardByIdentity(normalized, out var identityBoundKey);
+        if (identityHome >= 0)
+        {
+            AppLog.Write($"PlaceApp: key={normalized} already-bound-identity-home={identityHome} boundKey={identityBoundKey} origin={origin} -> dispatch");
+            ActivateBoundApp(identityHome, identityBoundKey, fromRecent: false);
             return true;
         }
 
@@ -1260,7 +1304,7 @@ public sealed class DeskController : IDisposable
         if (accepted == true && !_exiting)
         {
             AppLog.Write($"RecentDelete: confirmed key={key}");
-            _ = RemoveRecentAppCloseAllAsync(key);
+            _ = RemoveRecentAppCloseAllAsync(key, removeIdentityAliases: true);
         }
         else
         {
@@ -1273,7 +1317,7 @@ public sealed class DeskController : IDisposable
         _recentAppKeys.RemoveAll(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task RemoveRecentAppCloseAllAsync(string key)
+    private async Task RemoveRecentAppCloseAllAsync(string key, bool removeIdentityAliases = false)
     {
         if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)) return;
         var target = AppCatalog.Get(key);
@@ -1318,7 +1362,8 @@ public sealed class DeskController : IDisposable
                     {
                         forceAttempted = true;
                         var anyVisible = handles.Any(handle => Native.IsWindow(handle)
-                            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle));
+                            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle)
+                            && !_viewHidden.Contains(handle));
                         // A hidden/minimized-only remainder means the app intercepted
                         // WM_CLOSE by going to tray. Explicit recent deletion must
                         // finish in that case; visible save/confirm dialogs are never
@@ -1361,7 +1406,7 @@ public sealed class DeskController : IDisposable
                 }
                 RemoveRecentHistoryKey(key);
                 RefreshManagedMetadata();
-                var cardResult = RemoveDeletedAppFromCards(key);
+                var cardResult = RemoveDeletedAppFromCards(key, removeIdentityAliases);
                 needApply = cardResult.NeedsApply;
                 RefreshRecentApps();
                 BuildSlots();
@@ -1471,18 +1516,42 @@ public sealed class DeskController : IDisposable
     /// by the normal visible-card computation. If another bound app remains, make
     /// it the card's top app and let ApplyConfiguration attach/launch it.
     /// </summary>
-    private (bool Changed, bool NeedsApply) RemoveDeletedAppFromCards(string key)
+    private (bool Changed, bool NeedsApply) RemoveDeletedAppFromCards(string key, bool removeIdentityAliases = false)
     {
         var changed = false;
         var needsApply = false;
+        var target = AppCatalog.Get(key);
+        var identity = removeIdentityAliases && target is not null ? AppCatalog.AppIdentityKey(target) : null;
         foreach (var card in _settings.Cards)
         {
-            if (!card.HasBoundApp(key)) continue;
-            changed = true;
-            card.BoundApps?.RemoveAll(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
-            if (string.Equals(card.AppKey, key, StringComparison.OrdinalIgnoreCase))
+            var bound = card.BoundApps;
+            if (bound is null || bound.Count == 0) continue;
+            var matches = new List<string>();
+            foreach (var item in bound)
             {
-                var next = card.BoundApps?.LastOrDefault();
+                if (string.Equals(item, key, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(item);
+                    continue;
+                }
+                if (identity is null) continue;
+                var itemTarget = AppCatalog.Get(item);
+                if (itemTarget is not null
+                    && string.Equals(AppCatalog.AppIdentityKey(itemTarget), identity, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(item);
+                }
+            }
+            if (matches.Count == 0) continue;
+            changed = true;
+            foreach (var match in matches.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                bound.RemoveAll(item => string.Equals(item, match, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrWhiteSpace(card.AppKey)
+                && matches.Any(item => string.Equals(item, card.AppKey, StringComparison.OrdinalIgnoreCase)))
+            {
+                var next = bound.LastOrDefault();
                 if (!string.IsNullOrWhiteSpace(next))
                 {
                     card.AppKey = next;
@@ -1619,12 +1688,11 @@ public sealed class DeskController : IDisposable
         }
         var items = new List<RecentAppItem>();
         var fixedKeys = new[] { "dsh", "edge" };
-        var seenSemantic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in fixedKeys)
         {
             if (openKeys.Contains(key))
             {
-                AddRecentItem(items, key, isFixed: true, seenSemantic);
+                AddRecentItem(items, key, isFixed: true);
             }
         }
         // Stable ordering by semantic bucket and key; deletion closes instances
@@ -1636,14 +1704,11 @@ public sealed class DeskController : IDisposable
             var target = AppCatalog.Get(key);
             if (target is null) continue;
             var semantic = SemanticBucket(target);
-            if (!seenSemantic.Contains(semantic))
-            {
-                extras.Add((key, semantic));
-            }
+            extras.Add((key, semantic));
         }
         foreach (var entry in extras.OrderBy(e => SemanticRank(e.Semantic)).ThenBy(e => e.Key, StringComparer.OrdinalIgnoreCase))
         {
-            AddRecentItem(items, entry.Key, seenSemantic: seenSemantic);
+            AddRecentItem(items, entry.Key);
         }
         var activeKey = _selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
             ? _settings.Cards[_selectedCardIndex].AppKey : "";
@@ -1655,7 +1720,7 @@ public sealed class DeskController : IDisposable
                 && string.Equals(item.Key, _removingRecentKey, StringComparison.OrdinalIgnoreCase);
             item.InstanceCount = GetAppInstanceHandles(item.Key, allInstances).Count;
         }
-        _state.RecentApps = items.Take(10).ToList();
+        _state.RecentApps = items.Take(20).ToList();
         if (_view.IsRecentEditMode && _state.RecentApps.Count == 0)
         {
             _view.ExitRecentEditMode();
@@ -1723,7 +1788,7 @@ public sealed class DeskController : IDisposable
         _ => 10,
     };
 
-    private static void AddRecentItem(List<RecentAppItem> items, string key, bool isFixed = false, HashSet<string>? seenSemantic = null)
+    private static void AddRecentItem(List<RecentAppItem> items, string key, bool isFixed = false)
     {
         var target = AppCatalog.Get(key);
         if (target is null)
@@ -1731,14 +1796,6 @@ public sealed class DeskController : IDisposable
             return;
         }
         var visual = AppVisuals.Describe(target.ProcessPatterns.FirstOrDefault() ?? "", "");
-        if (seenSemantic is not null)
-        {
-            var semantic = SemanticBucket(target);
-            if (!seenSemantic.Add(semantic))
-            {
-                return;
-            }
-        }
         items.Add(new RecentAppItem
         {
             Key = target.Key,
@@ -1805,13 +1862,26 @@ public sealed class DeskController : IDisposable
             }
         });
         _appCatalogWindow = window;
+        _view.SetOverlayInputBlocked(true);
         window.Closing += (_, _) =>
         {
-            if (ReferenceEquals(_appCatalogWindow, window)) _appCatalogWindow = null;
+            if (ReferenceEquals(_appCatalogWindow, window))
+            {
+                _appCatalogWindow = null;
+                _view.SetOverlayInputBlocked(false);
+            }
         };
         window.Closed += (_, _) =>
         {
-            if (ReferenceEquals(_appCatalogWindow, window)) _appCatalogWindow = null;
+            if (ReferenceEquals(_appCatalogWindow, window))
+            {
+                _appCatalogWindow = null;
+                _view.SetOverlayInputBlocked(false);
+            }
+        };
+        window.Deactivated += (_, _) =>
+        {
+            if (!_exiting) window.Close();
         };
         window.Show();
         window.Activate();
@@ -2668,6 +2738,7 @@ public sealed class DeskController : IDisposable
     private void OnCardAppsRequested(int index)
     {
         if (_modeSwitching || _exiting || index < 0 || index >= _settings.Cards.Count) return;
+        if (_appPicker is not null) return;
         var card = _settings.Cards[index];
         var bound = (card.BoundApps ?? new List<string>())
             .Where(key => !string.IsNullOrWhiteSpace(key))
@@ -2687,13 +2758,13 @@ public sealed class DeskController : IDisposable
             subtitle: $"当前卡片绑定 {bound.Count} 个应用，点击切换");
         _appPicker = dialog;
         AppLog.Write($"CardAppsOpen: slot={index} current={current} bound=[{string.Join(",", bound)}]");
-        var accepted = dialog.ShowDialog();
-        _appPicker = null;
-        RestoreBackdropOrder();
-        if (accepted != true || string.IsNullOrWhiteSpace(dialog.Result)) return;
-        if (string.Equals(dialog.Result, current, StringComparison.OrdinalIgnoreCase)) return;
-        AppLog.Write($"CardAppsSwitch: slot={index} from={current} to={dialog.Result}");
-        ActivateBoundApp(index, dialog.Result, fromRecent: false);
+        ShowPickerDialog(dialog, result =>
+        {
+            if (string.IsNullOrWhiteSpace(result)) return;
+            if (string.Equals(result, current, StringComparison.OrdinalIgnoreCase)) return;
+            AppLog.Write($"CardAppsSwitch: slot={index} from={current} to={result}");
+            ActivateBoundApp(index, result, fromRecent: false);
+        });
     }
 
     private void OnCardAddRequested(int index)
@@ -2739,17 +2810,28 @@ public sealed class DeskController : IDisposable
         _pickerHighlightedSlot = highlightedAtOpen;
         _pickerIsAdd = adding;
         AppLog.Write($"PickerOpen: kind={(adding ? "add" : "switch")} sourceSlot={sourceIndex} highlighted={highlightedAtOpen} cards=[{CardsSummary()}]");
-        var accepted = dialog.ShowDialog();
-        _appPicker = null;
-        var result = dialog.Result;
-        var picked = accepted == true && result is not null;
-        var origin = adding ? "add-picker" : "switch-picker";
-        _pickerSourceSlot = -1;
-        _pickerHighlightedSlot = -1;
-        RestoreBackdropOrder();
-        if (!picked || _exiting || string.IsNullOrWhiteSpace(result)) return;
-        AppLog.Write($"PickerResult: kind={(adding ? "add" : "switch")} sourceSlot={sourceIndex} highlighted={highlightedAtOpen} picked={result}");
-        PlaceNewApp(result, fromButton: true, sourceSlot: sourceIndex, highlightedForPlacement: highlightedAtOpen, origin: origin);
+        ShowPickerDialog(dialog, result =>
+        {
+            _pickerSourceSlot = -1;
+            _pickerHighlightedSlot = -1;
+            var origin = adding ? "add-picker" : "switch-picker";
+            if (_exiting || string.IsNullOrWhiteSpace(result)) return;
+            AppLog.Write($"PickerResult: kind={(adding ? "add" : "switch")} sourceSlot={sourceIndex} highlighted={highlightedAtOpen} picked={result}");
+            PlaceNewApp(result, fromButton: true, sourceSlot: sourceIndex, highlightedForPlacement: highlightedAtOpen, origin: origin);
+        });
+    }
+
+    private void ShowPickerDialog(AppPickerWindow dialog, Action<string?> onClosed)
+    {
+        _view.SetOverlayInputBlocked(true);
+        dialog.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_appPicker, dialog)) _appPicker = null;
+            _view.SetOverlayInputBlocked(false);
+            RestoreBackdropOrder();
+            onClosed(dialog.Result);
+        };
+        dialog.Show();
     }
     private void CloseSelectedApp()
     {
@@ -2901,13 +2983,18 @@ public sealed class DeskController : IDisposable
         {
             var dialog = new SettingsWindow(_settings);
             _settingsWindow = dialog;
+            _view.SetOverlayInputBlocked(true);
             AppLog.Write("Settings: dialog open");
-            var accepted = dialog.ShowDialog();
-            AppLog.Write($"Settings: dialog closed accepted={accepted?.ToString() ?? "null"}");
-            _settingsWindow = null;
-            if (accepted == true && !_exiting && dialog.Result is not null)
+            dialog.Closed += (_, _) =>
             {
-                _settings = dialog.Result;
+                if (ReferenceEquals(_settingsWindow, dialog)) _settingsWindow = null;
+                _view.SetOverlayInputBlocked(false);
+                var result = dialog.Result;
+                var accepted = result is not null;
+                AppLog.Write($"Settings: dialog closed accepted={accepted}");
+                if (accepted && !_exiting && result is not null)
+                {
+                    _settings = result;
                 _settings.Normalize();
                 _state.CurrentMode = _settings.CurrentMode;
                 _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
@@ -2925,17 +3012,17 @@ public sealed class DeskController : IDisposable
                 SetBottomStatus("设置已保存");
                 _view.InvalidateVisual();
                 AppLog.Write("Settings: applied");
-            }
-            // Always repaint the backdrop after the modal dialog closes. The
-            // previous build only invalidated when settings were saved, which
-            // could leave a layered window black after Cancel/close.
-            _view.InvalidateVisual();
-            _view.UpdateLayout();
-            RestoreBackdropOrder();
+                }
+                _view.InvalidateVisual();
+                _view.UpdateLayout();
+                RestoreBackdropOrder();
+            };
+            dialog.Show();
         }
         catch (Exception error)
         {
             _settingsWindow = null;
+            _view.SetOverlayInputBlocked(false);
             AppLog.Write("Settings error: " + error);
             SetBottomStatus("打开设置失败");
         }
@@ -3259,7 +3346,7 @@ public sealed class DeskController : IDisposable
             }
             else if (command.StartsWith("removerecent:", StringComparison.Ordinal))
             {
-                _ = RemoveRecentAppCloseAllAsync(command.Substring("removerecent:".Length));
+                _ = RemoveRecentAppCloseAllAsync(command.Substring("removerecent:".Length), removeIdentityAliases: true);
             }
             else if (command.StartsWith("removeconfirm:", StringComparison.Ordinal))
             {

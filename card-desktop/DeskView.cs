@@ -32,6 +32,7 @@ public sealed class DeskView : FrameworkElement
     private Point _tooltipMouse;
     private int _marqueeCardIndex = -1;
     private double _marqueeOffset;
+    private bool _overlayInputBlocked;
 
     public DeskView()
     {
@@ -250,6 +251,11 @@ public sealed class DeskView : FrameworkElement
             else if (key.StartsWith("app:", StringComparison.Ordinal)) text = "切换应用";
             else if (key.StartsWith("cardapps:", StringComparison.Ordinal)) text = "查看卡片应用";
             else if (key.StartsWith("add:", StringComparison.Ordinal)) text = "添加卡片";
+            else if (key.StartsWith("page:", StringComparison.Ordinal)
+                && int.TryParse(key.Substring("page:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pageIndex))
+            {
+                text = $"切换到屏幕 {pageIndex + 1}";
+            }
             else if (key.StartsWith("card:", StringComparison.Ordinal)) text = State.ViewMode == "focus" ? "返回三屏卡片布局" : "点击卡片聚焦";
             else if (key.StartsWith("layout:", StringComparison.Ordinal)) text = "切换分屏布局";
             else if (key == "return") text = "返回桌面（三分屏）";
@@ -516,40 +522,38 @@ public sealed class DeskView : FrameworkElement
 
         var dockStartX = GetQuickStartX();
         DrawRecentDock(dc, dockStartX, barTop);
-        if (State.PageCount > 1)
-        {
-            var tabs = GetPageTabButtons(GetRecentDockRight(dockStartX) + 18);
-            for (var i = 0; i < tabs.Count; i++)
-            {
-                var tab = tabs[i];
-                var active = State.CurrentPage == tab.Index;
-                var hovered = _hoverKey == $"page:{tab.Index}";
-                var fill = active ? (Brush)OrangeButtonBrush : (hovered ? PillHover : PillFill);
-                var border = active ? AccentPen : (hovered ? AccentPen : MakePen(PillStroke, 1));
-                dc.DrawRoundedRectangle(fill, border, tab.Rect, 13, 13);
-                DrawText(dc, tab.Label, tab.Rect.Left + 13, tab.Rect.Top + 9, 12.5, SemiBoldTypeface, active ? DarkInk : TextPrimary, tab.Rect.Width - 26);
-            }
-        }
+        DrawPageDots(dc, width, barTop);
         DrawReturnDesktopIcon(dc);
         DrawBottomStatus(dc, width, barTop);
     }
 
-    private static readonly string[] PageTabNames = { "屏幕一", "屏幕二", "屏幕三", "屏幕四", "屏幕五", "屏幕六" };
-
-    private List<(int Index, string Label, Rect Rect)> GetPageTabButtons(double startX)
+    private List<(int Index, Rect Rect)> GetPageDotRects(double width, double barTop)
     {
-        var result = new List<(int, string, Rect)>();
+        var result = new List<(int, Rect)>();
         if (State.IsDetail || State.PageCount <= 1) return result;
-        var y = ActualHeight - DeskGeometry.BottomBarHeight + BottomControlYOffset;
-        var x = startX;
-        for (var i = 0; i < Math.Min(State.PageCount, PageTabNames.Length); i++)
+        const double hit = 18;
+        const double gap = 4;
+        var total = State.PageCount * hit + (State.PageCount - 1) * gap;
+        var startX = Math.Max(8, (width - total) / 2);
+        var y = barTop + 2;
+        for (var i = 0; i < State.PageCount; i++)
         {
-            var label = PageTabNames[i];
-            var width = 26 + MeasureWidth(label, 12.5, SemiBoldTypeface);
-            result.Add((i, label, new Rect(x, y, width, 42)));
-            x += width + 8;
+            result.Add((i, new Rect(startX + i * (hit + gap), y, hit, hit)));
         }
         return result;
+    }
+
+    private void DrawPageDots(DrawingContext dc, double width, double barTop)
+    {
+        foreach (var (index, rect) in GetPageDotRects(width, barTop))
+        {
+            var active = State.CurrentPage == index;
+            var hovered = _hoverKey == $"page:{index}";
+            var center = new Point(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+            var radius = active ? 4.0 : 3.0;
+            var fill = active ? (Brush)TextPrimary : (hovered ? Accent : MakeBrush(112, 124, 136));
+            dc.DrawEllipse(fill, null, center, radius, radius);
+        }
     }
 
     private void DrawLayoutSection(DrawingContext dc, double startX, double barTop)
@@ -659,10 +663,12 @@ public sealed class DeskView : FrameworkElement
         var result = new List<(RecentAppItem, Rect)>();
         var y = ActualHeight - DeskGeometry.BottomBarHeight + BottomControlYOffset;
         var x = startX + 42 + 8;
-        foreach (var item in (State.RecentApps ?? new List<RecentAppItem>()).Take(10))
+        var items = (State.RecentApps ?? new List<RecentAppItem>()).Take(20).ToList();
+        var gap = items.Count <= 16 ? 6 : items.Count <= 18 ? 4 : items.Count <= 19 ? 2 : 0;
+        foreach (var item in items)
         {
             result.Add((item, new Rect(x, y, 42, 42)));
-            x += 48;
+            x += 42 + gap;
         }
         return result;
     }
@@ -856,8 +862,21 @@ public sealed class DeskView : FrameworkElement
 
     private void DrawSplitters(DrawingContext dc, double width, double height)
     {
-        // Intentionally draw no drag handle or floating width badge over the
-        // neighboring card. The gap remains draggable and card widths still snap.
+        if (State.IsDetail) return;
+        var columns = DeskGeometry.ColumnRects(width, height, State.ColumnSpans);
+        if (columns.Length < 2) return;
+        for (var i = 0; i < columns.Length - 1; i++)
+        {
+            var gapLeft = columns[i].Right;
+            var gapRight = columns[i + 1].Left;
+            if (gapRight - gapLeft < 2) continue;
+            var x = (gapLeft + gapRight) / 2;
+            var y = columns[i].Top + columns[i].Height / 2;
+            var active = _hoverKey == $"split:{i}" || (_drag is not null && _drag.Index == i);
+            var bar = new Rect(x - 2.5, y - 32, 5, 64);
+            var fill = active ? (Brush)Accent : MakeBrush(92, 105, 118);
+            dc.DrawRoundedRectangle(fill, null, bar, 2.5, 2.5);
+        }
     }
 
     private static void DrawBrandGlyph(DrawingContext dc, Rect badge)
@@ -1112,7 +1131,7 @@ public sealed class DeskView : FrameworkElement
             if (_recentEditMode && !entry.Item.IsClosing && GetRecentRemoveHitRect(entry.Rect).Contains(point)) return $"removerecent:{entry.Item.Key}";
             if (entry.Rect.Contains(point)) return $"recent:{entry.Item.Key}";
         }
-        foreach (var entry in GetPageTabButtons(GetRecentDockRight(layoutStart) + 18))
+        foreach (var entry in GetPageDotRects(ActualWidth, ActualHeight - DeskGeometry.BottomBarHeight))
         {
             if (entry.Rect.Contains(point)) return $"page:{entry.Index}";
         }
@@ -1246,9 +1265,22 @@ public sealed class DeskView : FrameworkElement
         if (!_recentEditMode) CancelRecentPress(true);
     }
 
+    public void SetOverlayInputBlocked(bool blocked)
+    {
+        _overlayInputBlocked = blocked;
+        if (blocked)
+        {
+            HideTooltip();
+            _hoverKey = null;
+            Cursor = Cursors.Arrow;
+            InvalidateVisual();
+        }
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_overlayInputBlocked) return;
         var point = e.GetPosition(this);
         _tooltipMouse = point;
         if (_recentPressKey is not null && !_recentPressSynthetic && !_recentEditMode
@@ -1290,6 +1322,11 @@ public sealed class DeskView : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
+        if (_overlayInputBlocked)
+        {
+            e.Handled = true;
+            return;
+        }
         if (!e.Handled && State.PageCount > 1 && State.ViewMode != "detail")
         {
             PageRequested?.Invoke(e.Delta > 0 ? -1 : 1);
@@ -1300,6 +1337,11 @@ public sealed class DeskView : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
+        if (_overlayInputBlocked)
+        {
+            e.Handled = true;
+            return;
+        }
         HideTooltip();
         var point = e.GetPosition(this);
         var key = HitKey(point);
@@ -1387,6 +1429,11 @@ public sealed class DeskView : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_overlayInputBlocked)
+        {
+            e.Handled = true;
+            return;
+        }
         if (_recentPressKey is not null)
         {
             var pressedKey = _recentPressKey;

@@ -15,6 +15,7 @@ namespace CardDesk;
 
 public sealed class AppCatalogWindow : Window
 {
+    private bool _closing;
     private static readonly Color[] Palette =
     {
         Color.FromRgb(255, 138, 61),
@@ -181,6 +182,15 @@ public sealed class AppCatalogWindow : Window
         };
         panel.Child = root;
         Content = panel;
+        Closing += (_, _) => _closing = true;
+        Deactivated += (_, _) =>
+        {
+            if (_closing || !IsVisible) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_closing && IsVisible) Close();
+            }));
+        };
     }
 
     private static void ScrollSlowly(ScrollViewer viewer, double delta)

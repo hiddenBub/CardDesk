@@ -20,6 +20,7 @@
 - 对在管窗口可见集合命中：若原在 `_viewHidden`，移除并 `_windows.Unpark(managed)`。
 - 否则 `!Native.IsIconic` 时执行 `_windows.ParkOffscreen(managed)`，加入 `_viewHidden`，`managed.IsMinimized=true`。
 - 当前源码（R19 实验）`ParkOffscreen` 将窗口移到 `(-32000 - slot*64, -32000)`，保持 restored/visible 状态但位于桌面之外，用 `SWP_NOSIZE|NOZORDER|NOACTIVATE|SWP_NOSENDCHANGING`。`Unpark` 必要时 restore/show，把真实位置交给紧随的 `RepositionAll`。
+- **R33 停靠窗口与关闭事务**：上述停靠窗口的 `IsWindowVisible` 仍为 true。工作台删除事务的 `anyVisible` 现在额外排除 `_viewHidden`，因此位于屏幕外的停靠窗不会被误判为“用户可见的保存/确认窗口”而阻止 8 秒宽限后的强制结束；真实 Clash Verge 的删除尚未重新实机验证（见测试记录），记事本停放后从工作台删除已实测成功。
 
 这是 `[实现]` 但 **`[未验收]`**：R19 的临时实机记录显示旧的隐藏方案会让合成窗口恢复为空白/浅蓝伪影，新离屏方案尚未完成全量验证；页面卡隐藏时普通 Win32 窗口也满足“可见但离屏”，候选枚举、Alt+Tab、任务栏缩略图、截图采集和 smoke helper 都可能把它们当可见窗口。
 
@@ -86,6 +87,7 @@
 - **R30 全量静态审计后**，安装版与 `dist` SHA256 均为 `E1199BC16499FA3EDC37F72665398560F5E56348C2E3D19FC9B29A0CB7FAAD12`；新增 `adoptaudit:static`，本机 124 个安装应用静态清单为 75 EXE / 35 UWP / 14 Shell，报告 `%LOCALAPPDATA%\CardDesk\adopt-audit-static.tsv`；动态逐应用启动审计尚未执行，规则测试 45 项通过。
 - **R31 第一批 20 应用动态审计后**，安装版与 `dist` SHA256 均为 `D5419795DC36585678E3E3780B6343DE155292CB19E00EBC80FA6C1AF7C38BCF`；17/20 ADOPTED，3 NOT_ADOPTED（截图工具/步骤记录器/任务管理器）；固定归属/每卡 3 应用/跨页/关闭规则通过；`adoptcheck` 旧窗口误判已修复；详见 [adopt-audit-batch1.md](../tests/adopt-audit-batch1.md)，规则测试 45 项通过。
 - **R32 空屏回收与卡片应用列表后**，安装版与 `dist` SHA256 均为 `7CB02D67946E4BDCE0C688D30BDCEF5BD18801701E92A5309B551B1BF328B914`；实机日志 `PagesTrim: cards=3 page=0 selected=2` 与 `CardAppsOpen` / `CardAppsSwitch` 验证空页回收和卡片绑定应用列表；规则测试 45 项通过。
+- **R33 交互与删除修复后**，安装版与 `dist` SHA256 均为 `CF32A8AC392AF7B277E933E121798A07786E073873F74B22D5A493279A14F498`；实机验证应用目录/设置/卡片列表点击弹窗外关闭且不崩溃，页点点击与 Win+1/2/Left/Right 切屏，工作台扩容/自适应间距，记事本静态/动态别名同身份复用，以及第二屏停放后从工作台删除 Notepad；规则测试 45 项通过。真实 Clash Verge 的强制删除未执行（避免关闭用户代理进程），其修复逻辑与待复测状态见 [测试记录](../tests/test-results.md)。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。
