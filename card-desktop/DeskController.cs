@@ -560,6 +560,7 @@ public sealed class DeskController : IDisposable
         _view.CardAppsRequested += OnCardAppsRequested;
         _view.MessagesRequested += OpenMessageCenter;
         _view.RecentAppRequested += OpenRecentApp;
+        _view.RecentAppNewInstanceRequested += OpenRecentAppNewInstance;
         _view.RecentAppDeleteRequested += OnRecentAppDeleteRequested;
         _view.AppCatalogRequested += OpenAppCatalog;
     }
@@ -1756,8 +1757,22 @@ public sealed class DeskController : IDisposable
         foreach (var managed in _managed)
         {
             if (!_windows.IsAlive(managed) || managed.ProcessId == (uint)Environment.ProcessId) continue;
-            if (managed.SlotIndex < 0 || managed.SlotIndex >= _settings.Cards.Count) continue;
-            if (string.Equals(_settings.Cards[managed.SlotIndex].AppKey, key, StringComparison.OrdinalIgnoreCase))
+            if (result.Contains(managed.Handle)) continue;
+            var managedCandidate = new WindowCandidate
+            {
+                Handle = managed.Handle,
+                ProcessId = managed.ProcessId,
+                Title = managed.Title,
+                ClassName = managed.ClassName,
+                ProcessName = managed.ProcessName,
+                AppUserModelId = WindowIdentityReader.GetAppUserModelId(managed.Handle),
+                ImagePath = WindowIdentityReader.GetProcessPath(managed.ProcessId),
+            };
+            var cardMatches = !_modeSwitching
+                && managed.SlotIndex >= 0
+                && managed.SlotIndex < _settings.Cards.Count
+                && string.Equals(_settings.Cards[managed.SlotIndex].AppKey, key, StringComparison.OrdinalIgnoreCase);
+            if (ApplicationWindowResolver.IsMatch(target, managedCandidate) || cardMatches)
             {
                 result.Add(managed.Handle);
             }
@@ -1832,6 +1847,54 @@ public sealed class DeskController : IDisposable
         AppLog.Write($"RecentApp: key={key} homeSlot=-1 action=place-from-recent highlighted={_selectedCardIndex} page={_settings.CurrentPage}");
         PlaceNewApp(key, fromButton: false, sourceSlot: -1, highlightedForPlacement: _selectedCardIndex, origin: "recent");
     }
+
+    private void OpenRecentAppNewInstance(string key)
+    {
+        if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey))
+        {
+            SetBottomStatus("正在切换或关闭应用，请稍后再试");
+            return;
+        }
+        var target = AppCatalog.Get(key);
+        if (target is null) return;
+        var launchKey = key;
+        var launchTarget = target;
+        var identityHome = FindHomeCardByIdentity(key, out var boundKey);
+        if (identityHome >= 0 && AppCatalog.Get(boundKey) is { } boundTarget)
+        {
+            launchKey = boundKey;
+            launchTarget = boundTarget;
+        }
+        var before = GetAppInstanceHandles(key).Count;
+        AppLog.Write($"RecentNewInstance: key={key} launchKey={launchKey} label={launchTarget.Label} existing={before} action=launch");
+        if (!TryLaunch(launchTarget, launchToken: null, allowNewInstance: true))
+        {
+            SetBottomStatus($"无法创建“{launchTarget.Label}”新实例", 6000);
+            AppLog.Write($"RecentNewInstance: launch-failed key={key} launchKey={launchKey}");
+            return;
+        }
+        SetBottomStatus($"正在创建“{launchTarget.Label}”新实例…", 4000);
+        _ = ReportNewInstanceAsync(key, launchTarget.Label, before);
+    }
+
+    private async Task ReportNewInstanceAsync(string key, string label, int before)
+    {
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(200);
+            var after = GetAppInstanceHandles(key).Count;
+            if (after > before)
+            {
+                AppLog.Write($"RecentNewInstance: created key={key} before={before} after={after}");
+                SetBottomStatus($"已创建“{label}”新实例", 4000);
+                return;
+            }
+        }
+        var finalCount = GetAppInstanceHandles(key).Count;
+        AppLog.Write($"RecentNewInstance: no-new-window key={key} before={before} after={finalCount}");
+        SetBottomStatus($"“{label}”未创建新窗口（可能不支持多实例）", 6000);
+    }
+
     private void OpenAppCatalog()
     {
         if (_appCatalogWindow is not null)
@@ -2323,6 +2386,16 @@ public sealed class DeskController : IDisposable
                     handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
                 }
             }
+            var hiddenCandidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+            for (var i = 0; i < cards.Count; i++)
+            {
+                if (targets[i] is null || handles[i] != IntPtr.Zero) continue;
+                var hidden = ApplicationWindowResolver.FindBestCandidate(targets[i]!, hiddenCandidates, handles);
+                if (hidden is null) continue;
+                handles[i] = hidden.Handle;
+                if (!candidates.Any(item => item.Handle == hidden.Handle)) candidates.Add(hidden);
+                AppLog.Write($"ApplyConfig: existing hidden key={targets[i]!.Key} hwnd=0x{hidden.Handle.ToInt64():X} -> reveal");
+            }
             AppLog.Write("ApplyConfig: handles=" + string.Join(",", handles.Select(handle => handle == IntPtr.Zero ? "missing" : "0x" + handle.ToInt64().ToString("X"))));
             // Remember windows that existed before a cold launch so that a new
             // top-level window produced by a launcher/helper process can be
@@ -2331,10 +2404,17 @@ public sealed class DeskController : IDisposable
             foreach (var c in candidates) _launchSnapshots.Add(c.Handle);
             _launchCandidates.Clear();
             var launchToken = Guid.NewGuid();
+            var launchIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < cards.Count; i++)
             {
                 if (targets[i] is not null && handles[i] == IntPtr.Zero)
                 {
+                    var identity = AppCatalog.AppIdentityKey(targets[i]!);
+                    if (!launchIdentities.Add(identity))
+                    {
+                        AppLog.Write($"Launch: skip duplicate-in-flight identity={identity} key={targets[i]!.Key}");
+                        continue;
+                    }
                     TryLaunch(targets[i]!, launchToken);
                 }
             }
@@ -2407,6 +2487,11 @@ public sealed class DeskController : IDisposable
                 var managed = _windows.Attach(candidate, i);
                 _managed.Add(managed);
                 _backgroundMinimized.Remove(managed.Handle);
+                if (!Native.IsWindowVisible(managed.Handle) || Native.IsIconic(managed.Handle))
+                {
+                    _windows.Unpark(managed);
+                    AppLog.Write($"ApplyConfig: revealed hidden key={targets[i]?.Key} hwnd=0x{managed.Handle.ToInt64():X}");
+                }
             }
 
             var visibleOthers = _windows.GetCandidates(includeMinimized: false);
@@ -2476,31 +2561,40 @@ public sealed class DeskController : IDisposable
         return IntPtr.Zero;
     }
 
-    private void TryLaunch(ModeTarget target, Guid? launchToken = null)
+    private bool TryLaunch(ModeTarget target, Guid? launchToken = null, bool allowNewInstance = false)
     {
         try
         {
+            if (!allowNewInstance)
+            {
+                var existingInstances = GetAppInstanceHandles(target.Key);
+                if (existingInstances.Count > 0)
+                {
+                    AppLog.Write($"Launch: skip existing-instance key={target.Key} label={target.Label} instances={existingInstances.Count} hwnds=[{string.Join(",", existingInstances.Select(handle => "0x" + handle.ToInt64().ToString("X")))}]");
+                    return false;
+                }
+            }
             var path = target.LaunchPath;
             if (string.IsNullOrWhiteSpace(path))
             {
-                return;
+                return false;
             }
             if (Path.IsPathRooted(path) && !File.Exists(path))
             {
                 AppLog.Write("Launch: path missing " + path);
-                return;
+                return false;
             }
             if (path.StartsWith("aumid:", StringComparison.OrdinalIgnoreCase))
             {
                 var aumid = path.Substring("aumid:".Length);
                 AppLog.Write("Launch: shell AppsFolder " + aumid);
-                Process.Start(new ProcessStartInfo
+                var launched = Process.Start(new ProcessStartInfo
                 {
                     FileName = "explorer.exe",
                     Arguments = "shell:AppsFolder\\" + aumid,
                     UseShellExecute = true,
                 });
-                return;
+                return launched is not null;
             }
             var workspace = GetWorkspace();
             var arguments = (target.ArgumentsTemplate ?? "").Replace("{workspace}", workspace);
@@ -2519,10 +2613,12 @@ public sealed class DeskController : IDisposable
             {
                 _launchedRootProcesses[launchToken.Value] = process.Id;
             }
+            return process is not null;
         }
         catch (Exception error)
         {
             AppLog.Write("Launch error: " + error);
+            return false;
         }
     }
 
@@ -4122,7 +4218,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         TouchRecentApp(appKey);
-        var candidates = _windows.GetCandidates(includeMinimized: true);
+        var candidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
         var candidate = ApplicationWindowResolver.FindBestCandidate(target, candidates, Array.Empty<IntPtr>());
         if (candidate is not null)
         {

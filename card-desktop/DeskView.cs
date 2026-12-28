@@ -112,6 +112,7 @@ public sealed class DeskView : FrameworkElement
     public event Action<int>? CardAppsRequested;
     public event Action? MessagesRequested;
     public event Action<string>? RecentAppRequested;
+    public event Action<string>? RecentAppNewInstanceRequested;
     public event Action<string>? RecentAppDeleteRequested;
     public event Action? AppCatalogRequested;
 
@@ -277,7 +278,7 @@ public sealed class DeskView : FrameworkElement
                 var recentKey = key.Substring("recent:".Length);
                 var recent = State.RecentApps?.FirstOrDefault(item => item.Key == recentKey);
                 var recentTitle = recent is not null && !string.IsNullOrWhiteSpace(recent.Title) ? recent.Title : recentKey;
-                text = _recentEditMode ? $"{recentTitle} · 点击空白处退出编辑" : $"{recentTitle} · 长按 2 秒可删除";
+                text = _recentEditMode ? $"{recentTitle} · 点击空白处退出编辑" : $"{recentTitle} · 右键新建实例 · 长按 2 秒可删除";
             }
         }
         _pendingTooltip = text;
@@ -1465,6 +1466,42 @@ public sealed class DeskView : FrameworkElement
         _hoverKey = HitKey(e.GetPosition(this));
         Cursor = _hoverKey?.StartsWith("split:", StringComparison.Ordinal) == true ? Cursors.SizeWE : Cursors.Arrow;
         InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonDown(e);
+        if (_overlayInputBlocked)
+        {
+            e.Handled = true;
+            return;
+        }
+        var point = e.GetPosition(this);
+        var key = HitKey(point);
+        if (key is null || !key.StartsWith("recent:", StringComparison.Ordinal))
+        {
+            return;
+        }
+        var recentKey = key.Substring("recent:".Length);
+        var recent = State.RecentApps?.FirstOrDefault(item =>
+            string.Equals(item.Key, recentKey, StringComparison.OrdinalIgnoreCase));
+        if (recent is null || recent.IsClosing)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (_recentPressKey is not null)
+        {
+            CancelRecentPress(true);
+        }
+        if (_recentEditMode)
+        {
+            ExitRecentEditMode();
+        }
+        HideTooltip();
+        AppLog.Write($"DeskView: recent new-instance click key={recentKey}");
+        RecentAppNewInstanceRequested?.Invoke(recentKey);
         e.Handled = true;
     }
 

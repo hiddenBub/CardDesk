@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R34：默认单实例与工作台右键新建实例
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `A21C07522C3E9FFCE7DFCC86B8C53886A396074785305A3B1353B126DC839E54`。规则测试 `45 passed, 0 failed`。本轮最终测试结束时 CardDesk pid `5036`，CardDesk/EdgeGlide Responding；settings SHA256 前缀 `CFA32FFC168EE42B` 与测试前备份 `%TEMP%\carddesk-r39-user-settings.json`、`carddesk-r40-user-settings.json` 均一致：C1 当前 `dsh` 绑定 `dsh,code`，C2 当前 `clash` 绑定 `edge,clash,terminal`，C3 当前微信绑定 `微信,此电脑,画图`，C4 当前 `Microsoft.Windows.Explorer`，C5 当前 `explorer`，C6 当前 `io.github.clash-verge-rev.clash-verge-rev`，cards=6、page=0。用户可能继续操作，以上只是本轮结束时的状态。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 默认启动跳过已有实例（含同身份别名） | PASS | 最终启动日志 `ApplyConfig: handles=0x404AE,0x4065E,0x21051E,0x880A6E,0x2E0A92,missing` → `Launch: skip existing-instance key=io.github.clash-verge-rev.clash-verge-rev label=Clash Verge instances=1 hwnds=[0x4065E]`；03:14 启动同一守卫日志也有相同跳过。C6 重复 Clash 别名不再发起 `Launch: shell AppsFolder ...`；`TryLaunch` 默认检查 `GetAppInstanceHandles`，同一次 ApplyConfig 另用 `launchIdentities` 按身份去重。 |
+| 默认单实例守卫的旧托管窗口误判修复 | PASS | 首次测试 `adoptcheck:notepad` 失败为 `AdoptCheck: result=NOT_ADOPTED ... slotManaged=False`，日志显示 `Launch: skip existing-instance key=notepad ... instances=1 hwnds=[0x404AE]`；0x404AE 是切换前 C1 的旧托管 DSH 窗口。根因是 `GetAppInstanceHandles` 用已变更的卡片 `AppKey=notepad` 归属旧 `_managed` 句柄。修复为按窗口真实进程/标题/AUMID 匹配托管窗口，并仅在 `!_modeSwitching` 稳定状态保留卡片 AppKey 回退。重新部署后 `recentapp:notepad` 从 0 启动：`Launch: C:\WINDOWS\system32\notepad.exe`、`Launch: pid=35364`、`Attach hwnd=0x9500C0 class=Notepad`，Notepad 进程数变 1。 |
+| 工作台左键不新增实例 | PASS | C1 已绑定 notepad 且 Notepad 为 1 个进程/1 个窗口时左键工作台记事本图标（物理坐标约 1445,1557）：`beforeProc=1 beforeWin=1`，`afterLeftProc=1 afterLeftWin=1`；日志只有 `RecentApp: key=notepad ... action=dispatch` / `RecentApp: key=notepad homeSlot=0 action=dispatch`，无 `Launch:`。两个实例时再左键仍为 2→2，无第三个进程。 |
+| 工作台右键创建新实例 | PASS | 同一位置右键：日志 `DeskView: recent new-instance click key=notepad` → `RecentNewInstance: key=notepad launchKey=notepad label=草稿 existing=1 action=launch` → `Launch: C:\WINDOWS\system32\notepad.exe`、`pid=17924` → `RecentNewInstance: created key=notepad before=1 after=2`。Notepad 进程/窗口从 1/1 变为 2/2，工作台刷新为 `草稿[notepad]x2` 与 `记事本[{1AC14E77...}\notepad.exe]x2`；CardDesk 存活。 |
+| 测试清理与用户设置恢复 | PASS | `--command removerecent:notepad` 关闭两实例：`RecentDelete: request-close key=notepad hwnd=0x9500C0 posted=True` 与 `hwnd=0x370618 posted=True`，`completed key=notepad requested=2 posted=2 postFailed=0 cardBindingsUpdated=True activeSwitchNeeded=True`；Notepad 进程数 0，C1 恢复绑定 `dsh,code`。清理时 `ApplyConfig` 尚在等待，立即 `recentapp:dsh` 被拒使 C1 暂时为 code；等待 `ApplyConfig: completed` 后再切回 dsh，最终 `settingsHash=CFA32FFC168EE42B` 与备份一致，CardDesk 存活。 |
+
+边界：本轮只验证记事本与 C6 重复 Clash 别名，未对全部 124 个应用逐类验证“隐藏实例回退”；没有新增纯规则测试，45/45 为既有规则测试。微信、Clash 等强单实例应用在右键时可能无法产生第二个窗口，右键方法会异步检查并提示“可能不支持多实例”；右键新建的第二窗口是普通顶层窗口，不会自动成为同卡的第二托管窗口；CardDesk 的右键入口只覆盖工作台图标，不影响应用目录/卡片按钮。真实 Clash Verge 仍未强制结束，避免关闭用户代理。
+
 ## 2026-12-28 R33：弹窗外点关闭、页点快捷键、工作台扩容与同身份删除修复
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `CF32A8AC392AF7B277E933E121798A07786E073873F74B22D5A493279A14F498`。规则测试 `45 passed, 0 failed`。本轮测试结束时（02:56）CardDesk pid `33668`、EdgeGlide pid `23636`，均 Responding；settings SHA256 前缀 `CFA32FFC168EE42B` 与测试开始备份 `%TEMP%\carddesk-r38-user-settings.json` 一致：C1 当前 `dsh` 绑定 `dsh,code`，C2 当前 `clash` 绑定 `edge,clash,terminal`，C3 当前微信绑定 `微信,此电脑,画图`，C4 当前 `Microsoft.Windows.Explorer`，C5 当前 `explorer`，C6 当前 `io.github.clash-verge-rev.clash-verge-rev`，cards=6、page=0。用户可能继续操作，以上只是本轮结束时的状态。

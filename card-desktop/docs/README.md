@@ -15,6 +15,7 @@
 > R31 第一批 20 应用动态审计：17 ADOPTED / 3 NOT_ADOPTED（截图工具、步骤记录器、任务管理器）；固定归属、每卡 3 应用、第 4 个跨页新建、单/多应用卡关闭均实测通过；修复 `adoptcheck` 把切换前旧窗口误判为新应用的问题。详见 [adopt-audit-batch1.md](../tests/adopt-audit-batch1.md) 与 [01 §8](./01-architecture-and-state.md)。
 > R32 空屏回收与卡片应用列表：三卡组完全无绑定时自动移除空页（第二屏在最后一个应用关闭/移除后消失），同步修正页码、选中卡和托管槽位；分页规划仍要求当前屏三张卡各满 3 个应用，不是只看 C3。卡片头部新增“列表”按钮，打开仅列出该卡绑定应用的弹窗（真实图标/名称/当前标记，点击切换）。
 > R33 交互与删除修复：应用目录/设置/卡片应用列表改为非模态弹窗，失活（点击弹窗外）延迟关闭且用 `_closing` 防关闭重入；背景层在弹窗打开时阻止鼠标穿透。卡片列间居中显示 5×64 宽度提示条（悬停/拖动强调色）。多页时在底部工作条顶部绘制圆点（当前页白色、其余灰色），支持点击和 Win+1..9/Win+Left/Win+Right 切屏。工作台最多 20 项、按数量自适应间距且不再按语义去重。新应用按应用身份复用已有绑定；工作台删除同时清理同身份别名绑定，停靠/视图隐藏窗口不再误判为“可见保存确认”而阻止强制关闭。详见 [04 调度](./04-card-and-recent-dispatch.md)、[05 可见性](./05-visibility-restore-and-compatibility.md)、[07 路线](./07-roadmap-and-acceptance.md) 与 [测试记录](../tests/test-results.md)。
+> R34 默认单实例与右键新建实例：普通启动前检查同一应用是否已有运行实例（可见/最小化/后台/隐藏顶层窗口），已有则跳过 `TryLaunch` 并复用或显示已有窗口；同一应用身份在单次 `ApplyConfigurationAsync` 中只允许发起一次启动。工作台图标左键仍只切换/落卡，右键直接创建新实例（`allowNewInstance` 绕过单实例守卫）；右键后异步检查是否出现新窗口，若应用不支持多实例则在底部提示。详见 [04 调度](./04-card-and-recent-dispatch.md) 与 [测试记录](../tests/test-results.md)。
 
 ## 一句话结论
 
@@ -81,6 +82,7 @@
 | 第一批 20 应用动态审计（R31） | 部分完成 `[已实机验证]` | 17/20 ADOPTED，3 NOT_ADOPTED（截图工具/步骤记录器/任务管理器）；经典 Win32 与 UWP ApplicationFrameWindow 通用路径重复验证；固定归属、每卡 3 应用、跨页新建、单/多应用关闭规则通过；详细表见 `tests/adopt-audit-batch1.md` |
 | 空屏回收与卡片应用列表（R32） | 已实现 `[已实机验证]` | 完全空的三卡页自动移除（日志 `PagesTrim: cards=3 page=0 selected=2`）；卡片头部列表按钮弹出该卡绑定应用（日志 `CardAppsOpen` / `CardAppsSwitch`），实机在 C1 查看 3 个应用并切换到 CardDesk；分页规则仍检查当前屏三张卡容量 |
 | 弹窗外点关闭、宽度提示条、页点与快捷键（R33） | 已实现 `[已实机验证]` | 应用目录/设置/卡片应用列表打开后点击弹窗外空白均关闭且 CardDesk 不崩溃；列间显示 5×64 宽度提示条（截图确认）；底部工作条顶部绘制页点（当前白/其余灰），点击与 Win+1/2/Left/Right 切屏实测通过；详见 [04 调度](./04-card-and-recent-dispatch.md) 与 [测试记录](../tests/test-results.md) |
+| 默认单实例与工作台右键新建实例（R34） | 已实现 `[已实机验证]` | `TryLaunch` 默认检查 `GetAppInstanceHandles`，已有实例时写 `Launch: skip existing-instance` 并跳过；`ApplyConfigurationAsync` 复用隐藏已有窗口并做同身份 in-flight 去重。工作台左键不新增实例（实测 1→1、2→2）；右键记事本创建第二个实例（1→2，`RecentNewInstance: created before=1 after=2`），工作台显示 `[notepad]x2`；清理后 Notepad 0 个、C1 恢复 `dsh,code`。详见 [04 调度](./04-card-and-recent-dispatch.md) 与 [测试记录](../tests/test-results.md) |
 | 卡片头部“关闭”按钮（R26） | 已实现 `[已实机验证]` | 单应用卡：关闭该应用全部实例→移除绑定→空卡收起；多应用卡：只关闭当前顶部应用→移除其绑定→保留卡片并切到剩余绑定应用；与工作台删除共用 8 秒宽限/托盘隐藏强制收尾；`--command closecard` 仍是旧 legacy 路径 |
 | 通用“关闭单个应用”入口（`closeapp`） | **未完整闭环** `[缺陷]` | 仍只向当前选中卡活动窗口发异步请求；生产删除入口已有事务，但其他打开的关闭路径未统一 |
 | 关闭整张卡 | **未闭环** `[缺陷]` | 立即移除跟踪和绑定，不等应用真正退出；后台枚举只覆盖一类隐藏状态 |

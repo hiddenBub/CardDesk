@@ -66,6 +66,8 @@
 7. 异步 `ApplyConfigurationAsync(...,activateSelected:true)`，旧活动同卡窗口由 ApplyConfig 后台化，新/恢复的目标由 Resolver 找句柄或 `TryLaunch`，完成后拉前台。
 8. 结构日志 `PlaceApp: key origin highlighted button -> slot page count reason needsNewPage pages cards=[...]`。
 
+**R34 默认单实例守卫**：`TryLaunch(target, launchToken, allowNewInstance=false)` 在启动前先调用 `GetAppInstanceHandles(target.Key)`；只要该应用已有任一可见、最小化、后台或尚未跟踪的隐藏顶层窗口，就写 `Launch: skip existing-instance key=... instances=N hwnds=[...]` 并跳过启动。`ApplyConfigurationAsync` 在启动前用 `GetCandidates(includeMinimized:true, includeUntrackedHidden:true)` 做一次隐藏已有窗口回退，命中时写 `ApplyConfig: existing hidden key=... hwnd=... -> reveal`，并把窗口 `Unpark` 显示到卡片；同一次 ApplyConfig 还用 `AppCatalog.AppIdentityKey` 维护 `launchIdentities`，对同一身份的多个别名只允许一次启动（日志 `Launch: skip duplicate-in-flight identity=...`）。`GetAppInstanceHandles` 的托管窗口回退按窗口真实进程/标题/身份匹配；仅在非切换稳定状态下才保留卡片 `AppKey` 归属回退，避免切换顶部应用时把旧托管窗口误判成新应用实例。`FocusOrLaunchApp` 同样把未跟踪隐藏窗口纳入查找，避免托盘/隐藏实例被再次启动。
+
 ### 3.3 `ActivateBoundApp`（绑定应用置顶）
 
 - 断言 key 在 `card.BoundApps`；若已是 `AppKey`：同一页同卡再次点最近项进入 focus（已聚焦则保持），别的选中卡/其他页只 `SelectCard` 置顶并切页。
@@ -81,6 +83,7 @@
 2. `openKeys` 只有两类：当前有可见/最小化/受跟踪候选命中，或**上一次已经在最近 dock 中且仍有隐藏真实实例**（防应用关闭主窗只藏托盘时被误判为已退出）。`BoundApps`、`AppKey` 或固定键本身**不再自动产生最近项**：关闭或删除后它们会消失，即使仍保留卡片绑定。重新从卡片占位启动后才重新出现。
 3. 最近的稳定顺序仍是：正在运行的 `dsh`、`edge` 固定优先（缺席时后面的项左移），其余按 `SemanticRank`、`AppKey` 排序，不按点击时间；R33 起不再按 `SemanticBucket` 去重，同一应用的静态/动态别名可同时显示；最多 20 项，应用目录独立在左。`GetRecentAppButtons` 根据项数自适应间距：≤16 项 6 DIP、≤18 项 4 DIP、≤19 项 2 DIP、20 项 0 DIP，避免第 17–20 个已运行应用被旧上限挤掉。
 4. 每项 `InstanceCount` 取全部真实实例数（含隐藏、多进程/多窗口），`IsActive` 比选中卡 `AppKey`，`IsClosing` 对应删除事务中的键；刷新后只在签名变化时写 `RecentApps:` 日志便于验证。
+5. R34 工作台交互：左键 `recent:<key>` 仍走原 `OpenRecentApp`（已绑定则切换/聚焦，未绑定则按规则落卡），不会绕过单实例守卫；右键 `OnMouseRightButtonDown` 命中 `recent:<key>` 才触发 `RecentAppNewInstanceRequested`。悬停提示为“右键新建实例 · 长按 2 秒可删除”，编辑态右键会先退出编辑态再创建。
 
 ### 4.1 长按编辑态、删除入口与事务
 
@@ -103,7 +106,14 @@
 - 控制器在弹窗打开期间调用 `DeskView.SetOverlayInputBlocked(true)`，阻止鼠标移动/按下/抬起/滚轮穿透到底层卡片；关闭回调恢复输入并重绘背景。
 - 实机验证：应用目录、设置、卡片列表打开后点击弹窗外空白均关闭，日志 `Settings: dialog closed accepted=False`，CardDesk 存活；详见 [测试记录](../tests/test-results.md)。
 
-### 4.3 仍存在的通用调度接缝
+### 4.3 R34 工作台右键新建实例
+
+- `DeskView.OnMouseRightButtonDown` 在非 overlay 状态下命中 `recent:<key>` 且该项非 `IsClosing` 时，取消长按计时、退出编辑态并触发 `RecentAppNewInstanceRequested`；无右键菜单，右键本身直接执行新建。日志 `DeskView: recent new-instance click key=...`。
+- `DeskController.OpenRecentAppNewInstance` 先检查 `_exiting/_modeSwitching/_removingRecentKey`；若工作台 key 的同身份应用已绑定到卡片，则使用绑定 key 的 `ModeTarget` 作为 `launchTarget`，否则用当前 key。它调用 `TryLaunch(..., allowNewInstance:true)` 显式绕过默认单实例守卫；启动失败提示“无法创建新实例”，启动后 `ReportNewInstanceAsync` 每 200ms 检查工作台实例数，新增窗口则写 `RecentNewInstance: created key=... before=N after=M` 并提示“已创建新实例”，4 秒仍无新增窗口则写 `no-new-window` 并提示可能不支持多实例。
+- 语义边界：右键新建的是新的顶层窗口/进程实例，不自动把第二个窗口塞进同一张卡（CardDesk 当前一卡一托管窗口）；新窗口保持普通顶层窗口，工作台实例计数会增加；之后的普通切换/ApplyConfig 可以选择其中一个实例并把其它可见实例最小化/后台化。对 Windows 11 记事本等自带多窗口/标签策略的应用，启动请求可能被应用合并到一个窗口，届时会收到不支持多实例提示；对微信、Clash 等强单实例应用也不能保证产生第二个窗口。
+- 实机验证：记事本 1 个实例时左键后仍 1/1；右键后 2/2，日志 `RecentNewInstance: created before=1 after=2`，工作台 `[notepad]x2`；两实例时再左键仍 2/2。清理后 `RecentDelete: completed requested=2 posted=2`、Notepad 0 个、C1 恢复。详见 [测试记录](../tests/test-results.md)。
+
+### 4.4 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
