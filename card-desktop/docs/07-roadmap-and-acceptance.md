@@ -1,4 +1,4 @@
-# 07 缺口优先级、修复路线与验收标准
+﻿# 07 缺口优先级、修复路线与验收标准
 
 > 以下全部是 `[建议]` / 目标，不是已实现承诺。当前基线：本地与 GitHub `main` 为 `cff1c6c`；文档审计日 2026-12-27。
 
@@ -133,7 +133,7 @@
 
 ## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25）
 
-- `[已完成并实机验证]` **最近应用删除专项**：R21 平时无叉号；长按任一最近应用约2秒进入编辑态，除应用目录外的全部最近按钮绕自身中心晃动并显示右上角 `×`（应用目录、模式、消息等静止）；R22 每个按钮进入时获得独立随机初始相位/角度，不再同步摆动；退出后恢复。点击 `×` → 确认窗显示实例数 → 枚举目标应用全部真实顶层实例（含后台/隐藏真实窗口、多进程/多窗口，排除0×0辅助窗）→ 只发 `WM_CLOSE` → 等待真实退出 → 最近项/状态清理；最长8秒失败保留、不静默强杀；取消不关闭；普通关闭后自动从最近项消失（最多一 Tick）；卡片 `BoundApps` 保留为期望配置。测试与日志见 [tests/test-results.md](../tests/test-results.md)。
+- `[已完成并实机验证]` **最近应用删除专项**：R21 平时无叉号；长按任一最近应用约2秒进入编辑态，除应用目录外的全部最近按钮绕自身中心晃动并显示右上角 `×`（应用目录、模式、消息等静止）；R22 每个按钮进入时获得独立随机初始相位/角度，不再同步摆动；退出后恢复。点击 `×` → 确认窗显示实例数 → 枚举目标应用全部真实顶层实例（含后台/隐藏真实窗口、多进程/多窗口，排除0×0辅助窗）→ 只发 `WM_CLOSE` → 等待真实退出 → 最近项/状态清理；最长8秒失败保留、不静默强杀；取消不关闭；普通关闭后自动从最近项消失（最多一 Tick）；普通关闭时卡片 `BoundApps` 保留为期望配置，R25 显式最近删除成功后则移除绑定并收起空卡。测试与日志见 [tests/test-results.md](../tests/test-results.md)。
 - `[已完成并实机验证]` **R22 缺陷修复**：VS Code 点分 shell 身份不再退化为通配 `microsoft` 模式；隐藏 Microsoft Defender 不再被当作 VS Code 实例，真实 VS Code 关闭后不再残留虚假超时项（`IDENT-01..03`）。Git Bash 启动器映射到真实 `mintty` 自绘窗口，进入中间卡并显示 CardDesk 切换/添加/关闭按钮；绑定的等待中/未运行卡片也可用这三个按钮（`IDENT-04`；41 项规则测试通过）。
 - `[已完成并实机验证]` **R23 统一普通应用顶部栏**：`IsNativeFramedWindow` 仅剩 `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS` 两个原生例外；其余普通窗口（含 WS_CAPTION 的经典 Win32/WPF/WinForms/fixed dialog）统一 `CustomChrome=true` 并剥离原生 caption。经典外框 `FitClientToTarget=false` 保留菜单/状态栏在 CardDesk 头部下方，避免 Notepad 菜单栏顶住操作按钮；自绘壳保持 `CompensateClientInsets` + 42 DIP 裁剪。`ShouldBlockManagedMouse` 只拦原生例外。`CabinetWClass`（Control Panel）与 `Notepad` 实机截图确认 CardDesk 唯一头部/按钮完整/内容正常；退出 CardDesk 后 Notepad/Edge 原样式恢复；`CHROME-01..03` 通过，总测试 44 项。
 - `[已完成并实机验证]` **R24 打开落卡与 UWP 头部**：应用目录回调不再直接 `InstalledAppService.Launch`，改为 `PlaceNewApp(origin:"catalog", fromButton:false, highlighted=_selectedCardIndex)`；`Microsoft.Windows.Computer/此电脑` 补 `explorer.exe` 可执行身份提示，可匹配英文 `This PC` 窗口。实机 `catalogapp:Microsoft.Windows.Computer` 日志出现 `PlaceApp origin=catalog -> slot=2`、`Attach ... CabinetWClass custom=True`，右卡显示 CardDesk `This PC / 文件` 头部与 Explorer 内容，不再悬浮原生窗口。`ApplicationFrameWindow` 改为 custom chrome，`MeasureApplicationFrameTitlebarDip` 实测 Calculator 32.67 DIP @150% DPI，按 `CropTitlebarDip` 裁掉自绘标题行；截图确认只剩 CardDesk 头部、内容从 Scientific 开始；`IDENT-05` 通过，总测试 45 项。仅 Windows Terminal 仍为原生例外。
