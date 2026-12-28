@@ -155,6 +155,22 @@ Check("IDENT-04 Git Bash maps its launcher to the real mintty window",
     && ApplicationWindowResolver.IsMatch(gitBashTarget, minttyCandidate),
     string.Join("|", gitBashTarget.ProcessPatterns));
 
+// R23 chrome classification: ordinary framed windows use CardDesk chrome;
+// only shared native hosts keep their system titlebar.
+Check("CHROME-01 classic Win32/WPF/WinForms frames use CardDesk chrome",
+    !WindowManager.IsNativeFramedWindow("Notepad", 0x14CF0000)
+    && !WindowManager.IsNativeFramedWindow("CabinetWClass", 0x14CF0000)
+    && !WindowManager.IsNativeFramedWindow("HwndWrapper[WpfApp;;test]", 0x16CF0000)
+    && !WindowManager.IsNativeFramedWindow("WindowsForms10.Window.8.app.0.test", 0x16CF0000));
+Check("CHROME-02 shared native hosts remain explicit native exceptions",
+    WindowManager.IsNativeFramedWindow("ApplicationFrameWindow", 0x16CF0000)
+    && WindowManager.IsNativeFramedWindow("CASCADIA_HOSTING_WINDOW_CLASS", 0x16CF0000));
+Check("CHROME-03 self-drawn shells still use custom chrome",
+    !WindowManager.IsNativeFramedWindow("Chrome_WidgetWin_1", 0x36CF0000)
+    && !WindowManager.IsNativeFramedWindow("Qt51514QWindowIcon", 0x14CF0000)
+    && !WindowManager.IsNativeFramedWindow("mintty", 0x14CF0000)
+    && !WindowManager.IsNativeFramedWindow("ConsoleWindowClass", 0x14CF0000));
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

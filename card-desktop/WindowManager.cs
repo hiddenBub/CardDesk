@@ -35,6 +35,13 @@ public sealed class ManagedWindow
     public int DarkTitlebarAttribute { get; set; }
     public int PreviousDarkTitlebar { get; set; }
     public bool IsMinimized { get; set; }
+    /// <summary>
+    /// True for self-drawn shells whose client area must fill the card body
+    /// (Chromium/Qt/mintty). Classic Win32 frames converted to CardDesk chrome
+    /// keep their outer window boundary so native menu/status bars stay below
+    /// the CardDesk header instead of being pulled under its action buttons.
+    /// </summary>
+    public bool FitClientToTarget { get; set; } = true;
     public bool CropTitlebar { get; set; }
     public bool HasCropRegion { get; set; }
     public bool ClipToCard { get; set; }
@@ -108,7 +115,7 @@ public sealed class WindowManager
         return string.Equals(className, "ConsoleWindowClass", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsNativeFramedWindow(string className, long style)
+    public static bool IsNativeFramedWindow(string className, long style)
     {
         if (IsConsoleShellClass(className))
         {
@@ -142,14 +149,13 @@ public sealed class WindowManager
             // permanently "waiting" card.
             return false;
         }
-        // Classic Win32 framed windows already own a usable titlebar and resize frame.
-        // Borderless/self-drawn shells (Chromium, Tauri, popup apps) do not have both
-        // WS_CAPTION and WS_THICKFRAME, so they continue to use CardDesk custom chrome.
-        var hasCaption = (style & Native.WS_CAPTION) == Native.WS_CAPTION;
-        // Fixed-size Win32 apps/dialogs commonly have WS_CAPTION without
-        // WS_THICKFRAME. They still own a native titlebar and must not be
-        // treated as captionless custom shells (e.g. Character Map).
-        return hasCaption;
+        // Every ordinary top-level application window is hosted with CardDesk's
+        // own caption/actions. This includes classic Win32/WPF/WinForms windows
+        // that carry WS_CAPTION and fixed-size dialogs: ApplyCustomChrome removes
+        // the real non-client caption, so the card has one consistent header and
+        // the client content starts directly below it. Only the shared native
+        // hosts in NativeChromeClasses above keep their own frame.
+        return false;
     }
 
     private readonly uint _ownProcessId = (uint)Environment.ProcessId;
@@ -268,6 +274,7 @@ public sealed class WindowManager
             OriginalStyle = original.Style,
             OriginalExStyle = original.ExStyle,
             CustomChrome = original.CustomChrome,
+            FitClientToTarget = IsSelfDrawnChromeShell(candidate.ClassName, original.Style),
         };
         if (managed.CustomChrome)
         {
@@ -289,6 +296,19 @@ public sealed class WindowManager
     public void Forget(IntPtr handle)
     {
         _originalStates.Remove(handle);
+    }
+
+    private static bool IsSelfDrawnChromeShell(string className, long originalStyle)
+    {
+        // These shells already paint a client-area title strip even with
+        // WS_CAPTION, so their client area is aligned to the body and the strip
+        // is cropped. Borderless shells had no WS_CAPTION originally.
+        return (originalStyle & Native.WS_CAPTION) != Native.WS_CAPTION
+            || string.Equals(className, "Chrome_WidgetWin_1", StringComparison.OrdinalIgnoreCase)
+            || className.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase)
+            || IsSelfDrawnQtClassName(className)
+            || IsConsoleShellClass(className)
+            || string.Equals(className, "mintty", StringComparison.OrdinalIgnoreCase);
     }
 
     public bool Position(ManagedWindow managed, Native.RECT target)
@@ -317,7 +337,10 @@ public sealed class WindowManager
                     target.Top -= strip;
                 }
             }
-            target = CompensateClientInsets(managed.Handle, target);
+            if (managed.FitClientToTarget)
+            {
+                target = CompensateClientInsets(managed.Handle, target);
+            }
         }
         // Card clipping is a common layout operation for both custom-chrome and
         // native-framed windows (e.g. PowerShell/Notepad) so switching an app in
@@ -420,7 +443,7 @@ public sealed class WindowManager
                     var regionLeft = managed.ClipRect.Left - target.Left;
                     var regionRight = Math.Min(managed.ClipRect.Right - target.Left, target.Width);
                     var clientBottomLocal = target.Height;
-                    if (managed.CustomChrome && TryGetClientScreenRect(managed.Handle, out var clientScreen))
+                    if (managed.CustomChrome && managed.FitClientToTarget && TryGetClientScreenRect(managed.Handle, out var clientScreen))
                     {
                         clientBottomLocal = clientScreen.Bottom - target.Top;
                     }

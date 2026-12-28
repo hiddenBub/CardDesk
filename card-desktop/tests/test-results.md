@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R23：统一普通应用卡片顶部栏
+
+部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `A1B0EA3F31E82A488A2BAF35EA1360CB8FDE44F828F95647095D84C23A4B418F`。最终规则测试 `44 passed, 0 failed`（原41项 + `CHROME-01..03`）。测试期间用户主动调整了卡片（最终为 `dsh | edge | notepad`），本轮保留用户当前配置、没有用旧备份覆盖；最终 CardDesk/EdgeGlide 均 Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 问题复现：Control Panel 原生标题栏 | PASS | R22 运行日志 `Attach hwnd=0x5F0976 class=CabinetWClass custom=False style=0x14CF0000->0x14CF0000`，中间卡片显示系统标题栏、CardDesk 不画卡头。旧 `IsNativeFramedWindow` 对普通 `WS_CAPTION` 返回 true。 |
+| 普通经典 Win32 统一 custom | PASS | `IsNativeFramedWindow` 仅对 `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS` 返回 true；其他普通窗口统一 custom。部署日志 `Attach hwnd=0x5F0976 class=CabinetWClass custom=True style=0x14CF0000->0x96000000`；2560×1600 截图确认控制面板中卡只有 CardDesk 顶部栏（图标/`System and Security`/类别 + 切换/添加/关闭），地址栏及内容从头部下方开始，无原生 caption。 |
+| Notepad 经典菜单栏窗口 | PASS | 用户新增 Notepad 后日志 `Attach hwnd=0xA40E52 class=Notepad custom=True style=0x14CF0000->0x96000000`；初次部署暴露 `CompensateClientInsets` 按客户区上移 20 DIP（Win32 菜单栏属非客户区），菜单栏顶到 CardDesk 头部遮住右侧按钮。修复 `FitClientToTarget=false` 后，最终截图 `carddesk-r23-notepad-fixed.png` / 头部裁剪图显示 `Untitled - Notepad` / `草稿` + 完整切换/添加/关闭按钮，下方 `File Edit Format View Help` 菜单栏和编辑区完整；窗口外边界从 CardDesk 头部下方开始。 |
+| 自绘窗口回归未受影响 | PASS（分类测试 + 截图） | 同次运行 DSH、Edge 日志仍为 `class=Chrome_WidgetWin_1 custom=True`，截图正常三卡并列；`CHROME-03` 覆盖 Chrome/Qt/mintty/Console custom；`FitClientToTarget=true` 保留自绘窗口 `CompensateClientInsets` + 42 DIP 裁剪路径。 |
+| 经典窗口鼠标守护 | PASS（代码核对） | `ShouldBlockManagedMouse` 对 `CustomChrome=true` 直接返回 false，避免把自定义窗口顶部菜单/工具栏/终端首行当作原生最大化按钮拦截；只有原生例外走旧坐标守卫。最终运行日志未见新的 `Mouse guard: blocked` 记录。 |
+| 退出恢复原样式 | PASS | 管理期间 Notepad style `0x96000000`、Edge style `0x96000000`；正常 `--exit` 后 P/Invoke 读得 Notepad `0x14CF0000`、Edge `0x36CF0000` 且 visible=True；重新启动最终版本日志再次 `custom=True` 附着，卡片仍为 `dsh | edge | notepad`。 |
+| 剩余例外明确 | PASS（设计核对） | `ApplicationFrameWindow`（UWP 共享宿主）与 `CASCADIA_HOSTING_WINDOW_CLASS`（Windows Terminal）仍保留原生标题栏，`CHROME-02` 覆盖；本轮没有谎称已统一这两类。 |
+
 ## 2026-12-27 R22：VS Code 身份修复、Git Bash 接管、等待卡片按钮、随机相位
 
 部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `F679C728CF6EF42A3114CB313652B7235538D07F762A4A4763FDC8C1D43E69EA`。最终规则测试 `41 passed, 0 failed`（原37项 + `IDENT-01..04`）。测试后按原设置重启 CardDesk/EdgeGlide 正常，settings SHA256 前缀 `9B529BF3144D72DF` 与备份一致。

@@ -332,7 +332,7 @@ public sealed class DeskController : IDisposable
         };
         _windows.Position(managed, target);
         Native.RECT actual;
-        var hasActual = managed.CustomChrome
+        var hasActual = managed.CustomChrome && managed.FitClientToTarget
             ? _windows.TryGetClientScreenRect(managed.Handle, out actual)
             : Native.GetWindowRect(managed.Handle, out actual);
         var actualTop = actual.Top;
@@ -389,7 +389,7 @@ public sealed class DeskController : IDisposable
             {
                 continue;
             }
-            var hasClient = managed.CustomChrome
+            var hasClient = managed.CustomChrome && managed.FitClientToTarget
                 ? _windows.TryGetClientScreenRect(managed.Handle, out var client)
                 : Native.GetWindowRect(managed.Handle, out client);
             if (!hasClient)
@@ -471,6 +471,15 @@ public sealed class DeskController : IDisposable
         var managed = _managed.FirstOrDefault(item => item.Handle == root && _windows.IsAlive(item));
         if (managed is null || !Native.GetWindowRect(root, out var rect))
         {
+            return false;
+        }
+        if (managed.CustomChrome)
+        {
+            // The native caption/maximize button was removed by ApplyCustomChrome.
+            // The top of a custom window is ordinary client content (menu/toolbar/
+            // terminal row), so blocking the old native-button coordinates would
+            // swallow legitimate clicks and double-clicks. CropTitlebar shells
+            // already clip this strip out of their hit region.
             return false;
         }
         var dpi = Native.GetDpiForWindow(root);

@@ -3,18 +3,19 @@
 > 初始审计基线：Git `main` 的 `cff1c6c`。审计日期：2026-12-27。
 > R20 增量：已实现并实机验证“最近应用删除 + 全部实例关闭确认 + 最近应用自动摘除”。
 > R21 交互增量：默认不显示叉号；任一最近应用长按 2 秒进入编辑态，除应用目录外的全部最近应用按钮绕自身中心交替顺/逆时针晃动并显示右上角叉号；退出编辑态后恢复原样。
-> R22 修复：VS Code 不再被通配模式误匹配隐藏 Microsoft Defender；Git Bash 启动器正确映射到真实 `mintty` 窗口并接管/显示卡片操作按钮；绑定但未运行/等待的卡片也显示切换、添加、关闭；编辑态每个最近应用进入时获得独立随机初始相位/角度，不再整组同步。原审计的其余关闭/恢复缺口仍适用，详见 02、04、05、07 与 [测试记录](../tests/test-results.md)。
+> R22 修复：VS Code 不再被通配模式误匹配隐藏 Microsoft Defender；Git Bash 启动器正确映射到真实 `mintty` 窗口并接管/显示卡片操作按钮；绑定但未运行/等待的卡片也显示切换、添加、关闭；编辑态每个最近应用进入时获得独立随机初始相位/角度，不再整组同步。
+> R23 修复：普通带原生标题栏的应用（经典 Win32/WPF/WinForms/Notepad/CabinetWClass 等）统一改为 CardDesk 自绘卡片头部，移除原生 caption；经典窗口保留自身菜单/状态栏在 CardDesk 头部下方，自绘壳继续按原逻辑裁剪。仅 UWP `ApplicationFrameWindow` 与 Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍是显式原生例外。详见 02、05、07 与 [测试记录](../tests/test-results.md)。
 
 ## 一句话结论
 
-**整个项目仍未闭环。** 卡片容量、固定归属、最近应用调度和跨页规则已形成较完整闭环；R20 的最近应用删除已加入“全部实例优雅关闭、确认退出、超时保留”的专项事务。但通用关闭卡片/退出、原生窗口承载、隐藏/恢复和异常回收之间仍缺少统一状态机；`--command closeapp`、自绘卡头关闭卡片、应用自绘标题栏 X 仍未全部切换到该事务。
+**整个项目仍未闭环。** 卡片容量、固定归属、最近应用调度和跨页规则已形成较完整闭环；R20 的最近应用删除已加入“全部实例优雅关闭、确认退出、超时保留”的专项事务；R23 已统一普通应用的卡片顶部栏。但通用关闭卡片/退出、UWP/Windows Terminal 宿主、隐藏/恢复和异常回收之间仍缺少统一状态机；`--command closeapp`、自绘卡头关闭卡片、应用自绘标题栏 X 仍未全部切换到该事务。
 
 ## 文档地图
 
 | 文档 | 负责的问题 | 读者重点关注 |
 |---|---|---|
 | [01-architecture-and-state.md](./01-architecture-and-state.md) | 系统组成、状态归属、数据流、运行循环 | 为什么同一个“应用”会在多个集合里失去同步 |
-| [02-window-takeover-and-chrome.md](./02-window-takeover-and-chrome.md) | 窗口枚举、匹配、接管、改样式、裁剪、原生控制栏 | 为什么很多应用仍露出原生顶部栏 |
+| [02-window-takeover-and-chrome.md](./02-window-takeover-and-chrome.md) | 窗口枚举、匹配、接管、改样式、裁剪、原生控制栏 | 普通窗口如何统一为 CardDesk 顶部栏及剩余例外 |
 | [03-close-lifecycle.md](./03-close-lifecycle.md) | 所有关闭入口、退出、关闭卡片、关闭应用、缺口与目标状态机 | **核心文档**：关闭逻辑缺在哪里 |
 | [04-card-and-recent-dispatch.md](./04-card-and-recent-dispatch.md) | 多应用卡、容量规则、最近应用、分页、聚焦/详情 | 哪些逻辑已相对完整，不能与关闭逻辑混为一谈 |
 | [05-visibility-restore-and-compatibility.md](./05-visibility-restore-and-compatibility.md) | 隐藏、最小化、离屏停放、恢复、特殊应用、部署漂移 | 为什么“隐藏后还能切回”并不稳定 |
@@ -34,7 +35,7 @@
 | `[缺陷]` | 静态审计已确认缺少状态、同步或恢复闭环 |
 | `[建议]` | 目标设计或路线图，不是现状 |
 
-本次输出只做源码审计与外部资料检索，**没有修改业务代码，也没有重新运行实机窗口测试**。历史测试结果见 [测试用例](../tests/CARD-DESK-TEST-CASES.md) 与 [测试结果](../tests/test-results.md)。
+本文档集初始审计后按 R20–R23 增量更新；各轮实现、部署与验证记录见 [测试用例](../tests/CARD-DESK-TEST-CASES.md) 与 [测试结果](../tests/test-results.md)。
 
 ## 统一术语
 
@@ -63,14 +64,14 @@
 | 通用“关闭单个应用”入口（`closeapp`） | **未完整闭环** `[缺陷]` | 仍只向当前选中卡活动窗口发异步请求；生产删除入口已有事务，但其他打开的关闭路径未统一 |
 | 关闭整张卡 | **未闭环** `[缺陷]` | 立即移除跟踪和绑定，不等应用真正退出；后台枚举只覆盖一类隐藏状态 |
 | 应用自行退出/关闭后的最近应用收尾 | **已实现** `[已实机验证]` | 最近应用只保留实际运行实例；全部实例关闭后的同 Tick/下一次刷新自动移除。任务/卡片绑定保留为期望配置，不再作为“固定常驻最近项” |
-| 统一顶部控制栏 | **未闭环** `[缺陷]` | 策略有意保留 `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS`、带 `WS_CAPTION` 的经典窗口原生标题栏 |
+| 统一顶部控制栏 | 普通窗口已实现 `[已实机验证]`；UWP/Terminal 仍是显式例外 `[未闭环]` | R23 经典 Win32/WPF/WinForms/Notepad/CabinetWClass 统一走 CardDesk 自绘头部、去掉原生 caption；仅 `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS` 保留原生栏 |
 | 隐藏后恢复内容正确 | **未闭环** `[未验收]` | 最小化+隐藏造成合成窗口黑/白/残影；源码已改离屏停放等策略，但无当前全类回归，且安装版落后于源码 |
 | CardDesk 退出还原 | 部分闭环 `[实现]` `[历史验证]` | 对 `_managed` 做原样式/位置恢复、后台还原、任务栏与 EdgeGlide 收尾；缺崩溃持久化恢复与关闭并发 |
 | 持久化与部署一致 | 本轮已对齐 `[已核实]` | 初始审计时安装 DLL 落后于源码；R20 已用当前源码重新 Release 发布，安装与 `dist` SHA256 一致。后续每次发布仍需保持该纪律 |
 
 ## 文档维护规则（逻辑一致性）
 
-1. **单一事实来源**：现状以源码 `cff1c6c` 为准；历史迭代文字保留在 [card-desktop/README.md](../README.md)，若与本系列冲突以本系列为准并修其中一方。
+1. **单一事实来源**：初始审计基线为 `cff1c6c`，R20–R23 增量以当前源码与最新提交为准；历史迭代文字保留在 [card-desktop/README.md](../README.md)，若与本系列冲突以本系列为准并修其中一方。
 2. **不升级证据等级**：有代码写 `[实现]`，有测试证据才写 `[已验证]`/`[历史验证]`，缺证据写 `[未验收]`，设计内容全部标记 `[建议]`。
 3. **术语不漂移**：关闭、隐藏、移除归属、退出壳分别表述；不再用单独“关闭卡片会真正关闭应用”概括所有情况。
 4. **改代码同步改文档**：任何涉及 `RemoveCardAt`、`CloseSelectedApp`、`OnWindowControl`、`IsNativeFramedWindow`、`ApplyViewVisibility`、`ApplyCustomChrome` 的修改，必须同步更新 02、03、05 及 07 验收矩阵。

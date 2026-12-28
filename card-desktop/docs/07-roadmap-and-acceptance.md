@@ -19,7 +19,7 @@
 
 ### P0-2 统一顶部栏策略，不再按模糊启发式留原生栏
 
-**问题**：[02](./02-window-takeover-and-chrome.md) 中可见规则导致经典 Win32/WPF/UWP/Terminal 保留原生栏且 CardDesk 卡头被隐藏。
+**问题**：R23 前 `IsNativeFramedWindow` 按 `WS_CAPTION` 把经典 Win32/WPF/WinForms 归为原生，导致卡内保留原生栏并隐藏 CardDesk 卡头；R23 已统一普通窗口，仅 UWP `ApplicationFrameWindow` 与 Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍为显式原生例外。
 
 **改动建议**：
 
@@ -90,7 +90,7 @@
 |---|---|---|
 | CH-01 | Electron/Chromium：Edge、VS Code | CardDesk 头上只有切换/添加/关闭；无系统 caption；无背景残留，关闭命中 |
 | CH-02 | Qt：微信登录/主窗 | 登录小窗居中不露原生标题；登录切换 HWND 后仍统一头部且可操作 |
-| CH-03 | WPF single-window / WinForms classic | 不再按 `WS_CAPTION` 自动留原生框；统一 CardDesk 头或明确兼容提示 |
+| CH-03 | WPF single-window / WinForms classic | R23 起统一 CardDesk 头并移除原生 caption；带原生菜单/状态栏的经典窗口，这些栏应完整显示在 CardDesk 头部下方，不被遮挡 |
 | CH-04 | UWP：Calculator/Settings（ApplicationFrameWindow） | 不能暴力改 style；显式受支持方案或明确 unsupported，不能同时出现两套不可用按钮 |
 | CH-05 | Windows Terminal CASCADIA、经典 PowerShell | 不再作为普通可剥框窗口；若支持则使用内嵌终端宿主/受控窗口，文本/输入/缩放稳定 |
 | CH-06 | 提权/系统窗口 | 明确拒绝或兼容模式；不误拦系统按钮、不残留样式 |
@@ -131,9 +131,10 @@
 
 **当前状态：上述 DoD 尚未满足。** 下一步不建议继续增加应用卡片功能，先完成 P0-1 与 P0-2/P0-3 的最小可验证闭环；市场产品的成功做法可作为设计依据，但都需要在 Windows/CardDesk 的权限与窗口模型下重新验收。
 
-## 7. 实施进度（2026-12-27 R20/R21/R22）
+## 7. 实施进度（2026-12-27 R20/R21/R22/R23）
 
 - `[已完成并实机验证]` **最近应用删除专项**：R21 平时无叉号；长按任一最近应用约2秒进入编辑态，除应用目录外的全部最近按钮绕自身中心晃动并显示右上角 `×`（应用目录、模式、消息等静止）；R22 每个按钮进入时获得独立随机初始相位/角度，不再同步摆动；退出后恢复。点击 `×` → 确认窗显示实例数 → 枚举目标应用全部真实顶层实例（含后台/隐藏真实窗口、多进程/多窗口，排除0×0辅助窗）→ 只发 `WM_CLOSE` → 等待真实退出 → 最近项/状态清理；最长8秒失败保留、不静默强杀；取消不关闭；普通关闭后自动从最近项消失（最多一 Tick）；卡片 `BoundApps` 保留为期望配置。测试与日志见 [tests/test-results.md](../tests/test-results.md)。
 - `[已完成并实机验证]` **R22 缺陷修复**：VS Code 点分 shell 身份不再退化为通配 `microsoft` 模式；隐藏 Microsoft Defender 不再被当作 VS Code 实例，真实 VS Code 关闭后不再残留虚假超时项（`IDENT-01..03`）。Git Bash 启动器映射到真实 `mintty` 自绘窗口，进入中间卡并显示 CardDesk 切换/添加/关闭按钮；绑定的等待中/未运行卡片也可用这三个按钮（`IDENT-04`；41 项规则测试通过）。
+- `[已完成并实机验证]` **R23 统一普通应用顶部栏**：`IsNativeFramedWindow` 仅剩 `ApplicationFrameWindow`、`CASCADIA_HOSTING_WINDOW_CLASS` 两个原生例外；其余普通窗口（含 WS_CAPTION 的经典 Win32/WPF/WinForms/fixed dialog）统一 `CustomChrome=true` 并剥离原生 caption。经典外框 `FitClientToTarget=false` 保留菜单/状态栏在 CardDesk 头部下方，避免 Notepad 菜单栏顶住操作按钮；自绘壳保持 `CompensateClientInsets` + 42 DIP 裁剪。`ShouldBlockManagedMouse` 只拦原生例外。`CabinetWClass`（Control Panel）与 `Notepad` 实机截图确认 CardDesk 唯一头部/按钮完整/内容正常；退出 CardDesk 后 Notepad/Edge 原样式恢复；`CHROME-01..03` 通过，总测试 44 项。
 - `[部分完成]` P0-1：只有最近删除入口用了明确 `IsClosing` + 退出确认 + 超时回滚保留；通用 `closeapp/closecard/RemoveCardAt` 和持久 `AppInstance` 服务尚未统一，整卡部分失败事务、强制结束策略、完整持久恢复日志仍未实现。
-- `[部分完成]` P0-4：本轮已对齐源码、安装 DLL、dist 与实机测试哈希并恢复用户原设置；后续构建/功能仍需持续同标准。P0-2 顶部栏政策统一、P0-3 隐藏/恢复像素级验收仍未完成。总体 DoD 仍未满足，不应因为 R20 专项可用而宣称整个项目闭环。
+- `[部分完成]` P0-2：普通经典/自绘窗口顶部栏统一已完成（R23）；UWP `ApplicationFrameWindow`、Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍为显式原生例外，需后续宿主内嵌或明确不支持策略。`[部分完成]` P0-4：本轮继续对齐源码/安装 DLL/dist 与实机测试哈希，并保留用户当前新配置；P0-3 隐藏/恢复像素级验收仍未完成。总体 DoD 仍未满足，不应因为 R23 可用而宣称整个项目闭环。
