@@ -568,8 +568,8 @@ public sealed class DeskView : FrameworkElement
         DrawIcon(dc, IconKind.Grid, catalog.Left + 12, catalog.Top + 12, 18, catalogHovered ? Accent : TextSecondary);
         foreach (var entry in GetRecentAppButtons(startX))
         {
-            // Every workspace tile (real app icon + title) wobbles around its own
-            // center in edit mode; the app catalog above stays upright.
+            // Every workspace icon tile wobbles around its own center in edit
+            // mode; the app catalog above stays upright.
             var wobbleAngle = _recentEditMode ? GetRecentWobbleAngleDegrees(entry.Item.Key) : 0.0;
             var rotate = _recentEditMode && Math.Abs(wobbleAngle) > 0.001;
             if (rotate)
@@ -587,17 +587,20 @@ public sealed class DeskView : FrameworkElement
             {
                 dc.PushOpacity(0.45);
             }
-            var iconRect = new Rect(entry.Rect.Left + (entry.Rect.Width - 18) / 2, entry.Rect.Top + 3, 18, 18);
+            const double workspaceIconSize = 30;
+            var iconRect = new Rect(
+                entry.Rect.Left + (entry.Rect.Width - workspaceIconSize) / 2,
+                entry.Rect.Top + (entry.Rect.Height - workspaceIconSize) / 2,
+                workspaceIconSize,
+                workspaceIconSize);
             if (entry.Item.AppIcon is not null)
             {
                 dc.DrawImage(entry.Item.AppIcon, iconRect);
             }
             else
             {
-                DrawIcon(dc, entry.Item.Icon, iconRect.Left, iconRect.Top, 18, active ? Accent : new SolidColorBrush(entry.Item.Accent));
+                DrawIcon(dc, entry.Item.Icon, iconRect.Left, iconRect.Top, workspaceIconSize, active ? Accent : new SolidColorBrush(entry.Item.Accent));
             }
-            var title = string.IsNullOrWhiteSpace(entry.Item.Title) ? entry.Item.Key : entry.Item.Title;
-            DrawText(dc, title, entry.Rect.Left + 3, entry.Rect.Top + 22, 9.5, SemiBoldTypeface, active ? Accent : TextPrimary, entry.Rect.Width - 6, TextAlignment.Center);
             if (entry.Item.IsClosing)
             {
                 dc.Pop();
@@ -656,10 +659,8 @@ public sealed class DeskView : FrameworkElement
         var x = startX + 42 + 8;
         foreach (var item in (State.RecentApps ?? new List<RecentAppItem>()).Take(10))
         {
-            var title = string.IsNullOrWhiteSpace(item.Title) ? item.Key : item.Title;
-            var width = Math.Clamp(MeasureWidth(title, 9.5, SemiBoldTypeface) + 18, 52, 76);
-            result.Add((item, new Rect(x, y, width, 42)));
-            x += width + 6;
+            result.Add((item, new Rect(x, y, 42, 42)));
+            x += 48;
         }
         return result;
     }

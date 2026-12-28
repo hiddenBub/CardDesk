@@ -4,6 +4,17 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R27：工作台图标放大、移除文本说明
+
+部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `552DEB3DC5990236D6A7AA6EDE620CB5DE697747BB564B80527A53CC00698F38`。最终规则测试 `45 passed, 0 failed`。测试后配置保持 `dsh | edge | 空卡`，CardDesk/EdgeGlide Responding。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 工作台纯图标 | PASS | `DeskView.DrawRecentDock` 不再绘制名称文本；工作项改为 42×42 固定 tile，真实应用图标从 18×18 放大为 30×30 居中绘制；`GetRecentAppButtons` 改为固定 42×42、步长 48，不再按标题计算宽度。截图 `carddesk-r27-workspace-crop.png` 确认底部标题“工作台”下方仅显示放大的 AI 对话、浏览器真实图标，无文本标签；长按编辑/删除 badge 与悬停 tooltip 仍保留。 |
+| 回归 | PASS | Release 构建 0 警告 0 错误；45/45 规则测试；安装版与 dist hash 一致；当前卡片配置为 dsh/edge/空卡，CardDesk/EdgeGlide 正常响应，无测试应用残留。 |
+
+边界：工作台最多 10 项；图标提取失败仍回退矢量图标；纯图标模式下应用名称通过悬停 tooltip 查看，不再常显。
+
 ## 2026-12-27 R26：工作台图标+名称与卡片“关闭”语义
 
 部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `3C7263D35DF366B4C7CA8E5164DF8EE9AB1DCACEB239D643C76BDD2DAADED940`。最终规则测试 `45 passed, 0 failed`。测试后配置恢复 `dsh | edge | 空卡`（settings SHA256 前缀 `AF204208AF3CCDA3` 与备份一致），Notepad/Calculator 测试进程已关闭，CardDesk/EdgeGlide Responding。
