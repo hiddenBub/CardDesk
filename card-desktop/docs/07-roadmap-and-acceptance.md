@@ -131,7 +131,7 @@
 
 **当前状态：上述 DoD 尚未满足。** 下一步不建议继续增加应用卡片功能，先完成 P0-1 与 P0-2/P0-3 的最小可验证闭环；市场产品的成功做法可作为设计依据，但都需要在 Windows/CardDesk 的权限与窗口模型下重新验收。
 
-## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25/R26/R27/R28/R29/R30/R31/R32；2026-12-28 R33/R34/R35/R36/R37/R38）
+## 7. 实施进度（2026-12-27 R20/R21/R22/R23/R24/R25/R26/R27/R28/R29/R30/R31/R32；2026-12-28 R33/R34/R35/R36/R37/R38/R39）
 
 - `[已完成并实机验证]` **最近应用删除专项**：R21 平时无叉号；长按任一最近应用约2秒进入编辑态，除应用目录外的全部最近按钮绕自身中心晃动并显示右上角 `×`（应用目录、模式、消息等静止）；R22 每个按钮进入时获得独立随机初始相位/角度，不再同步摆动；退出后恢复。点击 `×` → 确认窗显示实例数 → 枚举目标应用全部真实顶层实例（含后台/隐藏真实窗口、多进程/多窗口，排除0×0辅助窗）→ 只发 `WM_CLOSE` → 等待真实退出 → 最近项/状态清理；最长8秒失败保留、不静默强杀；取消不关闭；普通关闭后自动从最近项消失（最多一 Tick）；普通关闭时卡片 `BoundApps` 保留为期望配置，R25 显式最近删除成功后则移除绑定并收起空卡。测试与日志见 [tests/test-results.md](../tests/test-results.md)。
 - `[已完成并实机验证]` **R22 缺陷修复**：VS Code 点分 shell 身份不再退化为通配 `microsoft` 模式；隐藏 Microsoft Defender 不再被当作 VS Code 实例，真实 VS Code 关闭后不再残留虚假超时项（`IDENT-01..03`）。Git Bash 启动器映射到真实 `mintty` 自绘窗口，进入中间卡并显示 CardDesk 切换/添加/关闭按钮；绑定的等待中/未运行卡片也可用这三个按钮（`IDENT-04`；41 项规则测试通过）。
@@ -152,5 +152,6 @@
 - `[已完成并实机验证]` **R36 关闭闭环与启动范围控制**：`ApplyConfigurationAsync` 增加 `launchSlot`（`LaunchAllSlots=-2` 启动/模式切换、`LaunchNoSlots=-1` 删除后自动切换、具体槽位用于新增/切换顶部/点击等待卡片/实例接管）。实机：C1 多应用卡头部关闭 Notepad（`CardClose boundCount=3` → `RecentDelete requested=1 posted=1` → C1 `dsh,code`）；Notepad 从自身 Alt+F4 关闭后工作台移除但绑定保留，点击 C2 Clash 切换时 `ApplyConfig handles=missing,...` 不再 `Launch notepad`（Notepad 0 个）；点击 C1 等待卡片才 `Launch notepad pid=8108` → `Attach 0x5B00FE`。最终清理并恢复 3 卡/C1=dsh/C2=clash/C3=微信。设置弹窗、多页页码/快捷键、宽度拖拽、详情往返本轮未重跑，仍以 R33 历史验证为主；真实 Clash 强制删除未执行。
 - `[部分完成]` **R37 UI 边界复验**：真实点击设置按钮后点击窗外，`Settings: dialog closed accepted=False`，CardDesk 存活；真实拖动列间分隔条 `ThreeSpans 4/4/4→3/5/4→4/4/4` 且哈希恢复；详情模式未重跑（设置滚动区未定位到“单屏”），多页页码/Win 快捷键沿用 R33 历史验证。
 - `[已完成并实机验证（Clash/Edge）]` **R38 应用切换闪屏修复**：旧托管窗口后台化改为 `ParkOffscreen` 保留 Chromium/Tauri 渲染表面；`TrackAndPark` 预停靠 visible/iconic/hidden 绑定窗口（屏幕外用 `SW_SHOWNOACTIVATE` 恢复渲染）；`ApplyConfig` 先 attach/`RepositionAll` 新窗口再停靠旧窗口；退出恢复 `_backgroundParked` 原位置，`anyVisible` 排除停靠窗口。帧对比：修复前 Edge 黑屏约 100–150ms；修复后 Clash→Edge（f11 Clash→f12 完整 Edge）与 Edge→Clash（f05 Edge→f06 完整 Clash）均无异常帧。截图采样约 120–140ms/帧，亚帧级闪烁仍需肉眼确认；其他应用未逐个录帧。
+- `[已完成并实机验证]` **R39 CardDesk 自过滤、单实例与 EdgeGlide 接管**：应用目录/工作台/卡片选择全部排除 CardDesk 自身（`AppCatalog: raw=124 filtered=123`）；已有单实例互斥量补充重复启动日志并实测第二实例不创建（`Main: another instance already running; exiting`）；新实例接管已有 EdgeGlide 孤儿并在退出时结束（退出后两进程均 0，重启 helper pid 6372）；Resolver token 回退长度 ≥5，修复 `Task Scheduler` 的 `"task"` 误匹配 `taskmgr`。任务管理器仍保持未适配；07:14 的 `Application Hang`（Cross-thread，无托管异常）已记录，重启后正常，具体阻塞点待进一步观察。
 - `[部分完成]` P0-1：最近删除入口有明确 `IsClosing`、退出确认、8 秒宽限、托盘隐藏进程强制收尾和成功后的卡片绑定清理；普通 `closeapp/closecard/RemoveCardAt` 和持久 `AppInstance` 服务尚未统一，整卡部分失败事务、可见保存框的强杀策略、完整持久恢复日志仍未实现。
 - `[部分完成]` P0-2：普通经典/自绘窗口顶部栏统一已完成（R23），UWP `ApplicationFrameWindow` 也已完成（R24，实机 Calculator）；仅 Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍为显式原生例外，需后续宿主内嵌或明确不支持策略。`[部分完成]` P0-4：本轮继续对齐源码/安装 DLL/dist 与实机测试哈希，并在测试后恢复用户原设置；P0-3 隐藏/恢复像素级验收仍未完成。总体 DoD 仍未满足，不应因为 R24 可用而宣称整个项目闭环。

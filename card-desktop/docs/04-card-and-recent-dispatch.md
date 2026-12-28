@@ -144,7 +144,14 @@
 - **实测证据**：修复前帧目录 `%TEMP%\carddesk-flicker-before`：f05 显示 Edge 内容区全黑、f06 恢复页面；中间版本 `carddesk-flicker-after` f10 出现空卡片帧、`carddesk-flicker-after2` f04 出现 Clash 原位置原生标题栏闪窗。最终版 `carddesk-flicker-after3`：Clash→Edge 时 f11 仍是 Clash、f12 直接是完整 Edge 页面；`carddesk-flicker-after4`：Edge→Clash 时 f05 仍是 Edge、f06 直接是完整 Clash；采样帧中无空卡片/黑屏内容/原位置闪窗。切换日志 `Attach 0x3E087E` → `park-old 0x4065E` → completed，反向 `Attach 0x4065E` → `park-old 0x3E087E` → completed；启动日志 `park-background 0x3E087E`（Edge）。
 - **边界**：截图采样约 120–140ms/帧（CopyFromScreen+PNG 开销），不能排除亚帧级闪烁；本轮只对 Clash（Tauri/WebView2）与 Edge（Chromium）双向切换做了帧对比，微信 Qt、Explorer、UWP/Console 的切换未逐个录帧；若其他应用仍出现闪屏再按同框架补测。
 
-### 4.8 仍存在的通用调度接缝
+### 4.8 R39 CardDesk 自过滤、单实例与 token 匹配
+
+- **自过滤**：`AppCatalog.IsSelfApp`（按名称“车机桌面/CardDesk”、AppId/快捷方式路径含 carddesk）用于 `InstalledAppService.GetAll` 与 `AddInstalledTarget`；`AppCatalog.IsSelfTarget`（标签、key 含 carddesk 或 executable hint 等于当前进程）用于 `Get`/`GetAllTargets`；`NormalizeDuplicateIdentityBindings` 移除已有的 CardDesk 自绑定。实测 `AppCatalog: raw=124 filtered=123`，工作台日志不含“车机桌面”。
+- **单实例与 helper**：`Program.Main` 的 `Local\CardDesk.Desktop.Singleton` 互斥量已存在；重复启动写 `Main: another instance already running; exiting` 后返回，进程数保持 1。`StartEdgeGlideHelper` 若发现已有 EdgeGlide 孤儿则记为 `_edgeGlideProcess`（`EdgeGlide: adopted existing pid=...`），退出时 `StopEdgeGlideHelper` 结束；实测退出后 CardDesk/EdgeGlide 均为 0，重启新建 EdgeGlide pid `6372`。
+- **token 修复**：`ApplicationWindowResolver` 的 token 回退仅允许 token 长度 ≥5 的前缀匹配（或完整相等），避免 Task Scheduler 的 4 字符 token `task` 匹配 `taskmgr`。任务管理器仍为未适配状态（R31 NOT_ADOPTED）；运行时窗口 `TaskManagerWindow` 受权限保护，`Position failed ... err=5`，不在本轮强行适配。
+- **异常退出调查**：09:03 前 CardDesk 进程不存在（EdgeGlide 孤儿保留）；日志止于 07:01:34 且无 `DispatcherUnhandledException/AppDomainUnhandledException/Main fatal/Controller: Exit`；Windows 应用事件 07:14:21 `Application Hang`（ID 1002，`Hang type: Cross-thread`，PID 4280，被系统关闭）。已先启动应用；R39 构建重启后运行正常，未复现；hang 具体 UI 线程阻塞点尚无 dump，继续观察。
+
+### 4.9 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

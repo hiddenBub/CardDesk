@@ -593,9 +593,10 @@ public static class AppCatalog
         }
         if (_dynamicTargets.TryGetValue(key, out var dynamicTarget))
         {
-            return dynamicTarget;
+            return IsSelfTarget(dynamicTarget) ? null : dynamicTarget;
         }
-        return CreateDynamicTarget(key);
+        var created = CreateDynamicTarget(key);
+        return IsSelfTarget(created) ? null : created;
     }
 
     public static bool MatchesAnyWindow(string? appKey, string processName, string title)
@@ -662,7 +663,44 @@ public static class AppCatalog
 
     public static ModeTarget[] GetAllTargets()
     {
-        return All.Concat(_dynamicTargets.Values).ToArray();
+        return All.Concat(_dynamicTargets.Values).Where(target => !IsSelfTarget(target)).ToArray();
+    }
+
+    private static bool IsSelfName(string? name)
+    {
+        var value = (name ?? "").Trim();
+        return value.Equals("车机桌面", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("CardDesk", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool IsSelfApp(InstalledAppInfo app)
+    {
+        if (app is null) return false;
+        if (IsSelfName(app.Name)) return true;
+        if ((app.AppId ?? "").IndexOf("carddesk", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        if ((app.ShortcutPath ?? "").IndexOf("carddesk", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        return false;
+    }
+
+    public static bool IsSelfTarget(ModeTarget target)
+    {
+        if (target is null) return false;
+        if (IsSelfName(target.Label)) return true;
+        if ((target.Key ?? "").IndexOf("carddesk", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+        var hint = ResolveExecutableHint(target);
+        try
+        {
+            var own = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(hint) && !string.IsNullOrWhiteSpace(own)
+                && string.Equals(Path.GetFullPath(hint), Path.GetFullPath(own), StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        catch
+        {
+        }
+        return false;
     }
 
     /// <summary>
@@ -768,7 +806,7 @@ public static class AppCatalog
 
     public static void AddInstalledTarget(InstalledAppInfo app)
     {
-        if (string.IsNullOrWhiteSpace(app.AppId) || StaticKeys.Contains(app.AppId))
+        if (string.IsNullOrWhiteSpace(app.AppId) || StaticKeys.Contains(app.AppId) || IsSelfApp(app))
         {
             return;
         }

@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R39：CardDesk 自过滤、单实例、EdgeGlide 接管与异常退出排查
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `77D254C304DC81710CFACCE259C0A6433BACC9C47470A455200CE3C8DD8EF1BB`；`EdgeGlide.dll`、`EdgeGlide.exe`、`System.Management.dll` 安装版与 dist 哈希一致。最终状态：CardDesk pid `38492`、EdgeGlide pid `6372`，均 Responding；settings SHA256 `2AF49974FB7BF57E`，cards=3、page=0（C1=dsh 绑定 dsh+任务管理器+任务计划程序测试键，C2=clash 绑定 edge,clash,terminal，C3=此电脑 绑定 微信,此电脑,画图）。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 应用目录/工作台不显示 CardDesk 自身 | PASS | 启动日志 `AppCatalog: raw=124 filtered=123`（原 124 含“车机桌面”）；`InstalledAppService.GetAll`、`AppCatalog.Get/GetAllTargets/AddInstalledTarget`、`NormalizeDuplicateIdentityBindings` 均过滤自身；工作台 `RecentApps` 仅 dsh/edge/clash/此电脑/Settings/微信，无 CardDesk/车机桌面。 |
+| 重复启动不创建第二实例 | PASS | 手动再次启动安装目录 `CardDesk.exe` 后 CardDesk 进程数仍为 1，日志新增 `Main: another instance already running; exiting`；`Program.Main` 使用已有 `Local\CardDesk.Desktop.Singleton` 互斥量，重复启动写日志后返回。 |
+| EdgeGlide 孤儿接管与退出结束 | PASS | 重启前旧 helper pid `18704` 残留；新实例日志 `EdgeGlide: adopted existing pid=18704`；`--exit` 后 CardDesk=0、EdgeGlide=0，日志 `Controller: Exit`→`EdgeGlide: stopped`→`Main: disposed`。干净重拷后重新启动：`EdgeGlide: started pid=6372`，CardDesk pid `38492`。 |
+| Resolver token 误匹配修复 | PASS | 日志显示 Task Manager 目标未解析、窗口受权限保护（`Position failed hwnd=0x760D4A ... err=5`）；`Task Scheduler` 曾因 token `task` 前缀匹配 `taskmgr` 被错误显示/绑定。已将 token 前缀回退限定为 token 长度 ≥5（或完整相等），Task Scheduler 不再匹配 Taskmgr；任务管理器保持 R31 `NOT_ADOPTED`，不强行适配（用户确认“没有适配那就对了”）。 |
+| 异常退出排查 | 已恢复，原因待定 | 日志止于 07:01:34，无 `DispatcherUnhandledException`、`AppDomainUnhandledException`、`Main fatal`、`Controller: Exit` 或 `Main: disposed`；Windows 应用事件 07:14:21 `Application Hang`（ID 1002，`CardDesk.exe`，PID `4280`，`Hang type: Cross-thread`），WER `AppHangB1`。09:03 启动旧安装版恢复使用，随后部署 R39 并重启；未拿到 dump，UI 线程具体阻塞点未能确定；R39 运行期间未复现，继续观察。 |
+
+本增量未重新执行剩余 104 个应用的动态审计；第一批 20 个结果见 [adopt-audit-batch1.md](adopt-audit-batch1.md)，剩余审计继续按批次推进。
+
 ## 2026-12-28 R38：应用切换闪屏修复
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `7D94383B812632814B6824551764156A6FC209E1CF5B30E274221A2FE89AD54C`。规则测试 `45 passed, 0 failed`。最终状态：CardDesk pid `17024`、EdgeGlide pid `18704` Responding；settings SHA256 `070ECA683E6A9CE6`，cards=3、page=0，C1=dsh（绑定 dsh）、C2=clash（绑定 edge,clash,terminal）、C3=微信（绑定 微信,此电脑,画图）。

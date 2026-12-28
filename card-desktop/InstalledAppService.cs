@@ -73,7 +73,7 @@ public static class InstalledAppService
         }
         var beforeFilterCount = result.Count;
         _cache = result
-            .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Name) && !AppCatalog.IsSelfApp(item))
             .GroupBy(item => item.Name + "\u001f" + item.AppId + "\u001f" + item.ShortcutPath)
             .Select(group => group.First())
             .OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase)

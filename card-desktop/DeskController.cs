@@ -1609,6 +1609,13 @@ public sealed class DeskController : IDisposable
             foreach (var key in bound)
             {
                 var target = AppCatalog.Get(key);
+                if ((target is not null && AppCatalog.IsSelfTarget(target))
+                    || key.IndexOf("carddesk", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    removed.Add(key);
+                    changed = true;
+                    continue;
+                }
                 var identity = target is null ? "missing:" + key : AppCatalog.AppIdentityKey(target);
                 if (seen.Add(identity))
                 {
@@ -4757,9 +4764,11 @@ public sealed class DeskController : IDisposable
                 AppLog.Write("EdgeGlide: helper not found");
                 return;
             }
-            if (Process.GetProcessesByName("EdgeGlide").Length > 0)
+            var existingHelpers = Process.GetProcessesByName("EdgeGlide");
+            if (existingHelpers.Length > 0)
             {
-                AppLog.Write("EdgeGlide: already running");
+                _edgeGlideProcess = existingHelpers[0];
+                AppLog.Write("EdgeGlide: adopted existing pid=" + _edgeGlideProcess.Id);
                 return;
             }
             var start = new ProcessStartInfo

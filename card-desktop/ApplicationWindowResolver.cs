@@ -151,7 +151,9 @@ public static class ApplicationWindowResolver
             {
                 var token = match.Value;
                 if (token is "office" or "windows" or "microsoft" or "desktop" or "client" or "config") continue;
-                if (process.StartsWith(token, StringComparison.Ordinal)) return 700;
+                if (process.Equals(token, StringComparison.OrdinalIgnoreCase)
+                    || (token.Length >= 5 && process.StartsWith(token, StringComparison.Ordinal)))
+                    return 700;
             }
         }
 

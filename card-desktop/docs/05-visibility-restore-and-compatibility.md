@@ -97,6 +97,7 @@
 - **R36 关闭闭环与启动范围控制后**，安装版与 `dist` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`；实机验证卡片头部关闭多应用卡、Alt+F4 外部关闭后切换 Clash 不自动重启 Notepad、点击等待中的 C1 卡片才启动 Notepad；最终恢复 3 卡、C1=dsh、C2=clash、C3=微信，settings 哈希 `F6DD5D6BC8334021`，规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
 - **R37 UI 边界复验后**（同一构建 `E8061DBD...`）：真实点击设置窗外部关闭（`Settings: dialog closed accepted=False`），真实拖动列间分隔条 `ThreeSpans 4/4/4→3/5/4→4/4/4` 且 settings 哈希恢复 `F6DD5D6BC8334021`；详情模式未重跑，多页页码/Win 快捷键沿用 R33 历史验证。
 - **R38 应用切换闪屏修复后**，安装版与 `dist` SHA256 均为 `7D94383B812632814B6824551764156A6FC209E1CF5B30E274221A2FE89AD54C`；Clash↔Edge 双向切换高频截图对比无黑屏内容/空卡片/原位置闪窗；退出/重启后停靠窗口恢复位置，C2 回到 Clash，settings 哈希 `070ECA683E6A9CE6`。规则测试 45 项通过。
+- **R39 CardDesk 自过滤/单实例/EdgeGlide 接管后**，安装版与 `dist` CardDesk.dll SHA256 为 `77D254C304DC81710CFACCE259C0A6433BACC9C47470A455200CE3C8DD8EF1BB`（EdgeGlide.exe/EdgeGlide.dll/System.Management.dll 与 dist 一致）；`AppCatalog: raw=124 filtered=123`，工作台无 CardDesk 自项；重复启动进程数保持 1；退出后 CardDesk/EdgeGlide 均结束，重启后 helper 新建 pid 6372；规则测试 45 项通过。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

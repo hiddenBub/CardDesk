@@ -51,6 +51,7 @@ public static class Program
         using var mutex = new Mutex(true, "Local\\CardDesk.Desktop.Singleton", out var createdNew);
         if (!createdNew)
         {
+            AppLog.Write("Main: another instance already running; exiting");
             return 0;
         }
 
