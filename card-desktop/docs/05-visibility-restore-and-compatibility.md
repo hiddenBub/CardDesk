@@ -94,6 +94,7 @@
 - **R34 默认单实例与右键新建实例后**，安装版与 `dist` SHA256 均为 `A21C07522C3E9FFCE7DFCC86B8C53886A396074785305A3B1353B126DC839E54`；实机验证 C6 重复 Clash 别名启动被 `Launch: skip existing-instance` 跳过，记事本左键不新增实例（1→1、2→2），工作台右键创建第二个实例（1→2，`RecentNewInstance: created`），清理后 Notepad 0 个并恢复用户设置哈希 `CFA32FFC168EE42B`；规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
 - **R35 全量闭环验收与修复后**，安装版与 `dist` SHA256 均为 `A9B8B73FB144DB1CE56DA0754AC5370861B0FA19F3F01CDFE7142A8AA564AC66`；实机验证应用目录点击不崩溃、工作台身份聚合为 6 图标、Explorer 三实例左键循环、Notepad 右键新实例直接接入 C1、左键在双实例间循环、长按删除关闭双实例、微信主窗 `Weixin`（0x300988）正确接管而非图片辅助窗；启动归一化移除 C4/C5 的 explorer 重复别名与 C6 的 Clash 重复别名（6→3 卡、第二屏回收）；规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
 - **R36 关闭闭环与启动范围控制后**，安装版与 `dist` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`；实机验证卡片头部关闭多应用卡、Alt+F4 外部关闭后切换 Clash 不自动重启 Notepad、点击等待中的 C1 卡片才启动 Notepad；最终恢复 3 卡、C1=dsh、C2=clash、C3=微信，settings 哈希 `F6DD5D6BC8334021`，规则测试 45 项通过。详见 [测试记录](../tests/test-results.md)。
+- **R37 UI 边界复验后**（同一构建 `E8061DBD...`）：真实点击设置窗外部关闭（`Settings: dialog closed accepted=False`），真实拖动列间分隔条 `ThreeSpans 4/4/4→3/5/4→4/4/4` 且 settings 哈希恢复 `F6DD5D6BC8334021`；详情模式未重跑，多页页码/Win 快捷键沿用 R33 历史验证。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R37：UI 边界复验（设置外点关闭、宽度拖拽）
+
+部署：沿用 R36 安装版，安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`；规则测试 45/45。最终状态 CardDesk pid `21652`、EdgeGlide 存活；settings SHA256 `F6DD5D6BC8334021`，cards=3、page=0、layout=three、ThreeSpans=4/4/4，C1=dsh、C2=clash、C3=微信；Notepad 0 个。
+
+测试方式：CardDesk 主窗口为 `WS_EX_TOOLWINDOW/NOACTIVATE`，CUA provider 无法枚举；使用真实桌面鼠标/键盘输入与窗口截图/日志核对，未用 `--command` 代替按钮点击。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 设置弹窗点击外部关闭 | PASS | 真实点击底部设置按钮（物理约 141,1557）：日志 `Settings: dialog open`，截图 `carddesk-accept-36-settings-open.png` 显示“车机桌面设置”窗口；点击设置窗外空白（5,500）：日志 `Settings: dialog closed accepted=False`，CardDesk 存活；再次打开设置并点击外部仍关闭（`carddesk-accept-40-settings-pagedown.png` 后点击外部，`Settings: dialog closed accepted=False`）。 |
+| 列间宽度拖拽与恢复 | PASS | 从 C1/C2 分隔条中心（物理约 858,780）向左拖到 700,780：`ThreeSpans` 由 `4/4/4` 变为 `3/5/4`，settings 哈希变为 `1CDB37A1194C4BF2`；再从新分隔条（约 648,780）拖回 858,780：`ThreeSpans` 恢复 `4/4/4`，settings 哈希恢复 `F6DD5D6BC8334021`。拖拽截图 `carddesk-accept-38-width-drag.png`。 |
+| 详情模式入口尝试 | 未完成（未改配置） | 设置窗口“分屏布局（三屏/两屏/单屏）”在滚动区较下方；尝试 PageDown 未滚动到该区，未冒险修改布局，点击外部取消设置（accepted=False）。详情模式本轮未重跑；多页页码圆点/Win 快捷键沿用 R33 历史实机验证。 |
+
+边界：本轮只补充验证设置外点关闭与宽度拖拽，未改变任何代码；详情模式与多页页码/Win 快捷键本轮未重跑，真实 Clash Verge 强制删除仍未执行。
+
 ## 2026-12-28 R36：关闭闭环与启动范围控制
 
 部署：Release 0 警告 0 错误；安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `E8061DBD6A03D42896900919527AB7192BA898A2EA0FA7F593BB9010F9A2EA28`。规则测试 `45 passed, 0 failed`。最终状态：CardDesk pid `21652`、EdgeGlide Responding；settings SHA256 `F6DD5D6BC8334021`，cards=3、page=0；C1 `dsh` 绑定 `dsh,code`，C2 `clash` 绑定 `edge,clash,terminal`，C3 微信绑定 `微信,此电脑,画图`，Notepad 0 个。

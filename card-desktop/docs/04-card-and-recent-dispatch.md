@@ -130,7 +130,13 @@
 - 多应用卡头部关闭：R36 实测 C1 绑定 `dsh,code,notepad`、当前 Notepad 时点卡片头部 X：`CardClose: slot=0 ... boundCount=3` → `RecentDelete requested=1 posted=1` → C1 恢复 `dsh,code` 并切到 code；CardDesk 存活。删除/关闭后仍走 `RemoveDeletedAppFromCards` 与 `RemoveEmptyPages` 的绑定清理和空页回收。
 - 仍需补测：设置弹窗点击外部关闭、多页时的页码圆点与 Win+1/9/方向键、列间宽度拖拽、详情模式；真实 Clash Verge 强制删除仍未执行。
 
-### 4.6 仍存在的通用调度接缝
+### 4.6 R37 UI 边界复验
+
+- **设置弹窗外点关闭**：真实点击底部设置按钮打开设置（`Settings: dialog open`），再点击设置窗外空白，日志 `Settings: dialog closed accepted=False`、CardDesk 存活；与 R33 的非模态延迟关闭实现一致。
+- **列间宽度拖拽**：真实拖动 C1/C2 分隔条（物理约 858,780 → 700,780），`ThreeSpans` 由 `4/4/4` 吸附为 `3/5/4`；再从新分隔条拖回，恢复 `4/4/4`，settings 哈希恢复 `F6DD5D6BC8334021`。拖拽条为 5×64 圆角提示条，拖拽仅吸附整数列。
+- **未重跑**：详情模式（设置滚动区未定位到“单屏”按钮，未修改布局）；多页页码圆点/Win 快捷键沿用 R33 历史验证；真实 Clash Verge 强制删除未执行。
+
+### 4.7 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
