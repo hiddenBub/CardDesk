@@ -4,6 +4,23 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-27 R24：应用目录落卡与 UWP Calculator 自定义头部
+
+部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `BEBC2E496903EE94CDDB82A0813F28FB3C6761B44904DAB978A1FC0757D26A10`。最终规则测试 `45 passed, 0 failed`（R23 44 项 + `IDENT-05`；`CHROME-02` 已更新为 UWP 走 custom、仅 Windows Terminal 原生）。测试结束后正常退出 CardDesk，关闭测试用 Calculator / This PC 窗口，恢复测试前用户设置（备份 SHA256 前缀 `1ECFDE150B4F4BF9`，`dsh | edge | 空卡`），重新启动最终构建；CardDesk/EdgeGlide 均 Responding，无 CalculatorApp 测试进程残留。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 应用目录绕过落卡规则（根因） | PASS | 20:48/20:50 日志出现 `AppCatalog: 360压缩`、`AppCatalog: 此电脑 | Microsoft.Windows.Computer` 后直接出现 `RecentApps ... 360压缩/explorer`，没有任何 `PlaceApp/ApplyConfig` 或 `Attach`；`OpenAppCatalog` 回调原先直接调用 `InstalledAppService.Launch(app)` 启动原生窗口。 |
+| 应用目录改走 PlaceNewApp | PASS | 回调改为 `OpenFromAppCatalog` → `AppCatalog.AddInstalledTarget` → `PlaceNewApp(fromButton:false, sourceSlot:-1, highlighted=_selectedCardIndex, origin:"catalog")`；`catalogapp:Microsoft.Windows.Computer` 日志：`AppCatalog: 此电脑 | Microsoft.Windows.Computer`、`PlaceApp: key=microsoft.windows.computer origin=catalog highlighted=2 button=- -> slot=2 page=0 count=2 reason=highlighted-or-recent needsNewPage=False pages=1`、`ApplyConfig: begin`、`Launch: shell AppsFolder Microsoft.Windows.Computer`。 |
+| This PC 匹配不到 Explorer 窗口（根因） | PASS | 首次目录落卡已进入 `PlaceApp`，但 15 秒后 `ApplyConfig: completed 应用已打开` 没有 `Attach`，截图显示 `This PC` 窗口仍悬浮在卡片外。探测目标为 `patterns=microsoft.windows.computer|此电脑 exeHint= identity=appid:microsoft.windows.computer`，而实际窗口是英文标题 `This PC`、进程 `explorer.exe`，两者不匹配。 |
+| This PC 可执行身份修复 | PASS | `Models.AddInstalledTarget` 为 `Microsoft.Windows.Computer` / `Microsoft.Windows.Explorer` 在无 shortcut/exe 提示时补 `explorer.exe` 身份；`IDENT-05` 验证 `ResolveExecutableHint` 以 `explorer.exe` 结尾且对 `This PC` 候选 `IsMatch=True`。最终启动日志 `ApplyConfig: handles=0x404AE,0x3E087E,0x5D04E0`、`Attach hwnd=0x5D04E0 class=CabinetWClass custom=True style=0x14CF0000->0x96000000`；截图右卡显示 CardDesk 头部 `This PC / 文件` + 切换/添加/关闭按钮与 Explorer 菜单/工具栏，不再有悬浮原生窗口。 |
+| 最近应用未绑定路径确认 | PASS | `recentapp:Microsoft.WindowsCalculator_8wekyb3d8bbwe!App` 日志：`RecentApp ... homeSlot=-1 action=place-from-recent highlighted=1`、`PlaceApp ... origin=recent -> slot=2 ... reason=new-card-under-3`、`ApplyConfig`、`Attach hwnd=0x6600F0 class=ApplicationFrameWindow`；说明最近应用 dock 本身走规划器，之前视觉上的“原生页面”来自 UWP 原生宿主仍显示原生标题栏。 |
+| UWP ApplicationFrameWindow 原生标题行 | PASS | R23 时日志 `Attach hwnd=0x6600F0 class=ApplicationFrameWindow custom=False style=0x94CF0000->0x94CF0000`；截图右卡仍显示 Calculator 标题行及 `— □ ×`。隐藏 `ApplicationFrameTitleBarWindow` 子窗、剥离 `WS_CAPTION` 样式后 Calculator 仍自绘该标题行（画面按钮仍在），说明不能仅靠隐藏子窗/样式。 |
+| UWP 实测标题行裁剪 | PASS | `MeasureApplicationFrameTitlebarDip` 用 `ApplicationFrameInputSinkWindow.Top - frame.Top` 实测：日志 `UwpChrome: measured title strip 32.67 DIP hwnd=0x6600F0`；`Attach ... class=ApplicationFrameWindow custom=True`，`RepositionAll` 对 UWP 设置 `CropTitlebar=true` 并用 `CropTitlebarDip`（非固定 42）位移/裁剪 region。最终截图 `carddesk-r24-calculator-cropped.png`：右卡仅 CardDesk 头部 `Calculator / 计算器` + 切换/添加/关闭；下方第一行是 hamburger + `Scientific` 工具条，原生 `— □ ×` 不再出现；内容未缺失。 |
+| 回归与清理 | PASS | 规则测试 45/45；构建/发布 0 警告 0 错误；安装版与 dist hash 相同；`CHROME-01..03`、`IDENT-01..05` 通过。测试结束恢复 `dsh | edge | 空卡` 设置与原始窗口状态，CardDesk/EdgeGlide Responding。 |
+
+边界：本轮实机验证 UWP Calculator，Settings 等其他 UWP 应用使用同一实测裁剪逻辑但尚未逐一截图验收；Windows Terminal `CASCADIA_HOSTING_WINDOW_CLASS` 仍是显式原生例外。应用目录/最近应用统一走 `PlaceNewApp` 后，卡片满载仍按规则拒绝并提示，不会退回直接启动原生窗口。
+
 ## 2026-12-27 R23：统一普通应用卡片顶部栏
 
 部署：Release 0 警告 0 错误；最终安装 `%LOCALAPPDATA%/Programs/CardDesk/CardDesk.dll` 与 `dist/CardDesk.dll` SHA256 均为 `A1B0EA3F31E82A488A2BAF35EA1360CB8FDE44F828F95647095D84C23A4B418F`。最终规则测试 `44 passed, 0 failed`（原41项 + `CHROME-01..03`）。测试期间用户主动调整了卡片（最终为 `dsh | edge | notepad`），本轮保留用户当前配置、没有用旧备份覆盖；最终 CardDesk/EdgeGlide 均 Responding。

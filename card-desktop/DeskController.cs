@@ -218,6 +218,7 @@ public sealed class DeskController : IDisposable
                 && (IsChromiumProcess(item.ProcessName)
                     || item.ClassName.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase)
                     || WindowManager.IsSelfDrawnQtClassName(item.ClassName)
+                    || WindowManager.IsApplicationFrameHostClass(item.ClassName)
                     || WindowManager.IsConsoleShellClass(item.ClassName));
         }
         if (_backdropHandle == IntPtr.Zero || _view.ActualWidth < 10 || _view.ActualHeight < 10)
@@ -340,7 +341,7 @@ public sealed class DeskController : IDisposable
         {
             var dpi = Native.GetDpiForWindow(managed.Handle);
             var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-            actualTop += (int)Math.Round(42 * scale);
+            actualTop += (int)Math.Round(managed.CropTitlebarDip * scale);
         }
         if (hasActual && !managed.IsSizeConstrained
             && (Math.Abs(actual.Left - target.Left) > 3
@@ -398,7 +399,7 @@ public sealed class DeskController : IDisposable
             }
             var contentBottom = (client.Bottom - backdrop.Top) / scaleY;
             var card = columns[columnIndex];
-            var innerTop = managed.CustomChrome ? card.Top + DeskGeometry.CardHeaderHeight : card.Top + DeskGeometry.WindowInset;
+        var innerTop = managed.CustomChrome ? card.Top + DeskGeometry.CardHeaderHeight : card.Top + DeskGeometry.WindowInset;
             var inner = new Rect(
                 card.Left + DeskGeometry.WindowInset,
                 innerTop,
@@ -452,7 +453,11 @@ public sealed class DeskController : IDisposable
         var any = false;
         foreach (var managed in _managed)
         {
-            if (!_windows.IsAlive(managed) || !Native.IsZoomed(managed.Handle))
+            if (!_windows.IsAlive(managed))
+            {
+                continue;
+            }
+            if (!Native.IsZoomed(managed.Handle))
             {
                 continue;
             }
@@ -1532,7 +1537,7 @@ public sealed class DeskController : IDisposable
             AppLog.Write("AppCatalog: " + app.Name + " | " + app.AppId);
             try
             {
-                InstalledAppService.Launch(app);
+                OpenFromAppCatalog(app);
             }
             catch (Exception error)
             {
@@ -1542,6 +1547,26 @@ public sealed class DeskController : IDisposable
         _appCatalogWindow = window;
         window.Closed += (_, _) => _appCatalogWindow = null;
         window.Show();
+    }
+
+    private void OpenFromAppCatalog(InstalledAppInfo app)
+    {
+        if (_exiting || string.IsNullOrWhiteSpace(app?.AppId)) return;
+        if (_modeSwitching || !string.IsNullOrEmpty(_removingRecentKey))
+        {
+            SetBottomStatus("正在切换或关闭应用，请稍候再试");
+            return;
+        }
+        // App catalog is the same "recent/global" entry context as the recent-app
+        // dock: no specific card button owns the click. Use the single placement
+        // planner so capacity, fixed ownership, current page, spill-to-next-screen
+        // and full rejection rules apply identically. Never launch directly here.
+        AppCatalog.AddInstalledTarget(app);
+        if (!PlaceNewApp(app.AppId, fromButton: false, sourceSlot: -1,
+                highlightedForPlacement: _selectedCardIndex, origin: "catalog"))
+        {
+            AppLog.Write("AppCatalog placement rejected: " + app.Name + " | " + app.AppId);
+        }
     }
 
     private void MonitorAppMessages()
@@ -2693,6 +2718,22 @@ public sealed class DeskController : IDisposable
             {
                 OpenRecentApp(command.Substring("recentapp:".Length));
             }
+            else if (command.StartsWith("catalogapp:", StringComparison.Ordinal))
+            {
+                var id = command.Substring("catalogapp:".Length);
+                var app = InstalledAppService.GetAll().FirstOrDefault(item =>
+                    string.Equals(item.AppId, id, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(item.Name, id, StringComparison.OrdinalIgnoreCase));
+                if (app is not null)
+                {
+                    AppLog.Write("AppCatalog: " + app.Name + " | " + app.AppId);
+                    OpenFromAppCatalog(app);
+                }
+                else
+                {
+                    AppLog.Write("AppCatalog: no match " + id);
+                }
+            }
             else if (command.StartsWith("removerecent:", StringComparison.Ordinal))
             {
                 _ = RemoveRecentAppCloseAllAsync(command.Substring("removerecent:".Length));
@@ -3137,7 +3178,7 @@ public sealed class DeskController : IDisposable
                     AppIcon = target is null ? null : AppCatalog.GetInstalledIconSource(target.Key),
                     Accent = visual.Accent,
                     Minimized = managed.IsMinimized,
-                    NativeChrome = !managed.CustomChrome,
+            NativeChrome = !managed.CustomChrome,
                     Span = card.Span,
                     Selected = i == _selectedCardIndex,
                 };

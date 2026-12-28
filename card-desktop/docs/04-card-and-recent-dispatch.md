@@ -102,6 +102,7 @@
 - `RemoveCardAt` 的立即 `Forget`/只关活动+后台等缺口仍保留；不要把最近应用删除的优雅确认误认为整卡关闭已升级。
 - **R22 身份修复**：`AppCatalog.BuildPatterns` 不再把 `Microsoft.VisualStudioCode` 这类点分 shell 身份当文件名去扩展名（此前误生成通配模式 `microsoft`，把隐藏的 Microsoft Defender 窗口计为 VS Code 实例，导致真实 VS Code 关闭后最近项仍显示并反复 8 秒超时）。仅剥离已知快捷方式/文件扩展名，保留完整 shell 身份；`Microsoft.VisualStudioCode` 的目标匹配不再命中 Defender。`git-bash.exe` 启动器的目标模式追加真实窗口进程 `mintty`。
 - **R22 等待卡片按钮**：绑定了应用但当前没有托管 HWND（启动中/失败/刚关闭）的卡片，也用 `Slot.AppKey` 非空判定显示并响应卡片头部切换、添加、关闭按钮；`OnWindowControl` 的关闭路径不再要求 `_managed` 非空，因此等待卡片可通过 `×` 移除。空槽（无任何绑定）仍只显示添加/选择入口。
+- **R24 打开入口统一**：应用目录回调不再直接调用 `InstalledAppService.Launch(app)`，改为 `OpenFromAppCatalog(app)` → `AppCatalog.AddInstalledTarget(app)` → `PlaceNewApp(app.AppId, fromButton:false, sourceSlot:-1, highlightedForPlacement:_selectedCardIndex, origin:"catalog")`，因此应用目录与最近应用 dock 共用同一容量/归属/分页/满载拒绝规则；卡片头部添加/切换选择器仍用 `fromButton:true` 的按钮上下文。`Microsoft.Windows.Computer`（此电脑）没有快捷方式可执行路径，R24 为其补 `explorer.exe` 身份提示，解决英文窗口标题 `This PC` 与中文 App 名 `此电脑` 不匹配导致 15 秒匹配失败、窗口悬浮在卡片外的问题。实机验证 `catalogapp:Microsoft.Windows.Computer` 日志 `PlaceApp origin=catalog -> slot=2` 后 `Attach ... CabinetWClass custom=True`；`IDENT-05` 覆盖。
 
 ## 5. 分屏、聚焦、详情、分页状态
 

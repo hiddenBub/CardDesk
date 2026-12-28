@@ -162,14 +162,31 @@ Check("CHROME-01 classic Win32/WPF/WinForms frames use CardDesk chrome",
     && !WindowManager.IsNativeFramedWindow("CabinetWClass", 0x14CF0000)
     && !WindowManager.IsNativeFramedWindow("HwndWrapper[WpfApp;;test]", 0x16CF0000)
     && !WindowManager.IsNativeFramedWindow("WindowsForms10.Window.8.app.0.test", 0x16CF0000));
-Check("CHROME-02 shared native hosts remain explicit native exceptions",
-    WindowManager.IsNativeFramedWindow("ApplicationFrameWindow", 0x16CF0000)
-    && WindowManager.IsNativeFramedWindow("CASCADIA_HOSTING_WINDOW_CLASS", 0x16CF0000));
+Check("CHROME-02 Windows Terminal remains native; UWP ApplicationFrameWindow uses custom chrome",
+    WindowManager.IsNativeFramedWindow("CASCADIA_HOSTING_WINDOW_CLASS", 0x16CF0000)
+    && !WindowManager.IsNativeFramedWindow("ApplicationFrameWindow", 0x94CF0000));
 Check("CHROME-03 self-drawn shells still use custom chrome",
     !WindowManager.IsNativeFramedWindow("Chrome_WidgetWin_1", 0x36CF0000)
     && !WindowManager.IsNativeFramedWindow("Qt51514QWindowIcon", 0x14CF0000)
     && !WindowManager.IsNativeFramedWindow("mintty", 0x14CF0000)
     && !WindowManager.IsNativeFramedWindow("ConsoleWindowClass", 0x14CF0000));
+
+AppCatalog.AddInstalledTarget(new InstalledAppInfo { Name = "此电脑", AppId = "Microsoft.Windows.Computer" });
+var thisPcTarget = AppCatalog.Get("Microsoft.Windows.Computer")!;
+var thisPcWindow = new WindowCandidate
+{
+    Handle = new IntPtr(5),
+    ProcessId = 5,
+    ProcessName = "explorer",
+    ImagePath = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+    ClassName = "CabinetWClass",
+    Title = "This PC",
+    AppUserModelId = "",
+};
+Check("IDENT-05 This PC shell entry matches Explorer window by executable identity",
+    (AppCatalog.ResolveExecutableHint(thisPcTarget) ?? "").EndsWith("explorer.exe", StringComparison.OrdinalIgnoreCase)
+    && ApplicationWindowResolver.IsMatch(thisPcTarget, thisPcWindow),
+    $"hint={AppCatalog.ResolveExecutableHint(thisPcTarget)} score={ApplicationWindowResolver.Score(thisPcTarget, thisPcWindow)}");
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

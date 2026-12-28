@@ -43,6 +43,8 @@ public sealed class ManagedWindow
     /// </summary>
     public bool FitClientToTarget { get; set; } = true;
     public bool CropTitlebar { get; set; }
+    /// <summary>Height in DIPs of the self-drawn title strip to crop (42 default; measured for UWP hosts).</summary>
+    public double CropTitlebarDip { get; set; } = 42.0;
     public bool HasCropRegion { get; set; }
     public bool ClipToCard { get; set; }
     public bool IsSizeConstrained { get; set; }
@@ -96,9 +98,13 @@ public sealed class WindowManager
 
     private static readonly HashSet<string> NativeChromeClasses = new(StringComparer.OrdinalIgnoreCase)
     {
-        "ApplicationFrameWindow",
         "CASCADIA_HOSTING_WINDOW_CLASS",
     };
+
+    public static bool IsApplicationFrameHostClass(string className)
+    {
+        return string.Equals(className, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase);
+    }
 
     public static bool IsSelfDrawnQtClassName(string className)
     {
@@ -154,7 +160,9 @@ public sealed class WindowManager
         // that carry WS_CAPTION and fixed-size dialogs: ApplyCustomChrome removes
         // the real non-client caption, so the card has one consistent header and
         // the client content starts directly below it. Only the shared native
-        // hosts in NativeChromeClasses above keep their own frame.
+        // shared native host in NativeChromeClasses above (Windows Terminal)
+        // keeps its own frame; UWP ApplicationFrameWindow is now hosted through
+        // custom chrome too and has its app-drawn title strip measured/cropped.
         return false;
     }
 
@@ -276,6 +284,10 @@ public sealed class WindowManager
             CustomChrome = original.CustomChrome,
             FitClientToTarget = IsSelfDrawnChromeShell(candidate.ClassName, original.Style),
         };
+        if (IsApplicationFrameHostClass(candidate.ClassName))
+        {
+            managed.CropTitlebarDip = MeasureApplicationFrameTitlebarDip(hWnd);
+        }
         if (managed.CustomChrome)
         {
             if (Native.IsZoomed(hWnd))
@@ -293,6 +305,45 @@ public sealed class WindowManager
         return managed;
     }
 
+    /// <summary>
+    /// UWP Calculator/Settings etc. draw their own title strip inside CoreWindow
+    /// (the ApplicationFrameTitleBarWindow child is only an input overlay).
+    /// Measure ApplicationFrameInputSinkWindow top relative to the frame to crop
+    /// exactly that title strip without cutting the first content row.
+    /// </summary>
+    private static double MeasureApplicationFrameTitlebarDip(IntPtr hWnd)
+    {
+        if (!Native.IsWindow(hWnd) || !Native.GetWindowRect(hWnd, out var frame))
+        {
+            return 33.0;
+        }
+        int? inputTop = null;
+        Native.EnumChildWindows(hWnd, (child, _) =>
+        {
+            if (!string.Equals(GetClassName(child), "ApplicationFrameInputSinkWindow", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (Native.GetWindowRect(child, out var content))
+            {
+                inputTop = content.Top;
+            }
+            return true;
+        }, IntPtr.Zero);
+        var dpi = Native.GetDpiForWindow(hWnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        if (inputTop.HasValue && inputTop.Value > frame.Top)
+        {
+            var measured = (inputTop.Value - frame.Top) / scale;
+            if (measured >= 20 && measured <= 80)
+            {
+                AppLog.Write($"UwpChrome: measured title strip {measured:0.##} DIP hwnd=0x{hWnd.ToInt64():X}");
+                return measured;
+            }
+        }
+        return 33.0;
+    }
+
     public void Forget(IntPtr handle)
     {
         _originalStates.Remove(handle);
@@ -308,6 +359,7 @@ public sealed class WindowManager
             || className.StartsWith("Chrome_WidgetWin_", StringComparison.OrdinalIgnoreCase)
             || IsSelfDrawnQtClassName(className)
             || IsConsoleShellClass(className)
+            || IsApplicationFrameHostClass(className)
             || string.Equals(className, "mintty", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -331,7 +383,7 @@ public sealed class WindowManager
             {
                 var dpi = Native.GetDpiForWindow(managed.Handle);
                 var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-                var strip = (int)Math.Round(42 * scale);
+                var strip = (int)Math.Round(managed.CropTitlebarDip * scale);
                 if (strip > 0 && target.Height > strip + 50)
                 {
                     target.Top -= strip;
@@ -430,7 +482,7 @@ public sealed class WindowManager
             {
                 var dpi = Native.GetDpiForWindow(managed.Handle);
                 var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-                var strip = (int)Math.Round(42 * scale);
+                var strip = (int)Math.Round(managed.CropTitlebarDip * scale);
                 IntPtr region;
                 if (managed.ClipToCard && managed.ClipRadius > 0
                     && managed.ClipRect.Width > 0 && managed.ClipRect.Height > 0)

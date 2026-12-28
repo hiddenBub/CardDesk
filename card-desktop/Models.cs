@@ -751,6 +751,16 @@ public static class AppCatalog
             && File.Exists(launchPath) && launchPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
             ? launchPath
             : ShortcutExecutableResolver.Resolve(app);
+        // Shell namespace entries such as This PC have no shortcut executable
+        // and their localized display name may differ from the window title
+        // (e.g. App Name "此电脑" but Explorer window title "This PC"). They are
+        // rendered by explorer.exe, so use that process identity for matching.
+        if (string.IsNullOrWhiteSpace(executable)
+            && (string.Equals(app.AppId, "Microsoft.Windows.Computer", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(app.AppId, "Microsoft.Windows.Explorer", StringComparison.OrdinalIgnoreCase)))
+        {
+            executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        }
         if (!string.IsNullOrWhiteSpace(executable))
         {
             ResolvedExecutables[app.AppId] = executable;
