@@ -841,6 +841,13 @@ public static class AppCatalog
         {
             patterns = patterns.Concat(new[] { "mintty" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
+        var isNvidiaControlPanel = string.Equals(app.Name?.Trim(), "NVIDIA Control Panel", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(app.AppId)
+                && app.AppId.IndexOf("NVIDIACorp.NVIDIAControlPanel", StringComparison.OrdinalIgnoreCase) >= 0);
+        if (isNvidiaControlPanel)
+        {
+            patterns = patterns.Concat(new[] { "nvcplui" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
         if (app.IconSource is not null)
         {
             InstalledIconSources[app.AppId] = app.IconSource;

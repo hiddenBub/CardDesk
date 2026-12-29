@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R41：NVIDIA Control Panel 别名适配与 batch5/6 审计
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `F2B6E569CC08ED7493A41DBD4AD4821B82E5ACAED208D67A22FC13290FF23417`。最终状态：CardDesk pid `35388`、EdgeGlide pid `37732`，均 Responding；settings SHA256 `D9CFC047BDC6EB46`，cards=3、page=0。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| NVIDIA Control Panel 适配 | PASS | 修复前 batch3：入口 `NVIDIACorp.NVIDIAControlPanel_56jybvy8sckqj!NVIDIACorp.NVIDIAControlPanel` 实际窗口 `nvcplui` `#32770`，score=0、NOT_ADOPTED。`AddInstalledTarget` 增加 `nvcplui` 别名后部署 `F2B6E569...`，batch5b 复测 `ADOPTED`：`#32770`、process `nvcplui`、hwnd `0x1B10BC`、score=900、elapsed=341ms、customChrome=True、crop=False、fit=False；`cardclose:3` 后 `RecentDelete: completed`（0.39s），settings 回到基线 `D9CFC047BDC6EB46`。 |
+| batch5 10 应用 | PASS 流程；9 ADOPTED / 1 NOT_ADOPTED | 控制面板、企业微信、Access、PowerPoint、Publisher、Outlook (classic)、OneNote、Yuanbao、Phone Link 接管；“运行”（RunDialog）20s 候选为空。Outlook classic 接管到 `MsoSplash` 加载窗口（非最终主窗口）；PowerPoint、Publisher、Outlook 残留的新进程由 runner 兜底结束。详见 [batch5 报告](adopt-audit-batch5.md)。 |
+| batch6 5 应用 | PASS 流程；4 ADOPTED / 1 NOT_ADOPTED | 迅雷、WPS Office、远程桌面连接、Cortana 接管；Outlook (UWP) 20s 候选为空。详见 [batch6 报告](adopt-audit-batch6.md)。 |
+
+本轮累计：batch1 20（17/3）、batch2 12（8/4）、batch3 11（NVIDIA 修复后 10/1）、batch4 10（10/0）、batch5 10（9/1）、batch6 5（4/1）→ **68 个唯一应用已审计，58 ADOPTED / 10 NOT_ADOPTED**。静态表 124 行剩余 56 行，其中 CardDesk 自身已过滤、Git Bash 因用户正在使用 2026-12-27 启动的 mintty/bash 而跳过，约 54 个可继续审计（余下多为系统管理/安全/远程/隐私工具，需逐项评估）。
+
+限制：Windows Media Player 仅接管首启 `setup_wm` 对话框，Outlook (classic) 仅接管 `MsoSplash` 加载窗口，最终主窗口尚未验证；NVIDIA Control Panel 与远程桌面连接本身是 `#32770` 对话框；Outlook (UWP) 与“运行”候选为空。以上不强行扩大适配范围。
+
 ## 2026-12-28 R40：UWP 共享宿主关闭宽限、陈旧命令修复与 batch2–4 审计
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `3CA88932373E2A6EF548A86A40D239758176AC2A9BADE66B3A2D1CD4AE71B497`。最终状态：CardDesk pid `35860`、EdgeGlide pid `35976`，均 Responding；settings SHA256 `D9CFC047BDC6EB46`，cards=3、page=0。

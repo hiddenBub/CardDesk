@@ -8,7 +8,7 @@
 | 网易有道翻译 | ADOPTED | `YodaoMainWndClass`，进程 `YoudaoDict`，score=960，customChrome=True、fit=True |
 | Apipost | ADOPTED | `Chrome_WidgetWin_1`（Electron），进程 `Apipost`，score=960，customChrome=True |
 | Dolby Atmos | ADOPTED | UWP `ApplicationFrameWindow`，score=1000 |
-| NVIDIA Control Panel | NOT_ADOPTED | 入口为 UWP AUMID，实际窗口 `nvcplui`、class `#32770`、title NVIDIA Control Panel、score=0、new=True；未接管，可作为后续显式 profile 候选 |
+| NVIDIA Control Panel | NOT_ADOPTED → R41 修复后 ADOPTED | 入口为 UWP AUMID，实际窗口 `nvcplui`、class `#32770`、title NVIDIA Control Panel、score=0、new=True；当时未接管。R41 已添加 `nvcplui` 显式进程别名并复测为 `ADOPTED`（score=900），详见 [batch5 报告](adopt-audit-batch5.md) |
 | Mail | ADOPTED | UWP `ApplicationFrameWindow`，score=1000 |
 | Tips | ADOPTED | UWP `ApplicationFrameWindow`，score=1000 |
 | Snip & Sketch | ADOPTED | UWP `ApplicationFrameWindow`，score=1000（与旧“截图工具”NOT_ADOPTED 不同入口） |
@@ -18,4 +18,4 @@
 
 另：Git Bash 已由用户在 2026-12-27 08:05 启动（`git-bash`/`mintty`/`bash` 仍在运行），属于用户正在使用的终端，本批**跳过**，不关闭、不接管。批处理命令在 11 项完成、基线已恢复后以 `0xC000013A` 中断；日志中没有 Git Bash 的 AdoptCheck 记录，CardDesk/EdgeGlide 仍正常运行。
 
-统计（11 项）：**9 ADOPTED / 2 NOT_ADOPTED**。本批无 TSV（批处理被中断）；结果从 `carddesk.log` 的 `AdoptCheck: result=` 行核对。
+统计（11 项，初次审计）：**9 ADOPTED / 2 NOT_ADOPTED**；R41 修复 NVIDIA 后为 **10 ADOPTED / 1 NOT_ADOPTED**。本批无 TSV（批处理被中断）；结果从 `carddesk.log` 的 `AdoptCheck: result=` 行核对。

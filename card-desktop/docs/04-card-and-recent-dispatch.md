@@ -157,7 +157,13 @@
 - **陈旧命令不再影响下次启动**：`Program.WriteCommand` 先尝试打开 `Local\\CardDesk.Desktop.Singleton` 互斥量，无运行实例时不写 `command.txt`（`--command` 返回 1；`--exit` no-op）；新实例取得互斥量后删除启动前已存在的 `command.txt` 并记录 `Main: cleared stale command file`。背景：测试脚本里重复的 `--exit` 在无实例时留下 `command.txt`，导致新启动实例约 1s 后读到 `exit` 自动退出；修复后无实例时 `--exit`/`--command reset` 均不留下文件，新实例稳定运行。
 - **审计 runner**：新增 `tests/carddesk-adopt-batch-full.ps1`，三张卡全满时自动新建第二页探测槽（slot 3），`adoptcheck` 后 `cardclose:3` 并校验基线；清理失败自动重试一次；仅对 `ADOPTED` 且非共享宿主的新进程做兜底 kill，避免误杀无关候选。batch2/3/4 共 33 个应用（8/4、9/2、10/0）；Git Bash 因用户正在使用而跳过。天气 UWP 的 Start Menu 名称已改为 `Weather`，用旧中文“天气”查询会 NOT_FOUND，补测 `Weather` 通过。
 
-### 4.10 仍存在的通用调度接缝
+### 4.10 R41 NVIDIA Control Panel 别名适配与 batch5/6 审计
+
+- **NVIDIA Control Panel**：该应用的 shell/UWP 入口启动后实际由 `nvcplui.exe` 提供 `#32770` 窗口；此前 `ApplicationWindowResolver` 用目标名称/token 匹配 `nvcplui` 得分为 0。`AppCatalog.AddInstalledTarget` 现按名称 `NVIDIA Control Panel` 或 AppId 含 `NVIDIACorp.NVIDIAControlPanel` 追加显式进程别名 `nvcplui`（与 Git Bash 的 `mintty` 别名同类）。复测：batch3 初次 NOT_ADOPTED（candidate new=True、score=0）→ R41 部署后 batch5b ADOPTED（`#32770`、`nvcplui`、score=900、elapsed=341ms、crop=False、fit=False），`cardclose:3` 后 0.39s 清理并恢复基线。
+- **batch5/6 审计**：batch5 10 个应用 9 ADOPTED / 1 NOT_ADOPTED（仅“运行”候选为空）；batch6 5 个应用 4 ADOPTED / 1 NOT_ADOPTED（仅 Outlook UWP 候选为空）。Office 类应用 PowerPoint/Publisher/Outlook (classic)、Copilot/Excel/Word 等关闭窗口后本批新启动进程仍存活，由 runner 仅对本批新进程兜底结束；未碰用户已有进程。
+- **入口/窗口边界**：Windows Media Player 与 Outlook (classic) 当前接管到首启/加载窗口（`setup_wm` 的 `#32770`、`MsoSplash`），不是最终主窗口；NVIDIA Control Panel 与远程桌面连接本身是 `#32770` 对话框；它们仅算“已接管到的窗口”验证，最终主窗口适配留待后续。
+
+### 4.11 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
