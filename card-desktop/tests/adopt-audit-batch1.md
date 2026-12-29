@@ -32,6 +32,8 @@
 
 统计：**17 ADOPTED / 3 NOT_ADOPTED**（截图工具、步骤记录器、任务管理器）。
 
+> R42 更新（2026-12-28）：任务管理器已适配（RunAsInvoker 中等权限入卡 + 提权窗口保护 + 已有管理员实例不隐藏/不重试），由 NOT_ADOPTED 变为 ADOPTED；本表为 R31 历史审计结果。详见 [任务管理器适配报告](task-manager-adaptation.md) 与 [测试记录](test-results.md) R42。
+
 ## 2. 应用与卡片规则实测
 
 | 规则 | 结果 | 证据 |

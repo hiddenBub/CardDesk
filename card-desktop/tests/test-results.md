@@ -4,6 +4,21 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R42：任务管理器适配（RunAsInvoker 入卡与提权窗口保护）
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `8AEE20AB98E50B6F9AF8ED21364EF3A1BB79DF309D51402F7189041E1F1DA222`。最终状态：CardDesk pid `12880`、EdgeGlide pid `31056`、Taskmgr pid `28236`（中等权限、C1 后台运行），均 Responding；settings SHA256 `51B4C07C2406691D`，cards=3、page=0，C1 active=dsh。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 确认权限边界 | PASS | 普通启动 `Taskmgr` 时 `Path` 不可读、`elevated=1 integrity=0x3000`；CardDesk `elevated=0 integrity=0x2000`；旧 `Position failed ... err=5` 与此一致。 |
+| RunAsInvoker 中等权限启动并入 C1 | PASS | `catalogapp:任务管理器`（等价应用目录点击）日志 `Launch: taskmgr compat=RunAsInvoker`、`Launch: C:\WINDOWS\system32\Taskmgr.exe`、`Launch: pid=10496`、`Attach: hwnd=0xE7D063A class=TaskManagerWindow custom=True style=0x14CF0000->0x96000000`、`ApplyConfig: completed 应用已切换`，无 `Position failed`；Taskmgr `Path` 可读（中等权限），窗口矩形 `28,108,555,965` 在 C1 卡片区域；截图 `%TEMP%\carddesk-taskmgr-card.png` 显示 C1 头部 Task Manager/任务管理器与任务管理器内容。 |
+| 往返切换与复用 | PASS | dsh→Task Manager→dsh→Task Manager：第二次切换到 Task Manager 复用 `0xE7D063A`，无重新 Launch、无 `Position failed`；切回 dsh 后 settings 恢复 `51B4C07C2406691D`，Task Manager 保持后台运行。 |
+| 已有管理员权限 Taskmgr 边界 | PASS | 管理员 Taskmgr pid39676 运行时执行 `catalogapp:任务管理器`：日志 `ApplyConfig: handles=missing,...`、`Launch: taskmgr elevated-instance-running; cannot embed`、`ApplyConfig: skip-elevated-bound hwnd=0x33308BE class=TaskManagerWindow`、`completed`；**无 Attach、无 Position failed**，管理员窗口保持原样、未被隐藏/关闭。关闭该管理员实例后由 CardDesk 重新打开：新 pid28236 中等权限，`Attach: hwnd=0xB0EB6 class=TaskManagerWindow custom=True style=0x14CF0000->0x96000000`、`completed`，无 `Position failed`；最终 settings `51B4C07C2406691D`。 |
+
+限制：卡片内任务管理器通过 `__COMPAT_LAYER=RunAsInvoker` 以中等权限运行，管理员专属操作受限；已有管理员实例不接管/不隐藏，需要先关闭后由 CardDesk 重新打开。任务管理器为单实例。测试实例用 WMI `Win32_Process.Terminate` 清理（仅测试清理）。详见 [任务管理器适配报告](task-manager-adaptation.md)。
+
+本适配后累计审计 68 个应用：**59 ADOPTED / 9 NOT_ADOPTED**（任务管理器由历史 NOT_ADOPTED 变为 ADOPTED）。
+
 ## 2026-12-28 R41：NVIDIA Control Panel 别名适配与 batch5/6 审计
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `F2B6E569CC08ED7493A41DBD4AD4821B82E5ACAED208D67A22FC13290FF23417`。最终状态：CardDesk pid `35388`、EdgeGlide pid `37732`，均 Responding；settings SHA256 `D9CFC047BDC6EB46`，cards=3、page=0。

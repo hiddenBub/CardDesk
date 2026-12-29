@@ -2496,7 +2496,7 @@ public sealed class DeskController : IDisposable
             if (!likely.Contains(candidate)) likely.Add(candidate);
         }
         var summary = string.Join("; ", likely.Take(8).Select(candidate =>
-            $"hwnd=0x{candidate.Handle.ToInt64():X} class={candidate.ClassName} pid={candidate.ProcessId} process={candidate.ProcessName} title={TruncateText(candidate.Title, 80)} aumid={candidate.AppUserModelId} score={ApplicationWindowResolver.Score(checkTarget, candidate)} managed={_managed.Any(item => item.Handle == candidate.Handle && _windows.IsAlive(item))} new={!baselineHandles.Contains(candidate.Handle)}"));
+            $"hwnd=0x{candidate.Handle.ToInt64():X} class={candidate.ClassName} pid={candidate.ProcessId} process={candidate.ProcessName} title={TruncateText(candidate.Title, 80)} aumid={candidate.AppUserModelId} score={ApplicationWindowResolver.Score(checkTarget, candidate)} managed={_managed.Any(item => item.Handle == candidate.Handle && _windows.IsAlive(item))} elevated={Native.IsWindowElevated(candidate.Handle)} new={!baselineHandles.Contains(candidate.Handle)}"));
         AppLog.Write($"AdoptCheck: result=NOT_ADOPTED query={query} key={checkTarget.Key} label={checkTarget.Label} elapsedMs={elapsed} homeSlot={home} cardKey={activeKey} slotManaged={slotManaged} switching={_modeSwitching} candidates=[{summary}]");
         SetBottomStatus($"接管检查：{checkTarget.Label} 未被接管（详见日志）", 8000);
     }
@@ -2784,10 +2784,11 @@ public sealed class DeskController : IDisposable
                 }
             }
             var hiddenCandidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+            var hiddenHostable = hiddenCandidates.Where(item => !Native.IsWindowElevated(item.Handle)).ToList();
             for (var i = 0; i < cards.Count; i++)
             {
                 if (targets[i] is null || handles[i] != IntPtr.Zero) continue;
-                var hidden = ApplicationWindowResolver.FindBestCandidate(targets[i]!, hiddenCandidates, handles);
+                var hidden = ApplicationWindowResolver.FindBestCandidate(targets[i]!, hiddenHostable, handles);
                 if (hidden is null) continue;
                 handles[i] = hidden.Handle;
                 if (!candidates.Any(item => item.Handle == hidden.Handle)) candidates.Add(hidden);
@@ -2802,14 +2803,14 @@ public sealed class DeskController : IDisposable
                 _preferredInstanceKey = "";
                 _preferredInstanceSlot = -1;
                 if (preferredSlot >= 0 && preferredSlot < cards.Count
-                    && Native.IsWindow(preferredHandle)
+                    && Native.IsWindow(preferredHandle) && !Native.IsWindowElevated(preferredHandle)
                     && targets[preferredSlot] is not null
                     && string.Equals(cards[preferredSlot].AppKey, preferredKey, StringComparison.OrdinalIgnoreCase))
                 {
                     var preferredCandidate = candidates.FirstOrDefault(item => item.Handle == preferredHandle);
                     if (preferredCandidate is null)
                     {
-                        preferredCandidate = hiddenCandidates.FirstOrDefault(item => item.Handle == preferredHandle);
+                        preferredCandidate = hiddenHostable.FirstOrDefault(item => item.Handle == preferredHandle);
                         if (preferredCandidate is not null) candidates.Add(preferredCandidate);
                     }
                     if (preferredCandidate is not null)
@@ -2966,6 +2967,14 @@ public sealed class DeskController : IDisposable
                 {
                     continue;
                 }
+                if (Native.IsWindowElevated(candidate.Handle))
+                {
+                    if (boundTargets.Any(target => ApplicationWindowResolver.IsMatch(target!, candidate)))
+                    {
+                        AppLog.Write($"ApplyConfig: skip-elevated-bound hwnd=0x{candidate.Handle.ToInt64():X} class={candidate.ClassName} title={candidate.Title}");
+                    }
+                    continue;
+                }
                 if (boundTargets.Any(target => ApplicationWindowResolver.IsMatch(target!, candidate)))
                 {
                     var parked = _windows.TrackAndPark(candidate);
@@ -2983,10 +2992,21 @@ public sealed class DeskController : IDisposable
             }
 
             SettingsStore.Save(_settings);
-            var missingLabels = cards.Select((card, index) => targets[index] is not null && handles[index] == IntPtr.Zero
-                    && (launchSlot == LaunchAllSlots || launchSlot == index) ? targets[index]!.Label : null)
-                .Where(label => label is not null)
-                .ToArray();
+            var missingLabels = cards.Select((card, index) =>
+            {
+                if (targets[index] is null || handles[index] != IntPtr.Zero
+                    || (launchSlot != LaunchAllSlots && launchSlot != index))
+                {
+                    return null;
+                }
+                var missingTarget = targets[index]!;
+                if (AppCatalog.IsTaskManagerTarget(missingTarget)
+                    && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessElevated(process.Id)))
+                {
+                    return missingTarget.Label + "（管理员权限，无法嵌入）";
+                }
+                return missingTarget.Label;
+            }).Where(label => label is not null).ToArray();
             SetBottomStatus(missingLabels.Length == 0 ? doneStatus : $"{doneStatus}，未找到：{string.Join("、", missingLabels)}", 8000);
             AppLog.Write("ApplyConfig: completed " + doneStatus);
         }
@@ -3026,13 +3046,15 @@ public sealed class DeskController : IDisposable
 
     private IntPtr FindTargetCandidate(ModeTarget target, List<WindowCandidate> candidates, IntPtr[] used)
     {
-        var best = ApplicationWindowResolver.FindBest(target, candidates, used);
+        var hostableCandidates = candidates.Where(item => !Native.IsWindowElevated(item.Handle)).ToList();
+        var best = ApplicationWindowResolver.FindBest(target, hostableCandidates, used);
         if (best != IntPtr.Zero) return best;
         if (_launchCandidates.TryGetValue(target.Key, out var launched))
         {
             foreach (var handle in launched)
             {
-                if (!used.Contains(handle) && candidates.Any(item => item.Handle == handle))
+                if (!used.Contains(handle) && !Native.IsWindowElevated(handle)
+                    && candidates.Any(item => item.Handle == handle))
                     return handle;
             }
         }
@@ -3043,6 +3065,14 @@ public sealed class DeskController : IDisposable
     {
         try
         {
+            var isTaskManager = AppCatalog.IsTaskManagerTarget(target);
+            if (isTaskManager
+                && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessElevated(process.Id)))
+            {
+                AppLog.Write("Launch: taskmgr elevated-instance-running; cannot embed");
+                SetBottomStatus("任务管理器正在以管理员权限运行，无法嵌入卡片；请先关闭它，再由 CardDesk 重新打开", 9000);
+                return false;
+            }
             if (!allowNewInstance)
             {
                 var existingInstances = GetAppInstanceHandles(target.Key);
@@ -3083,6 +3113,11 @@ public sealed class DeskController : IDisposable
                 UseShellExecute = false,
             };
             start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+            if (isTaskManager)
+            {
+                start.EnvironmentVariables["__COMPAT_LAYER"] = "RunAsInvoker";
+                AppLog.Write("Launch: taskmgr compat=RunAsInvoker");
+            }
             start.WorkingDirectory = Directory.Exists(workspace) ? workspace : Environment.CurrentDirectory;
             AppLog.Write("Launch: " + path + " " + arguments);
             var process = Process.Start(start);
@@ -4116,7 +4151,9 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
-        var candidates = _windows.GetCandidates(includeMinimized: true);
+        var candidates = _windows.GetCandidates(includeMinimized: true)
+            .Where(candidate => !Native.IsWindowElevated(candidate.Handle))
+            .ToList();
         if (candidates.Count == 0)
         {
             return;

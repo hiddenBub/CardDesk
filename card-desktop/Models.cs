@@ -811,7 +811,13 @@ public static class AppCatalog
             return;
         }
         var patterns = BuildPatterns(app);
+        var isTaskManager = IsTaskManagerApp(app);
         var launchPath = ResolveLaunchPath(app);
+        if (isTaskManager)
+        {
+            patterns = patterns.Concat(new[] { "taskmgr" }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            launchPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "Taskmgr.exe");
+        }
         var icon = ResolveIcon(app);
         var executable = !string.IsNullOrWhiteSpace(launchPath)
             && File.Exists(launchPath) && launchPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
@@ -860,6 +866,36 @@ public static class AppCatalog
             null,
             false,
             icon);
+    }
+
+    private static bool IsTaskManagerApp(InstalledAppInfo app)
+    {
+        if (app is null) return false;
+        var name = (app.Name ?? "").Trim();
+        if (name.Equals("任务管理器", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Task Manager", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return (app.AppId ?? "").IndexOf("5E8FC15D-96C5-8C7D-B1AF-2757B67E4C6D", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    public static bool IsTaskManagerTarget(ModeTarget target)
+    {
+        if (target is null) return false;
+        var label = (target.Label ?? "").Trim();
+        if (label.Equals("任务管理器", StringComparison.OrdinalIgnoreCase)
+            || label.Equals("Task Manager", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if ((target.Key ?? "").IndexOf("5E8FC15D-96C5-8C7D-B1AF-2757B67E4C6D", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return true;
+        }
+        var hint = ResolveExecutableHint(target);
+        return !string.IsNullOrWhiteSpace(hint)
+            && string.Equals(Path.GetFileName(hint), "Taskmgr.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Executable path inferred from the shell AppID shortcut, if any.</summary>

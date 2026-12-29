@@ -227,4 +227,55 @@ public static class Native
     {
         return DwmSetWindowAttribute(hWnd, attribute, ref value, sizeof(int)) == 0;
     }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, IntPtr tokenInformation, int tokenInformationLength, out int returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    public static bool IsProcessElevated(int processId)
+    {
+        if (processId <= 0) return false;
+        var processHandle = OpenProcess(0x1000, false, processId);
+        if (processHandle == IntPtr.Zero) return false;
+        try
+        {
+            if (!OpenProcessToken(processHandle, 0x0008, out var tokenHandle)) return false;
+            try
+            {
+                var buffer = Marshal.AllocHGlobal(sizeof(int));
+                try
+                {
+                    if (!GetTokenInformation(tokenHandle, 20, buffer, sizeof(int), out _)) return false;
+                    return Marshal.ReadInt32(buffer) != 0;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            finally
+            {
+                CloseHandle(tokenHandle);
+            }
+        }
+        finally
+        {
+            CloseHandle(processHandle);
+        }
+    }
+
+    public static bool IsWindowElevated(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(hWnd, out var processId);
+        return processId != 0 && IsProcessElevated((int)processId);
+    }
 }

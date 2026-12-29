@@ -163,7 +163,15 @@
 - **batch5/6 审计**：batch5 10 个应用 9 ADOPTED / 1 NOT_ADOPTED（仅“运行”候选为空）；batch6 5 个应用 4 ADOPTED / 1 NOT_ADOPTED（仅 Outlook UWP 候选为空）。Office 类应用 PowerPoint/Publisher/Outlook (classic)、Copilot/Excel/Word 等关闭窗口后本批新启动进程仍存活，由 runner 仅对本批新进程兜底结束；未碰用户已有进程。
 - **入口/窗口边界**：Windows Media Player 与 Outlook (classic) 当前接管到首启/加载窗口（`setup_wm` 的 `#32770`、`MsoSplash`），不是最终主窗口；NVIDIA Control Panel 与远程桌面连接本身是 `#32770` 对话框；它们仅算“已接管到的窗口”验证，最终主窗口适配留待后续。
 
-### 4.11 仍存在的通用调度接缝
+### 4.11 R42 任务管理器适配（RunAsInvoker + 提权窗口保护）
+
+- **根因**：任务管理器进程自动提权为高完整性（实测 `elevated=1 integrity=0x3000`），CardDesk 为 `0x2000`；UIPI 使 `SetWindowLongPtr/SetWindowPos` 失败（旧日志 `Attach` 样式不变、`Position failed ... err=5`），因此不能以普通中等权限进程直接接管管理员任务管理器窗口。
+- **适配实现**：`AppCatalog.AddInstalledTarget` 按名称“任务管理器”/`Task Manager` 或 AppId 含 `5E8FC15D-96C5-8C7D-B1AF-2757B67E4C6D` 识别，追加 `taskmgr` 进程别名并把启动路径改为 `%SystemRoot%\System32\Taskmgr.exe`；`DeskController.TryLaunch` 直接启动并注入 `__COMPAT_LAYER=RunAsInvoker`，让任务管理器以中等完整性运行后入卡。`Native.IsProcessElevated/IsWindowElevated` 查询令牌提权标志；`FindTargetCandidate`、`ApplyConfigurationAsync` 的 hidden/preferred-instance、`visibleOthers`、`AdoptPendingTargets` 全部过滤提权窗口，避免 Attach/Position 重试和错误隐藏管理员窗口。
+- **已有管理员实例**：`TryLaunch` 启动前发现提权 `Taskmgr` 时记录 `Launch: taskmgr elevated-instance-running; cannot embed`，显示“任务管理器正在以管理员权限运行，无法嵌入卡片；请先关闭它，再由 CardDesk 重新打开”，不 Attach、不隐藏。实测日志只有 `skip-elevated-bound` 与 `completed`，无 `Attach`/`Position failed`；关闭该实例后从目录重开，CardDesk 以中等权限启动并成功接管。
+- **验证结果**：从应用目录打开任务管理器日志 `Launch: taskmgr compat=RunAsInvoker` → `Attach: hwnd=0xE7D063A class=TaskManagerWindow custom=True style=0x14CF0000->0x96000000` → `ApplyConfig: completed`，窗口矩形 `28,108,555,965` 位于 C1 内，截图为卡片头部 Task Manager/任务管理器 + 进程列表；dsh↔Task Manager 往返复用同一窗口，最终 settings 哈希恢复 `51B4C07C2406691D`。详见 [任务管理器适配报告](../tests/task-manager-adaptation.md)。
+- **限制**：卡片内任务管理器是中等权限实例，需要管理员权限的操作受限；已有管理员实例不接管、不隐藏，需要先关闭再由 CardDesk 重开。任务管理器单实例行为保持。
+
+### 4.12 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
