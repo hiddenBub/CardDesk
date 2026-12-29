@@ -27,6 +27,7 @@ public sealed class SettingsWindow : Window
     private readonly Dictionary<string, Button> _sideButtonSamples = new();
     private readonly Dictionary<string, Button> _layoutButtons = new();
     private readonly CheckBox _cycleModeCheck;
+    private readonly CheckBox _runAsAdministratorCheck;
     private readonly TextBox _cycleIntervalBox;
     private TextBlock _wallpaperLabel = null!;
     private TextBlock _onlineStatus = null!;
@@ -48,6 +49,7 @@ public sealed class SettingsWindow : Window
     public SettingsWindow(DeskSettings current)
     {
         _cycleModeCheck = new CheckBox();
+        _runAsAdministratorCheck = new CheckBox();
         _cycleIntervalBox = new TextBox();
         _draft = current.Clone();
         _draft.Normalize();
@@ -257,6 +259,26 @@ public sealed class SettingsWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
         });
 
+        body.Children.Add(SectionTitle("启动方式"));
+        var adminRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        _runAsAdministratorCheck.Content = "以管理员身份启动";
+        _runAsAdministratorCheck.Foreground = TextPrimary;
+        _runAsAdministratorCheck.VerticalAlignment = VerticalAlignment.Center;
+        adminRow.Children.Add(_runAsAdministratorCheck);
+        body.Children.Add(adminRow);
+        body.Children.Add(new TextBlock
+        {
+            Text = "保存后下次启动生效：开启会弹出 UAC 请求管理员权限，可直接接管管理员权限的任务管理器；关闭则普通启动。开机自启也会遵循此选项。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
         body.Children.Add(SectionTitle("桌面壁纸"));
         _wallpaperLabel = new TextBlock
         {
@@ -450,6 +472,7 @@ public sealed class SettingsWindow : Window
         UpdateLayoutButtons();
         _cycleModeCheck.IsChecked = _draft.CycleModeEnabled;
         _cycleIntervalBox.Text = _draft.CycleIntervalMinutes.ToString();
+        _runAsAdministratorCheck.IsChecked = _draft.RunAsAdministrator;
     }
 
     private void RestoreDefaults()
@@ -461,6 +484,7 @@ public sealed class SettingsWindow : Window
         _draft.Layout = "three";
         _draft.CycleModeEnabled = false;
         _draft.CycleIntervalMinutes = 10;
+        _draft.RunAsAdministrator = false;
         _draft.CurrentPage = 0;
         SyncControls();
         UpdateWallpaperLabel();
@@ -618,6 +642,7 @@ public sealed class SettingsWindow : Window
         }
         _draft.Normalize();
         _draft.CycleModeEnabled = _cycleModeCheck.IsChecked == true;
+        _draft.RunAsAdministrator = _runAsAdministratorCheck.IsChecked == true;
         if (int.TryParse(_cycleIntervalBox.Text, out var cycleMinutes))
         {
             _draft.CycleIntervalMinutes = Math.Clamp(cycleMinutes, 1, 240);

@@ -278,4 +278,23 @@ public static class Native
         GetWindowThreadProcessId(hWnd, out var processId);
         return processId != 0 && IsProcessElevated((int)processId);
     }
+
+    private static bool? _currentProcessElevated;
+
+    public static bool IsCurrentProcessElevated()
+    {
+        if (_currentProcessElevated.HasValue) return _currentProcessElevated.Value;
+        _currentProcessElevated = IsProcessElevated(Environment.ProcessId);
+        return _currentProcessElevated.Value;
+    }
+
+    public static bool IsProcessAboveSelfPrivilege(int processId)
+    {
+        return !IsCurrentProcessElevated() && IsProcessElevated(processId);
+    }
+
+    public static bool IsWindowAboveSelfPrivilege(IntPtr hWnd)
+    {
+        return !IsCurrentProcessElevated() && IsWindowElevated(hWnd);
+    }
 }

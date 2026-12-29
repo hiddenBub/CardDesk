@@ -171,7 +171,15 @@
 - **验证结果**：从应用目录打开任务管理器日志 `Launch: taskmgr compat=RunAsInvoker` → `Attach: hwnd=0xE7D063A class=TaskManagerWindow custom=True style=0x14CF0000->0x96000000` → `ApplyConfig: completed`，窗口矩形 `28,108,555,965` 位于 C1 内，截图为卡片头部 Task Manager/任务管理器 + 进程列表；dsh↔Task Manager 往返复用同一窗口，最终 settings 哈希恢复 `51B4C07C2406691D`。详见 [任务管理器适配报告](../tests/task-manager-adaptation.md)。
 - **限制**：卡片内任务管理器是中等权限实例，需要管理员权限的操作受限；已有管理员实例不接管、不隐藏，需要先关闭再由 CardDesk 重开。任务管理器单实例行为保持。
 
-### 4.12 仍存在的通用调度接缝
+### 4.12 R43 配置“以管理员身份启动”
+
+- **设置项**：`DeskSettings.RunAsAdministrator`（默认 `false`，`Clone` 保留）保存到 `settings.json`；设置窗口“启动方式”区新增复选框“以管理员身份启动”及说明：“保存后下次启动生效：开启会弹出 UAC 请求管理员权限，可直接接管管理员权限的任务管理器；关闭则普通启动。开机自启也会遵循此选项。”保存后底部状态提示下次启动将管理员/普通启动。
+- **启动逻辑**：`Program.Main` 在普通启动、互斥量之前读取 `SettingsStore.LoadRunAsAdministratorFlag()`：已有实例则记录 `Main: another instance already running; exiting` 并退出（不弹 UAC）；开关开启且当前未提权时，用 `Process.Start` + `Verb=runas` 重新拉起自身，成功后记录 `Main: elevated instance launched pid=...; exiting current instance` 并退出当前进程；UAC 取消/失败记录 `Main: elevation cancelled/failed ...; continuing non-elevated` 并回退普通启动；已提权时记录 `Main: RunAsAdministrator=true; already elevated`。`--command`/`--exit` 等命令在提权逻辑之前处理。
+- **权限自适应任务管理器**：`Native.IsCurrentProcessElevated/IsWindowAboveSelfPrivilege/IsProcessAboveSelfPrivilege`；所有候选/隐藏/preferred/visibleOthers/AdoptPendingTargets 过滤条件改为“窗口权限高于自身才跳过”。管理员模式下任务管理器 `TryLaunch` 不注入 `RunAsInvoker`（日志 `Launch: taskmgr admin-mode; no RunAsInvoker`），可直接接管管理员任务管理器；普通模式下保持 R42 的 `RunAsInvoker` 与已有管理员实例保护。
+- **验证**：真实 UI 滚轮滚动截图核对“启动方式”区；真实勾选并保存 `RunAsAdministrator=True`（settings `1292E614AFEE7F36`，日志 `Settings: applied RunAsAdministrator=True`）；开启后第二次启动 `CardDesk.exe` 立即退出、进程数保持 1、日志 `Main: another instance already running; exiting` 且无 UAC；再次通过 UI 取消勾选保存 `RunAsAdministrator=False`（settings 恢复 `045F217D1F82D208`，日志 `Settings: applied RunAsAdministrator=False`）。普通模式任务管理器回归通过（`Attach` TaskManagerWindow、无 `Position failed`，切回 dsh 后 settings 不变）。详见 [管理员启动配置报告](../tests/admin-startup-option.md)。
+- **未自动化验证**：开启开关且没有运行实例时，启动会弹出 UAC 安全桌面等待用户确认；本轮未点击 UAC，因此实际管理员进程接管及管理员任务管理器入卡需用户手动验证。默认关闭时保持普通启动与普通自启。
+
+### 4.13 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

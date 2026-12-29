@@ -4,6 +4,20 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R43：配置“以管理员身份启动”选项
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `7B2602CB81AEC67840FFFC662DC524C1EB4A1BA9B0DD2CA6B14F0DFBE690B0B3`。最终状态：CardDesk pid `39292`、EdgeGlide pid `37492`、Taskmgr pid `28236`（中等权限、C1 后台），均 Responding；settings 哈希 `045F217D1F82D208`，`RunAsAdministrator=False`，cards=3、page=0，C1 active=dsh。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 设置界面新增选项 + 说明 | PASS | `--command settings` 打开设置，真实鼠标滚轮滚动到“启动方式”区并截图核对：复选框“以管理员身份启动”及说明“保存后下次启动生效：开启会弹出 UAC 请求管理员权限，可直接接管管理员权限的任务管理器；关闭则普通启动。开机自启也会遵循此选项。”；底部“保存并应用”可见。 |
+| 保存开启 | PASS | 真实点击复选框与“保存并应用”：`RunAsAdministrator=True`，settings 哈希 `1292E614AFEE7F36`；日志 `Settings: dialog closed accepted=True`、`Settings: applied RunAsAdministrator=True`。当前实例不立即重启。 |
+| 开启后重复启动不弹 UAC | PASS | 开关为 true 时启动第二个 `CardDesk.exe`（pid19388）：立即退出，CardDesk 进程数保持 1；日志 `Main: another instance already running; exiting`；未出现 UAC，settings 哈希保持 `1292E614AFEE7F36`。 |
+| 保存关闭 + 恢复普通启动 | PASS | 重新打开设置，滚轮滚动后取消勾选并保存：`RunAsAdministrator=False`，settings 哈希恢复 `045F217D1F82D208`，日志 `Settings: applied RunAsAdministrator=False`。 |
+| 普通模式任务管理器回归 | PASS | `catalogapp:任务管理器`：`Attach: hwnd=0xB0EB6 class=TaskManagerWindow custom=True style=0x14CF0000->0x96000000`、`park-old 0x404AE`、`completed`，无 `Position failed`；`recentapp:dsh` 切回后 settings 保持 `045F217D1F82D208`、C1 active=dsh。 |
+
+未自动化：开启开关且无运行实例时的 UAC 提权弹窗、管理员 CardDesk 实际接管管理员任务管理器，需要用户点击 UAC 后验证；代码已实现 `runas` 自提权、已有实例先退出、UAC 取消回退普通启动和权限自适应逻辑。详见 [管理员启动配置报告](admin-startup-option.md)。
+
 ## 2026-12-28 R42：任务管理器适配（RunAsInvoker 入卡与提权窗口保护）
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `8AEE20AB98E50B6F9AF8ED21364EF3A1BB79DF309D51402F7189041E1F1DA222`。最终状态：CardDesk pid `12880`、EdgeGlide pid `31056`、Taskmgr pid `28236`（中等权限、C1 后台运行），均 Responding；settings SHA256 `51B4C07C2406691D`，cards=3、page=0，C1 active=dsh。

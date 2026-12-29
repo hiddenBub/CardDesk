@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows;
@@ -45,6 +46,27 @@ public static class Program
         {
             WriteCommand("exit");
             return 0;
+        }
+
+        var runAsAdministrator = SettingsStore.LoadRunAsAdministratorFlag();
+        if (runAsAdministrator)
+        {
+            if (Native.IsCurrentProcessElevated())
+            {
+                AppLog.Write("Main: RunAsAdministrator=true; already elevated");
+            }
+            else
+            {
+                if (IsAnotherInstanceRunning())
+                {
+                    AppLog.Write("Main: another instance already running; exiting");
+                    return 0;
+                }
+                if (TryRelaunchElevated())
+                {
+                    return 0;
+                }
+            }
         }
 
         using var mutex = new Mutex(true, "Local\\CardDesk.Desktop.Singleton", out var createdNew);
@@ -250,6 +272,56 @@ public static class Program
         var fullPath = Path.GetFullPath(outputPath);
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath) ?? ".");
         File.WriteAllLines(fullPath, lines, new UTF8Encoding(false));
+    }
+
+    private static bool IsAnotherInstanceRunning()
+    {
+        try
+        {
+            if (Mutex.TryOpenExisting("Local\\CardDesk.Desktop.Singleton", out var existing))
+            {
+                existing.Dispose();
+                return true;
+            }
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static bool TryRelaunchElevated()
+    {
+        var executable = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executable)) return false;
+        try
+        {
+            AppLog.Write("Main: requesting elevated relaunch (RunAsAdministrator=true)");
+            var start = new ProcessStartInfo(executable)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+            };
+            var launched = Process.Start(start);
+            if (launched is null)
+            {
+                AppLog.Write("Main: elevated relaunch returned null; continuing non-elevated");
+                return false;
+            }
+            AppLog.Write($"Main: elevated instance launched pid={launched.Id}; exiting current instance");
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            AppLog.Write($"Main: elevation cancelled/failed err={error.NativeErrorCode} ({error.Message}); continuing non-elevated");
+            return false;
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Main: elevation request failed: " + error.Message + "; continuing non-elevated");
+            return false;
+        }
     }
 
     private static bool WriteCommand(string command)

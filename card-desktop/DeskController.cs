@@ -2784,7 +2784,7 @@ public sealed class DeskController : IDisposable
                 }
             }
             var hiddenCandidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
-            var hiddenHostable = hiddenCandidates.Where(item => !Native.IsWindowElevated(item.Handle)).ToList();
+            var hiddenHostable = hiddenCandidates.Where(item => !Native.IsWindowAboveSelfPrivilege(item.Handle)).ToList();
             for (var i = 0; i < cards.Count; i++)
             {
                 if (targets[i] is null || handles[i] != IntPtr.Zero) continue;
@@ -2803,7 +2803,7 @@ public sealed class DeskController : IDisposable
                 _preferredInstanceKey = "";
                 _preferredInstanceSlot = -1;
                 if (preferredSlot >= 0 && preferredSlot < cards.Count
-                    && Native.IsWindow(preferredHandle) && !Native.IsWindowElevated(preferredHandle)
+                    && Native.IsWindow(preferredHandle) && !Native.IsWindowAboveSelfPrivilege(preferredHandle)
                     && targets[preferredSlot] is not null
                     && string.Equals(cards[preferredSlot].AppKey, preferredKey, StringComparison.OrdinalIgnoreCase))
                 {
@@ -2967,7 +2967,7 @@ public sealed class DeskController : IDisposable
                 {
                     continue;
                 }
-                if (Native.IsWindowElevated(candidate.Handle))
+                if (Native.IsWindowAboveSelfPrivilege(candidate.Handle))
                 {
                     if (boundTargets.Any(target => ApplicationWindowResolver.IsMatch(target!, candidate)))
                     {
@@ -3001,7 +3001,7 @@ public sealed class DeskController : IDisposable
                 }
                 var missingTarget = targets[index]!;
                 if (AppCatalog.IsTaskManagerTarget(missingTarget)
-                    && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessElevated(process.Id)))
+                    && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessAboveSelfPrivilege(process.Id)))
                 {
                     return missingTarget.Label + "（管理员权限，无法嵌入）";
                 }
@@ -3046,14 +3046,14 @@ public sealed class DeskController : IDisposable
 
     private IntPtr FindTargetCandidate(ModeTarget target, List<WindowCandidate> candidates, IntPtr[] used)
     {
-        var hostableCandidates = candidates.Where(item => !Native.IsWindowElevated(item.Handle)).ToList();
+        var hostableCandidates = candidates.Where(item => !Native.IsWindowAboveSelfPrivilege(item.Handle)).ToList();
         var best = ApplicationWindowResolver.FindBest(target, hostableCandidates, used);
         if (best != IntPtr.Zero) return best;
         if (_launchCandidates.TryGetValue(target.Key, out var launched))
         {
             foreach (var handle in launched)
             {
-                if (!used.Contains(handle) && !Native.IsWindowElevated(handle)
+                if (!used.Contains(handle) && !Native.IsWindowAboveSelfPrivilege(handle)
                     && candidates.Any(item => item.Handle == handle))
                     return handle;
             }
@@ -3067,7 +3067,7 @@ public sealed class DeskController : IDisposable
         {
             var isTaskManager = AppCatalog.IsTaskManagerTarget(target);
             if (isTaskManager
-                && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessElevated(process.Id)))
+                && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessAboveSelfPrivilege(process.Id)))
             {
                 AppLog.Write("Launch: taskmgr elevated-instance-running; cannot embed");
                 SetBottomStatus("任务管理器正在以管理员权限运行，无法嵌入卡片；请先关闭它，再由 CardDesk 重新打开", 9000);
@@ -3115,8 +3115,15 @@ public sealed class DeskController : IDisposable
             start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
             if (isTaskManager)
             {
-                start.EnvironmentVariables["__COMPAT_LAYER"] = "RunAsInvoker";
-                AppLog.Write("Launch: taskmgr compat=RunAsInvoker");
+                if (Native.IsCurrentProcessElevated())
+                {
+                    AppLog.Write("Launch: taskmgr admin-mode; no RunAsInvoker");
+                }
+                else
+                {
+                    start.EnvironmentVariables["__COMPAT_LAYER"] = "RunAsInvoker";
+                    AppLog.Write("Launch: taskmgr compat=RunAsInvoker");
+                }
             }
             start.WorkingDirectory = Directory.Exists(workspace) ? workspace : Environment.CurrentDirectory;
             AppLog.Write("Launch: " + path + " " + arguments);
@@ -3605,6 +3612,7 @@ public sealed class DeskController : IDisposable
                 AppLog.Write($"Settings: dialog closed accepted={accepted}");
                 if (accepted && !_exiting && result is not null)
                 {
+                    var previousAdmin = _settings.RunAsAdministrator;
                     _settings = result;
                 _settings.Normalize();
                 _state.CurrentMode = _settings.CurrentMode;
@@ -3616,13 +3624,18 @@ public sealed class DeskController : IDisposable
                 UpdateTopItems();
                 RefreshTrayItems(force: true);
                 _view.SetWallpaper(_settings.WallpaperPath);
-                EnsureLayoutSpans();
-                UpdateVisibleLayout(applyVisibility: true);
-                BuildSlots();
-                RepositionAll();
-                SetBottomStatus("设置已保存");
-                _view.InvalidateVisual();
-                AppLog.Write("Settings: applied");
+                    EnsureLayoutSpans();
+                    UpdateVisibleLayout(applyVisibility: true);
+                    BuildSlots();
+                    RepositionAll();
+                    var adminChanged = previousAdmin != _settings.RunAsAdministrator;
+                    SetBottomStatus(adminChanged
+                        ? (_settings.RunAsAdministrator
+                            ? "设置已保存：下次启动将以管理员身份运行（会弹出 UAC）"
+                            : "设置已保存：下次启动将普通启动")
+                        : "设置已保存");
+                    _view.InvalidateVisual();
+                    AppLog.Write($"Settings: applied RunAsAdministrator={_settings.RunAsAdministrator}");
                 }
                 _view.InvalidateVisual();
                 _view.UpdateLayout();
@@ -4152,7 +4165,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         var candidates = _windows.GetCandidates(includeMinimized: true)
-            .Where(candidate => !Native.IsWindowElevated(candidate.Handle))
+            .Where(candidate => !Native.IsWindowAboveSelfPrivilege(candidate.Handle))
             .ToList();
         if (candidates.Count == 0)
         {

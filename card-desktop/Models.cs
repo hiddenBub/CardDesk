@@ -270,6 +270,7 @@ public sealed class DeskSettings
     public int CurrentPage { get; set; }
     public bool CycleModeEnabled { get; set; } = false;
     public int CycleIntervalMinutes { get; set; } = 10;
+    public bool RunAsAdministrator { get; set; } = false;
 
     public DeskSettings Clone()
     {
@@ -297,6 +298,7 @@ public sealed class DeskSettings
             CurrentPage = CurrentPage,
             CycleModeEnabled = CycleModeEnabled,
             CycleIntervalMinutes = CycleIntervalMinutes,
+            RunAsAdministrator = RunAsAdministrator,
         };
     }
 

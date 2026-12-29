@@ -46,4 +46,18 @@ public static class SettingsStore
             // Settings persistence is best effort; the current session stays usable.
         }
     }
+
+    public static bool LoadRunAsAdministratorFlag()
+    {
+        try
+        {
+            if (!File.Exists(FilePath)) return false;
+            var loaded = JsonSerializer.Deserialize<DeskSettings>(File.ReadAllText(FilePath));
+            return loaded?.RunAsAdministrator == true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 }
