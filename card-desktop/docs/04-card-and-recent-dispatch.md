@@ -198,7 +198,13 @@
 - 验证：`XamlReader.Parse` 在 STA WPF 下解析 CheckBox/RadioButton 两份 ControlTemplate 成功；构建 0 警告 0 错误、45/45 测试；部署 hash `F4A58293...`；管理员 CardDesk pid `20620`、EdgeGlide pid `35348`、Taskmgr pid `28236`，settings `1292E614AFEE7F36`、`RunAsAdministrator=True`；设置窗口截图可见 4 个“显示”复选框均为橙色填充+白色对勾。管理员窗口无法被普通权限自动化滚轮/点击，下方同一样式复选框与当前不存在的 RadioButton 视觉未逐项实机验证。详见 [橙色控件样式报告](../tests/orange-toggle-style.md)。
 - R45 按钮随后已由用户实机点击并在 UAC 确认，日志 `21:08:15 Controller: Exit` → `Main: RunAsAdministrator=true; already elevated` → `Main: elevated-takeover requested` → `Main: starting` → `ApplyConfig: completed`，R45 完整管理员接管路径已验证通过。
 
-### 4.16 仍存在的通用调度接缝
+### 4.16 R47 消息接入可行性实测
+
+- 实测本机：微信 `4.2.1.11` 主窗口 `0x300988`（`Qt51514QWindowIcon`、标题 `Weixin`）的 UI Automation 子元素为 0，标题无未读数字；企业微信 `5.0.2.6008` 测试启动为 `WeChatLogin` 登录窗口，UIA 仅 1 个空 `PerryShadowWnd` Pane（未登录无法测消息列表，测试后已关闭）；钉钉未安装。
+- Windows `UserNotificationListener` 在本机非打包桌面进程可用，`GetAccessStatus()=Allowed`，可读取活动 Toast 来源（测试时 4 条：Defender、Explorer×2、截图工具，无微信/企微通知）。
+- 结论：右下消息栏与工作台图标角标可做；真实未读会话数/聊天内容当前无法可靠读取（微信 Qt UIA 0 子元素、企微登录窗口仅空 Pane、钉钉未安装；不建议读本地数据库）。推荐以 Toast 通知监听为主，角标显示“通知计数”（非真实未读会话数），保留标题回退；需一次性通知访问权限。现有 `MonitorAppMessages` 仅覆盖微信/QQ 标题正则，工作台图标尚无角标字段。详见 [可行性实测报告](../tests/message-integration-feasibility.md)。
+
+### 4.17 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
