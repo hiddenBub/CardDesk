@@ -4,6 +4,18 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R44：第七批应用审计（VS Code、Logi Options+、Grok Build）
+
+环境：R43 构建运行中，CardDesk pid `39292`、EdgeGlide pid `37492`、Taskmgr pid `28236`；settings 基线/最终 SHA256 `045F217D1F82D208`，`RunAsAdministrator=False`，cards=3、page=0，C1 active=dsh。使用全满卡片探测页 runner，每项结束恢复基线。
+
+| 应用 | 结果 | 证据摘要 |
+|---|---|---|
+| Visual Studio Code | ADOPTED | `Chrome_WidgetWin_1`，进程 `Code`，score=960，elapsed=1360ms，customChrome=True、cropTitlebar=True、fitClient=True；关闭后本批新启动的 Code pid 29112 残留由 runner 结束 |
+| Logi Options+ | ADOPTED | `Chrome_WidgetWin_1`，进程 `logioptionsplus`，score=960，elapsed=2385ms，customChrome=True、cropTitlebar=True、fitClient=True |
+| Grok Build | ADOPTED | AppId `Anysphere.Cursor`、`Chrome_WidgetWin_1`，进程 `Cursor`，title Grok Build，score=960，elapsed=2594ms，customChrome=True、cropTitlebar=True、fitClient=True |
+
+结果：**3 ADOPTED / 0 NOT_ADOPTED**；settings 恢复 `045F217D1F82D208`，无 Batch7 进程残留。累计审计 71/124（62 ADOPTED / 9 NOT_ADOPTED）；剩余 53 行含 CardDesk 自身（已过滤）与用户正在用的 Git Bash（跳过），约 51 个可继续，多为系统管理/安全/远程/隐私/正在运行应用，未在无人值守批处理中启动。详见 [batch7 报告](adopt-audit-batch7.md)。
+
 ## 2026-12-28 R43：配置“以管理员身份启动”选项
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `7B2602CB81AEC67840FFFC662DC524C1EB4A1BA9B0DD2CA6B14F0DFBE690B0B3`。最终状态：CardDesk pid `39292`、EdgeGlide pid `37492`、Taskmgr pid `28236`（中等权限、C1 后台），均 Responding；settings 哈希 `045F217D1F82D208`，`RunAsAdministrator=False`，cards=3、page=0，C1 active=dsh。

@@ -179,7 +179,13 @@
 - **验证**：真实 UI 滚轮滚动截图核对“启动方式”区；真实勾选并保存 `RunAsAdministrator=True`（settings `1292E614AFEE7F36`，日志 `Settings: applied RunAsAdministrator=True`）；开启后第二次启动 `CardDesk.exe` 立即退出、进程数保持 1、日志 `Main: another instance already running; exiting` 且无 UAC；再次通过 UI 取消勾选保存 `RunAsAdministrator=False`（settings 恢复 `045F217D1F82D208`，日志 `Settings: applied RunAsAdministrator=False`）。普通模式任务管理器回归通过（`Attach` TaskManagerWindow、无 `Position failed`，切回 dsh 后 settings 不变）。详见 [管理员启动配置报告](../tests/admin-startup-option.md)。
 - **未自动化验证**：开启开关且没有运行实例时，启动会弹出 UAC 安全桌面等待用户确认；本轮未点击 UAC，因此实际管理员进程接管及管理员任务管理器入卡需用户手动验证。默认关闭时保持普通启动与普通自启。
 
-### 4.13 仍存在的通用调度接缝
+### 4.13 R44 第七批应用审计（VS Code、Logi Options+、Grok Build）
+
+- 三款 Electron/Chromium 窗口均被接管：`Visual Studio Code`（`Chrome_WidgetWin_1`、进程 `Code`、score=960、1360ms）、`Logi Options+`（`logioptionsplus`、score=960、2385ms）、`Grok Build`（AppId `Anysphere.Cursor`、进程 `Cursor`、score=960、2594ms）；均 `customChrome=True`、`cropTitlebar=True`（42 DIP）、`fitClient=True`。
+- VS Code 关闭窗口后本批新启动的 `Code` pid 29112 残留，由 runner 兜底结束；Logi Options+、Grok Build 无残留。每项探测页 slot 3 均回收，settings 恢复 `045F217D1F82D208`、`RunAsAdministrator=False`。
+- 累计审计 71/124（62 ADOPTED / 9 NOT_ADOPTED）；剩余 53 行含 CardDesk 自身与用户正在用的 Git Bash，约 51 个可继续，多为系统管理/安全/远程/隐私/正在运行应用。详见 [batch7 报告](../tests/adopt-audit-batch7.md)。
+
+### 4.14 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
