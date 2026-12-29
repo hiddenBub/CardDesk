@@ -26,6 +26,11 @@ public sealed class DeskController : IDisposable
     private readonly HashSet<IntPtr> _viewHidden = new();
     private readonly List<DeskMessage> _messages = new();
     private readonly Queue<DeskMessage> _messageQueue = new();
+    private readonly NotificationMonitorService _notificationService = new();
+    private readonly HashSet<string> _seenNotificationKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<NotificationAppKind, int> _notificationCounts = new();
+    private bool _notificationBaselineReady;
+    private string _lastNotificationStatus = "";
     private readonly Dictionary<IntPtr, string> _lastWindowTitles = new();
     private readonly List<string> _recentAppKeys = new();
     private IntPtr _preferredInstanceHandle;
@@ -1873,6 +1878,7 @@ public sealed class DeskController : IDisposable
                 Accent = visual.Accent,
                 IsFixed = fixedKeys.Contains(target.Key, StringComparer.OrdinalIgnoreCase),
                 InstanceCount = GetAppDisplayInstanceHandles(target.Key, allInstances).Count,
+                NotificationCount = GetNotificationCount(target),
                 IsActive = activeIdentity.Length > 0
                     && string.Equals(identity, activeIdentity, StringComparison.OrdinalIgnoreCase),
                 IsClosing = removingIdentity.Length > 0
@@ -1897,11 +1903,11 @@ public sealed class DeskController : IDisposable
         {
             _view.ExitRecentEditMode();
         }
-        var recentSignature = string.Join("|", _state.RecentApps.Select(item => $"{item.Key}#{item.InstanceCount}#{(item.IsClosing ? "closing" : "ready")}"));
+        var recentSignature = string.Join("|", _state.RecentApps.Select(item => $"{item.Key}#{item.InstanceCount}#{(item.IsClosing ? "closing" : "ready")}#n{item.NotificationCount}"));
         if (!string.Equals(_lastRecentSignature, recentSignature, StringComparison.Ordinal))
         {
             _lastRecentSignature = recentSignature;
-            AppLog.Write("RecentApps: " + (_state.RecentApps.Count == 0 ? "(none)" : string.Join(", ", _state.RecentApps.Select(item => $"{item.Title}[{item.Key}]x{item.InstanceCount}" + (item.IsClosing ? ":closing" : "")))));
+            AppLog.Write("RecentApps: " + (_state.RecentApps.Count == 0 ? "(none)" : string.Join(", ", _state.RecentApps.Select(item => $"{item.Title}[{item.Key}]x{item.InstanceCount}" + (item.IsClosing ? ":closing" : "") + (item.NotificationCount > 0 ? $":notify{item.NotificationCount}" : "")))));
         }
     }
 
@@ -2606,6 +2612,72 @@ public sealed class DeskController : IDisposable
                 _lastWindowTitles.Remove(handle);
             }
         }
+    }
+
+    private void MonitorNotifications()
+    {
+        var snapshot = _notificationService.Poll();
+        if (snapshot is null) return;
+        if (!string.Equals(_lastNotificationStatus, snapshot.Status, StringComparison.Ordinal))
+        {
+            _lastNotificationStatus = snapshot.Status;
+            AppLog.Write($"Notification: status={snapshot.Status} active={snapshot.Items.Count}");
+        }
+        var supported = snapshot.Items.Where(item => item.Kind != NotificationAppKind.Other).ToList();
+        var firstSnapshot = !_notificationBaselineReady;
+        if (firstSnapshot)
+        {
+            _notificationBaselineReady = true;
+            foreach (var item in supported)
+            {
+                _seenNotificationKeys.Add(item.Key);
+            }
+        }
+        else
+        {
+            foreach (var item in supported)
+            {
+                if (!_seenNotificationKeys.Add(item.Key)) continue;
+                AddMessage(NotificationMonitorService.Label(item.Kind), BuildNotificationText(item));
+                AppLog.Write($"Notification: new kind={item.Kind} source={item.DisplayName} titleLength={item.Title.Length}");
+            }
+        }
+        var changed = false;
+        foreach (var kind in new[] { NotificationAppKind.WeChat, NotificationAppKind.WeCom, NotificationAppKind.DingTalk })
+        {
+            var count = supported.Count(item => item.Kind == kind);
+            if (_notificationCounts.GetValueOrDefault(kind) == count) continue;
+            _notificationCounts[kind] = count;
+            changed = true;
+        }
+        if (_seenNotificationKeys.Count > 512)
+        {
+            var activeKeys = new HashSet<string>(supported.Select(item => item.Key), StringComparer.Ordinal);
+            _seenNotificationKeys.RemoveWhere(key => !activeKeys.Contains(key));
+        }
+        if (changed)
+        {
+            RefreshRecentApps();
+            _view.InvalidateVisual();
+        }
+    }
+
+    private static string BuildNotificationText(DesktopNotification item)
+    {
+        var title = (item.Title ?? "").Trim();
+        var body = (item.Body ?? "").Trim();
+        var text = title.Length > 0 && body.Length > 0
+            ? title + "：" + body
+            : title.Length > 0 ? title : body;
+        if (text.Length == 0) text = "新通知";
+        if (text.Length > 240) text = text[..240] + "…";
+        return text;
+    }
+
+    private int GetNotificationCount(ModeTarget target)
+    {
+        var kind = NotificationMonitorService.ClassifyTarget(target);
+        return _notificationCounts.GetValueOrDefault(kind);
     }
 
     private void OnLayoutChanged()
@@ -3808,6 +3880,7 @@ public sealed class DeskController : IDisposable
         AdoptPendingTargets();
         CleanupOrphanManagedWindows();
         MonitorAppMessages();
+        MonitorNotifications();
         if (_viewMode == "detail")
         {
             var detailManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
@@ -3965,6 +4038,10 @@ public sealed class DeskController : IDisposable
                 {
                     AddMessage("应用", rawMessage);
                 }
+            }
+            else if (command == "clearmessages")
+            {
+                ClearMessages();
             }
             else if (command == "messages")
             {
@@ -5091,6 +5168,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         _disposed = true;
+        _notificationService.Dispose();
         if (!_exiting)
         {
             _exiting = true;

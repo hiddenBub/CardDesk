@@ -204,7 +204,14 @@
 - Windows `UserNotificationListener` 在本机非打包桌面进程可用，`GetAccessStatus()=Allowed`，可读取活动 Toast 来源（测试时 4 条：Defender、Explorer×2、截图工具，无微信/企微通知）。
 - 结论：右下消息栏与工作台图标角标可做；真实未读会话数/聊天内容当前无法可靠读取（微信 Qt UIA 0 子元素、企微登录窗口仅空 Pane、钉钉未安装；不建议读本地数据库）。推荐以 Toast 通知监听为主，角标显示“通知计数”（非真实未读会话数），保留标题回退；需一次性通知访问权限。现有 `MonitorAppMessages` 仅覆盖微信/QQ 标题正则，工作台图标尚无角标字段。详见 [可行性实测报告](../tests/message-integration-feasibility.md)。
 
-### 4.17 仍存在的通用调度接缝
+### 4.17 R48 Windows Toast 消息接入（消息栏 + 工作台角标）
+
+- 新增 `NotificationMonitorService`：后台 Windows PowerShell 5.1 helper 每 2 秒通过 `UserNotificationListener` 读取活动 Toast，输出 JSON（status/appId/displayName/id/created/title/body）；父 PID 检查退出、CardDesk 15 秒重试、Dispose 结束子进程；`Unspecified` 时尝试一次 `RequestAccessAsync()`。
+- `DeskController.MonitorNotifications()`：首快照建立基线并统计角标；后续新的微信/企业微信/钉钉通知调用 `AddMessage` 进入右下消息栏（标题+正文，日志不记录正文），按活动 Toast 数更新角标计数；`RecentAppItem.NotificationCount` + `DeskView.DrawRecentDock` 在图标右上角绘制橙色角标（>99 显示 99+，编辑态隐藏）；增加 `clearmessages` 诊断命令；保留原标题正则 `MonitorAppMessages()` 作为回退。
+- 验证：构建/部署 hash `41F90605...`，0 警告 0 错误，45/45 测试；日志 `Notification: helper started pid=10136`、`Notification: status=Allowed active=4`；用微信 AUMID 生成本地测试 Toast 后活动通知 4→5，日志 `Notification: new kind=WeChat source=微信 ...`、`RecentApps: ...微信[...]x1:notify1`；底部截图确认微信图标橙色角标 `1`、消息栏显示 `1 条未读 · CardDesk 通知测试：本地模拟微信通知，用于验证消息栏与工作台角标`（中文测试脚本需 UTF-8 BOM，CardDesk 端显示正常）；删除测试 Toast 后计数回 4、角标消失，`clearmessages` 后恢复“暂无消息”。最终管理员 CardDesk pid `2580`、EdgeGlide pid `11592`、Taskmgr pid `28236`、helper pid `10136`；settings `1292E614AFEE7F36`。详见 [通知接入报告](../tests/notification-integration.md)。
+- 限制：角标语义为活动 Toast 通知数而非软件真实未读会话数；仅用本地微信 AUMID Toast 验证，未收到真实微信/企微/钉钉消息（企微未登录/钉钉未安装）；需通知访问权限；helper 依赖 Windows PowerShell 5.1 WinRT。
+
+### 4.18 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

@@ -4,6 +4,19 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R48：Windows Toast 消息接入（消息栏 + 工作台角标）
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `41F90605C71F9E71726FFB2789C5853747657085FA1EE355EE41193622B4BCB5`。最终状态：CardDesk pid `2580`（管理员）、EdgeGlide pid `11592`、Taskmgr pid `28236`、通知 helper `powershell` pid `10136`；settings 哈希 `1292E614AFEE7F36`、`RunAsAdministrator=True`，cards=3、page=0，C1 active=dsh。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 通知 helper 启动/权限 | PASS | 日志 `Notification: helper started pid=10136`、`Notification: status=Allowed active=4`；helper 进程运行中。 |
+| 本地 WeChat AUMID Toast 捕获 | PASS | 以微信 AUMID 生成测试 Toast（本地模拟，不给联系人发消息）：活动通知 4→5；日志 `Notification: new kind=WeChat source=微信 titleLength=...`、`RecentApps: ...微信[...]x1:notify1`。 |
+| 消息栏 + 工作台角标 | PASS | 物理分辨率底部截图显示微信图标右上角橙色角标 `1`、消息栏 `1 条未读 · CardDesk test notification： Local mock WeChat notification`；带 UTF-8 BOM 测试脚本的中文 Toast 显示为 `1 条未读 · CardDesk 通知测试：本地模拟微信通知，用于验证消息栏与工作台角标`（无乱码）。 |
+| 清理 | PASS | `ToastNotificationManager.History.Remove` 后活动通知数回 4、RecentApps 不含 `:notify1`；`--command clearmessages` 后消息栏恢复“暂无消息”，微信角标消失。 |
+
+说明：首次中文乱码来自测试 Toast 临时脚本无 BOM 被 PS5 按 ANSI 读取，带 BOM 后正常；CardDesk 内嵌 helper 脚本为 ASCII、JSON UTF-8，C# 按 UTF-8 解析。限制：计数为当前活动 Toast 数量而非软件内部真实未读会话数；仅以本地 Toast 验证 WeChat 映射，未收到真实微信/企微/钉钉消息；helper 退出清理通过父 PID 检查 + Dispose Kill 实现，测试结束时保持应用运行，未单独观察退出后 helper 消失。详见 [通知接入报告](notification-integration.md)。
+
 ## 2026-12-28 R46：橙色复选框/单选框全局样式
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `F4A582935DD841D7777594F571D91FA31519716D8EF646573A76E30B360A3560`。最终状态：CardDesk pid `20620`、EdgeGlide pid `35348`（管理员），Taskmgr pid `28236`；settings 哈希 `1292E614AFEE7F36`、`RunAsAdministrator=True`，cards=3、page=0，C1 active=dsh。

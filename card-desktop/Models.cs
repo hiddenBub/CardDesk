@@ -117,6 +117,7 @@ public sealed class RecentAppItem
     public bool IsActive { get; set; }
     /// <summary>Number of live top-level instances found for this application.</summary>
     public int InstanceCount { get; set; }
+    public int NotificationCount { get; set; }
     public bool IsClosing { get; set; }
 }
 
