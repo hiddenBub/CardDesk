@@ -4,6 +4,19 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R46：橙色复选框/单选框全局样式
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `F4A582935DD841D7777594F571D91FA31519716D8EF646573A76E30B360A3560`。最终状态：CardDesk pid `20620`、EdgeGlide pid `35348`（管理员），Taskmgr pid `28236`；settings 哈希 `1292E614AFEE7F36`、`RunAsAdministrator=True`，cards=3、page=0，C1 active=dsh。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 模板解析 | PASS | Windows PowerShell `-Sta` 下 WPF `XamlReader.Parse` 解析 `CheckBoxTemplateXaml`/`RadioButtonTemplateXaml` 均为 `ControlTemplate`，目标类型分别为 CheckBox/RadioButton。 |
+| 全局样式接入 | PASS | `Program.Main` 在 `Application` 创建后调用 `UiTheme.Apply(app)`；检查源码所有 CheckBox 仅位于 SettingsWindow 且无本地 Style 覆盖；RadioButton 当前无实例但全局样式已注册。 |
+| 实机界面（可见部分） | PASS | 设置窗口截图显示顶部状态监控 4 个已勾选“显示”复选框均为橙色填充 + 白色对勾；CardDesk 为管理员进程，普通权限自动化的滚轮/点击被 UIPI 拦截，无法自动滚动到下方；下方控件使用同一隐式样式。当前无 RadioButton 实例，未做实机视觉验证。 |
+| R45 管理员重启全链路 | PASS（用户实机） | 用户点击“立即以管理员身份重启”并同意 UAC：日志 `21:08:15.145 Controller: Exit`、`21:08:15.272 Main: RunAsAdministrator=true; already elevated`、`21:08:15.283 Main: elevated-takeover requested`、`21:08:15.484 Main: starting`、`21:08:18.938 EdgeGlide: started pid=40456`、`21:08:19.038 ApplyConfig: completed 车机桌面已就绪`；随后新构建再次 UAC 确认启动为管理员 pid20620。 |
+
+最终 CardDesk pid `20620`、EdgeGlide `35348`、Taskmgr `28236`。详见 [橙色控件样式报告](orange-toggle-style.md)。
+
 ## 2026-12-28 R45：“立即以管理员身份重启”按钮
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `A669D668C3DFCD19DC543D21ADC04B4BB749D92F303C520FAEC7B234075A0F6A`。最终状态：CardDesk pid `29604`、EdgeGlide pid `28324`、Taskmgr pid `28236`（中等权限、C1 后台），均 Responding；settings 哈希 `1292E614AFEE7F36`，`RunAsAdministrator=True`，cards=3、page=0，C1 active=dsh。
@@ -12,7 +25,7 @@
 |---|---|---|
 | 设置界面按钮 + 说明 | PASS | 真实滚轮滚动到“启动方式”区并截图：已勾选“以管理员身份启动”，右侧显示“立即以管理员身份重启”按钮；说明文字更新包含“需要立即生效可点‘立即以管理员身份重启’”；底部“保存并应用”可见。 |
 | 普通启动 UAC 取消回退 | PASS | 用户设置 `RunAsAdministrator=True`（settings `1292E614AFEE7F36`）后新构建启动：日志 `Main: requesting elevated relaunch (RunAsAdministrator=true)`；用户取消 UAC 后 `Main: elevation cancelled/failed err=1223 ... continuing non-elevated`、`Main: starting`；随后 `ApplyConfig: completed 车机桌面已就绪`，CardDesk 以普通实例正常启动，未产生第二实例。 |
-| 单实例互斥等待代码 | 已实现，未在管理员 UAC 同意路径下实机验证 | `Program.Main` 识别 `--elevated-takeover`，最多 15 秒重试获取 `Local\CardDesk.Desktop.Singleton`；`DeskController.RestartAsAdministrator()` 在 UAC 同意后调用 `RequestExit()`。自动化无法点击 UAC 安全桌面确认，故按钮点击 → 管理员新实例接管的完整路径待用户手动验证。 |
+| 单实例互斥等待代码 | PASS（用户实机） | 用户随后点击“立即以管理员身份重启”并同意 UAC：21:08:15 日志 `Controller: Exit`、`Main: RunAsAdministrator=true; already elevated`、`Main: elevated-takeover requested; waiting for previous instance to exit`、`Main: starting`、`EdgeGlide: started pid=40456`、`ApplyConfig: completed 车机桌面已就绪`。旧实例退出、管理员新实例通过互斥等待接管成功。 |
 
 最终 CardDesk pid `29604`、EdgeGlide `28324`、Taskmgr `28236`；settings 保留 `RunAsAdministrator=True`（用户 20:59 保存），下次启动会再次请求 UAC。详见 [管理员重启按钮报告](admin-restart-button.md)。
 

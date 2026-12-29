@@ -20,3 +20,7 @@
 
 - 自动化无法点击 Windows UAC 安全桌面弹窗。本轮**未实际点击**“立即以管理员身份重启”按钮并完成 UAC 同意；已验证按钮 UI、设置保存逻辑、普通启动的 `runas` UAC 取消回退以及 `--elevated-takeover` 互斥等待代码。点击按钮 → UAC 同意 → 旧实例退出 → 管理员新实例接管 的完整路径需用户手动点击 UAC 验证。
 - 当前用户设置 `RunAsAdministrator=True` 保留（用户在 20:59 保存），因此下次普通启动仍会请求 UAC；如不需要可在设置中取消勾选并保存，或点击新的“立即以管理员身份重启”按钮验证管理员模式。
++
++## 后续实机确认（21:08）
++
++用户随后实际点击了“立即以管理员身份重启”按钮并在 UAC 弹窗点“是”，日志记录：`21:08:15.145 Controller: Exit`、`21:08:15.164 EdgeGlide: stopped`、`21:08:15.272 Main: RunAsAdministrator=true; already elevated`、`21:08:15.283 Main: elevated-takeover requested; waiting for previous instance to exit`、`21:08:15.484 Main: starting`、`21:08:18.938 EdgeGlide: started pid=40456`、`21:08:19.038 ApplyConfig: completed 车机桌面已就绪`。按钮 → UAC 同意 → 旧实例退出 → 管理员新实例互斥接管的完整路径已实机验证通过。随后部署 R46 新构建时用户再次确认 UAC，管理员实例启动为 CardDesk pid `20620`、EdgeGlide pid `35348`。

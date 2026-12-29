@@ -191,7 +191,14 @@
 - `RestartAsAdministrator()` 使用 `runas` 启动 `CardDesk.exe --elevated-takeover`：UAC 同意后记录 `AdminRestart: elevated pid=...; exiting current instance` 并 `RequestExit()`；新管理员实例最多等待 15 秒获取旧实例释放的单实例互斥量。取消 UAC（err=1223）记录 `AdminRestart: elevation failed/cancelled`，当前普通实例继续运行并提示下次启动仍会请求 UAC。设置保存本身不弹 UAC。
 - 验证：构建/部署 hash `A669D668...`，0 警告 0 错误，45/45 测试；截图确认按钮及更新说明；真实触发普通启动 UAC（用户保存 true 后重启），用户取消后日志 `Main: elevation cancelled/failed err=1223 ... continuing non-elevated`、`Main: starting`、`ApplyConfig: completed`，普通实例正常启动（CardDesk pid `29604`、EdgeGlide `28324`、Taskmgr `28236`），settings `1292E614AFEE7F36`、`RunAsAdministrator=True`。实际点击新按钮并同意 UAC 的完整管理员接管路径需用户手动验证。详见 [管理员重启按钮报告](../tests/admin-restart-button.md)。
 
-### 4.15 仍存在的通用调度接缝
+### 4.15 R46 橙色复选框/单选框全局样式
+
+- 新增 `UiTheme.cs`，`Program.Main` 在创建 `Application` 后调用 `UiTheme.Apply(app)` 注册 `CheckBox`/`RadioButton` 隐式样式；所有当前和后续控件自动生效。
+- 选中状态填充橙色 `#FFFF8A3D`（白色对勾/圆点），未选中深色底 `#FF111B24`、边框 `#FF4A6072`，悬停/键盘聚焦橙色边框，禁用透明度 0.45；支持复选框不确定状态。当前项目所有 CheckBox 位于 SettingsWindow 且无本地 Style 覆盖；当前无 RadioButton 实例，样式已就绪。
+- 验证：`XamlReader.Parse` 在 STA WPF 下解析 CheckBox/RadioButton 两份 ControlTemplate 成功；构建 0 警告 0 错误、45/45 测试；部署 hash `F4A58293...`；管理员 CardDesk pid `20620`、EdgeGlide pid `35348`、Taskmgr pid `28236`，settings `1292E614AFEE7F36`、`RunAsAdministrator=True`；设置窗口截图可见 4 个“显示”复选框均为橙色填充+白色对勾。管理员窗口无法被普通权限自动化滚轮/点击，下方同一样式复选框与当前不存在的 RadioButton 视觉未逐项实机验证。详见 [橙色控件样式报告](../tests/orange-toggle-style.md)。
+- R45 按钮随后已由用户实机点击并在 UAC 确认，日志 `21:08:15 Controller: Exit` → `Main: RunAsAdministrator=true; already elevated` → `Main: elevated-takeover requested` → `Main: starting` → `ApplyConfig: completed`，R45 完整管理员接管路径已验证通过。
+
+### 4.16 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

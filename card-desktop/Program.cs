@@ -110,6 +110,7 @@ public static class Program
         DeskController? controller = null;
         AppLog.Write("Main: starting");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        UiTheme.Apply(app);
         app.DispatcherUnhandledException += (_, eventArgs) =>
         {
             AppLog.Write("DispatcherUnhandledException: " + eventArgs.Exception);
