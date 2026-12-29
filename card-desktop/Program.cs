@@ -39,8 +39,7 @@ public static class Program
         }
         if (args.Length >= 2 && args[0] == "--command")
         {
-            WriteCommand(args[1]);
-            return 0;
+            return WriteCommand(args[1]) ? 0 : 1;
         }
         if (args.Length >= 1 && args[0] == "--exit")
         {
@@ -53,6 +52,17 @@ public static class Program
         {
             AppLog.Write("Main: another instance already running; exiting");
             return 0;
+        }
+        try
+        {
+            if (File.Exists(AppPaths.CommandFile))
+            {
+                File.Delete(AppPaths.CommandFile);
+                AppLog.Write("Main: cleared stale command file");
+            }
+        }
+        catch
+        {
         }
 
         DeskController? controller = null;
@@ -242,10 +252,23 @@ public static class Program
         File.WriteAllLines(fullPath, lines, new UTF8Encoding(false));
     }
 
-    private static void WriteCommand(string command)
+    private static bool WriteCommand(string command)
     {
+        try
+        {
+            using var running = Mutex.OpenExisting("Local\\CardDesk.Desktop.Singleton");
+        }
+        catch (WaitHandleCannotBeOpenedException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
         Directory.CreateDirectory(AppPaths.DataDirectory);
         File.WriteAllText(AppPaths.CommandFile, command);
+        return true;
     }
 
     private static void SetAutostart(bool enable)

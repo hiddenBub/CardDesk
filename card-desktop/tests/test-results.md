@@ -4,6 +4,21 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R40：UWP 共享宿主关闭宽限、陈旧命令修复与 batch2–4 审计
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `3CA88932373E2A6EF548A86A40D239758176AC2A9BADE66B3A2D1CD4AE71B497`。最终状态：CardDesk pid `35860`、EdgeGlide pid `35976`，均 Responding；settings SHA256 `D9CFC047BDC6EB46`，cards=3、page=0。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| UWP 共享宿主关闭超时 | PASS（补丁后复测） | 首轮关闭 Weather：18:42:12 发出 `request-close`，8s 超时后日志 `force-kill skipped shared system process pid=13116 name=ApplicationFrameHost`、`failed ... reason=timeout-remaining=1`；Weather 窗口在失败后约 1.8s（RecentApps 不再含 Weather）自行消失，09:45:06 再次 `cardclose:3` 时 handles=0 并完成清理。R40 增加共享宿主专属 6s 宽限 `SharedHostCloseGraceMs`，仍不杀 `ApplicationFrameHost`/explorer 等共享宿主；补测 label `Weather`（Start Menu 已由“天气”改为 `Weather`）于 18:40:30 发出关闭、18:40:37.817 完成，约 7.5s，未再次触发 8s 超时；6s 宽限分支本次未直接命中。 |
+| 无实例时不留下陈旧命令 | PASS | 背景：部署脚本重复执行 `--exit` 时，无实例也会写 `command.txt`；新实例 18:35:41 启动后于 18:35:46 读到陈旧 `exit` 自动退出（`Controller: Exit`）。修复：`WriteCommand` 先检查 `Local\CardDesk.Desktop.Singleton` 是否存在，无实例不写（`--command` 返回 1、`--exit` no-op）；新实例取得互斥量后清理启动前遗留的 `command.txt`。验证：运行中 `--exit` 后 CardDesk=0、EdgeGlide=0 且无 `command.txt`；无实例时重复 `--exit` 与 `--command reset` 后均无 `command.txt`；随后新启动实例保持运行超过 10s（pid 35860、EdgeGlide 35976），未再被自动退出。 |
+| 全满卡片探测页 runner | PASS | 新增 `tests/carddesk-adopt-batch-full.ps1`：基线三张卡全满时 `PlaceNewApp` 新建第二页 slot 3，`adoptcheck` → `cardclose:3` → 校验 cards 基线完全恢复；清理失败自动重试一次；只对 `ADOPTED` 且非共享宿主的新进程兜底结束。batch2/3/4 每项后 settings 均恢复 `D9CFC047BDC6EB46`（batch3 中断后亦恢复），应用保持运行。 |
+| batch2 12 应用 | PASS 流程；8 ADOPTED / 4 NOT_ADOPTED | Weather、Calendar、Maps、Media Player、Movies & TV、Microsoft Store、Office 语言首选项、Git CMD 接管；屏幕键盘、ODBC 32/64 位、Math Input Panel 未接管。Math Input Panel 候选出现无关新进程 `olk`（Outlook），runner 已改为不清理 NOT_ADOPTED 候选 pid。详见 [batch2 报告](adopt-audit-batch2.md)。 |
+| batch3 11 应用 | PASS 流程；9 ADOPTED / 2 NOT_ADOPTED | 网易有道翻译、Apipost、Dolby Atmos、Mail、Tips、Snip & Sketch、Sticky Notes (new)、Windows Media Player（首启 setup_wm 对话框）、Windows PowerShell (x86) 接管；大黄蜂云课堂播放器、NVIDIA Control Panel（实际窗口 nvcplui score=0）未接管。Git Bash 已有用户 mintty/bash（2026-12-27 启动），跳过不关闭；批处理在 11 项后以 `0xC000013A` 中断，日志无 Git Bash AdoptCheck，settings 与应用状态正常。详见 [batch3 报告](adopt-audit-batch3.md)。 |
+| batch4 10 应用 | PASS；10 ADOPTED | 命令提示符、Windows PowerShell ISE、(x86)、Windows 传真和扫描、豆包、Copilot、Skype、Xbox Console Companion、Excel、Word 全部接管；Copilot/Excel/Word 窗口关闭后本批新启动进程仍存活，由 runner 仅清理本批新进程。详见 [batch4 报告](adopt-audit-batch4.md)。 |
+
+累计：第一批 20 + batch2 12 + batch3 11 + batch4 10 = **53 个应用已审计**（44 ADOPTED / 9 NOT_ADOPTED）；静态表 124 行剩余 71 行，其中 CardDesk 自身已过滤，Git Bash 因用户正在使用而跳过，约 69 个可继续审计。
+
 ## 2026-12-28 R39：CardDesk 自过滤、单实例、EdgeGlide 接管与异常退出排查
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `77D254C304DC81710CFACCE259C0A6433BACC9C47470A455200CE3C8DD8EF1BB`；`EdgeGlide.dll`、`EdgeGlide.exe`、`System.Management.dll` 安装版与 dist 哈希一致。最终状态：CardDesk pid `38492`、EdgeGlide pid `6372`，均 Responding；settings SHA256 `2AF49974FB7BF57E`，cards=3、page=0（C1=dsh 绑定 dsh+任务管理器+任务计划程序测试键，C2=clash 绑定 edge,clash,terminal，C3=此电脑 绑定 微信,此电脑,画图）。

@@ -98,6 +98,7 @@
 - **R37 UI 边界复验后**（同一构建 `E8061DBD...`）：真实点击设置窗外部关闭（`Settings: dialog closed accepted=False`），真实拖动列间分隔条 `ThreeSpans 4/4/4→3/5/4→4/4/4` 且 settings 哈希恢复 `F6DD5D6BC8334021`；详情模式未重跑，多页页码/Win 快捷键沿用 R33 历史验证。
 - **R38 应用切换闪屏修复后**，安装版与 `dist` SHA256 均为 `7D94383B812632814B6824551764156A6FC209E1CF5B30E274221A2FE89AD54C`；Clash↔Edge 双向切换高频截图对比无黑屏内容/空卡片/原位置闪窗；退出/重启后停靠窗口恢复位置，C2 回到 Clash，settings 哈希 `070ECA683E6A9CE6`。规则测试 45 项通过。
 - **R39 CardDesk 自过滤/单实例/EdgeGlide 接管后**，安装版与 `dist` CardDesk.dll SHA256 为 `77D254C304DC81710CFACCE259C0A6433BACC9C47470A455200CE3C8DD8EF1BB`（EdgeGlide.exe/EdgeGlide.dll/System.Management.dll 与 dist 一致）；`AppCatalog: raw=124 filtered=123`，工作台无 CardDesk 自项；重复启动进程数保持 1；退出后 CardDesk/EdgeGlide 均结束，重启后 helper 新建 pid 6372；规则测试 45 项通过。
+- **R40 UWP 关闭宽限与陈旧命令修复后**，安装版与 `dist` CardDesk.dll SHA256 为 `3CA88932373E2A6EF548A86A40D239758176AC2A9BADE66B3A2D1CD4AE71B497`；构建 0 警告 0 错误、规则测试 45 项通过。Weather 复测 `ADOPTED` 且约 7.5s 内清理成功；无实例时 `--exit/--command` 不留下 `command.txt`，新实例启动后稳定运行（pid 35860、EdgeGlide 35976）；settings 哈希 `D9CFC047BDC6EB46` 保持。
 - 历史测试 `tests/test-results.md`、`tests/CARD-DESK-TEST-CASES.md` 为准；R32 实测记录见 [test-results.md](../tests/test-results.md) 顶部。测试过的普通经典/UWP 窗口/规则专项不等同 Windows Terminal 或恢复全矩阵已闭环。
 
 后续验收要求：所有发布产物与源码 commit hash一致；文档标清版本、构建、实测结果。详见 [07-roadmap-and-acceptance.md](./07-roadmap-and-acceptance.md)。

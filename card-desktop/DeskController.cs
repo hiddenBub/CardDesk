@@ -37,6 +37,7 @@ public sealed class DeskController : IDisposable
     private RecentAppDeleteDialog? _recentDeleteDialog;
     private string _lastRecentSignature = "";
     private const int RecentRemovalTimeoutMs = 8000;
+    private const int SharedHostCloseGraceMs = 6000;
     private readonly System.Windows.Forms.NotifyIcon _tray;
     private DeskSettings _settings;
     private readonly DeskState _state;
@@ -1369,14 +1370,19 @@ public sealed class DeskController : IDisposable
                     if (!forceAttempted)
                     {
                         forceAttempted = true;
-        var anyVisible = handles.Any(handle => Native.IsWindow(handle)
-            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle)
-            && !_viewHidden.Contains(handle) && !_backgroundMinimized.Contains(handle));
+                        var anyVisible = handles.Any(handle => Native.IsWindow(handle)
+                            && Native.IsWindowVisible(handle) && !Native.IsIconic(handle)
+                            && !_viewHidden.Contains(handle) && !_backgroundMinimized.Contains(handle));
                         // A hidden/minimized-only remainder means the app intercepted
                         // WM_CLOSE by going to tray. Explicit recent deletion must
                         // finish in that case; visible save/confirm dialogs are never
                         // force-killed here and remain a reported failure.
-                        if (!anyVisible && TryForceCloseTrayHiddenApp(key, handles))
+                        if (IsSharedSystemHostOnly(handles))
+                        {
+                            forceDeadline = DateTime.UtcNow.AddMilliseconds(SharedHostCloseGraceMs);
+                            AppLog.Write($"RecentDelete: shared-host grace key={key} remaining={handles.Count}");
+                        }
+                        else if (!anyVisible && TryForceCloseTrayHiddenApp(key, handles))
                         {
                             forceDeadline = DateTime.UtcNow.AddMilliseconds(4000);
                             AppLog.Write($"RecentDelete: grace timeout; app only hid/minimized, force-closing key={key}");
@@ -1439,6 +1445,41 @@ public sealed class DeskController : IDisposable
         }
     }
 
+    private static bool IsSharedSystemHostName(string? name)
+    {
+        var value = (name ?? "").Trim();
+        return value.Equals("explorer", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("SearchHost", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("dwm", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSharedSystemHostOnly(List<IntPtr> handles)
+    {
+        if (handles.Count == 0) return false;
+        var sawWindow = false;
+        foreach (var handle in handles)
+        {
+            if (!Native.IsWindow(handle)) continue;
+            sawWindow = true;
+            Native.GetWindowThreadProcessId(handle, out var pid);
+            if (pid == 0) return false;
+            try
+            {
+                if (!IsSharedSystemHostName(Process.GetProcessById((int)pid).ProcessName)) return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        return sawWindow;
+    }
+
     /// <summary>
     /// Kill process trees whose windows already hid/minimized themselves after
     /// WM_CLOSE. Never touches shell/shared system hosts (explorer, UWP frame
@@ -1494,14 +1535,7 @@ public sealed class DeskController : IDisposable
             {
                 var process = Process.GetProcessById(pid);
                 var name = process.ProcessName;
-                if (name.Equals("explorer", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("ShellExperienceHost", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("SearchHost", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("LockApp", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("dwm", StringComparison.OrdinalIgnoreCase))
+                if (IsSharedSystemHostName(name))
                 {
                     AppLog.Write($"RecentDelete: force-kill skipped shared system process pid={pid} name={name} key={key}");
                     continue;

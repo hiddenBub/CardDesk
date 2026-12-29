@@ -151,7 +151,13 @@
 - **token 修复**：`ApplicationWindowResolver` 的 token 回退仅允许 token 长度 ≥5 的前缀匹配（或完整相等），避免 Task Scheduler 的 4 字符 token `task` 匹配 `taskmgr`。任务管理器仍为未适配状态（R31 NOT_ADOPTED）；运行时窗口 `TaskManagerWindow` 受权限保护，`Position failed ... err=5`，不在本轮强行适配。
 - **异常退出调查**：09:03 前 CardDesk 进程不存在（EdgeGlide 孤儿保留）；日志止于 07:01:34 且无 `DispatcherUnhandledException/AppDomainUnhandledException/Main fatal/Controller: Exit`；Windows 应用事件 07:14:21 `Application Hang`（ID 1002，`Hang type: Cross-thread`，PID 4280，被系统关闭）。已先启动应用；R39 构建重启后运行正常，未复现；hang 具体 UI 线程阻塞点尚无 dump，继续观察。
 
-### 4.9 仍存在的通用调度接缝
+### 4.9 R40 UWP 关闭宽限与陈旧命令修复
+
+- **共享系统宿主关闭宽限**：`RecentDelete` 在 8s 超时后，如果剩余窗口句柄的进程全部属于共享系统宿主（`ApplicationFrameHost`/`explorer`/`TextInputHost` 等，`IsSharedSystemHostOnly`），不再立即失败或强制结束，而是再等 6s（`SharedHostCloseGraceMs`）轮询；仍不杀共享宿主。实测 Weather 首次在 8s 超时时窗口仍在，失败后约 1.8s 自行关闭；R40 复测 Weather 在约 7.5s 内完成关闭与探测页回收（未再次触发 8s 超时，6s 宽限分支未直接命中）。
+- **陈旧命令不再影响下次启动**：`Program.WriteCommand` 先尝试打开 `Local\\CardDesk.Desktop.Singleton` 互斥量，无运行实例时不写 `command.txt`（`--command` 返回 1；`--exit` no-op）；新实例取得互斥量后删除启动前已存在的 `command.txt` 并记录 `Main: cleared stale command file`。背景：测试脚本里重复的 `--exit` 在无实例时留下 `command.txt`，导致新启动实例约 1s 后读到 `exit` 自动退出；修复后无实例时 `--exit`/`--command reset` 均不留下文件，新实例稳定运行。
+- **审计 runner**：新增 `tests/carddesk-adopt-batch-full.ps1`，三张卡全满时自动新建第二页探测槽（slot 3），`adoptcheck` 后 `cardclose:3` 并校验基线；清理失败自动重试一次；仅对 `ADOPTED` 且非共享宿主的新进程做兜底 kill，避免误杀无关候选。batch2/3/4 共 33 个应用（8/4、9/2、10/0）；Git Bash 因用户正在使用而跳过。天气 UWP 的 Start Menu 名称已改为 `Weather`，用旧中文“天气”查询会 NOT_FOUND，补测 `Weather` 通过。
+
+### 4.10 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。
