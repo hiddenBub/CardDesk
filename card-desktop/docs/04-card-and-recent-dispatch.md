@@ -211,7 +211,12 @@
 - 验证：构建/部署 hash `41F90605...`，0 警告 0 错误，45/45 测试；日志 `Notification: helper started pid=10136`、`Notification: status=Allowed active=4`；用微信 AUMID 生成本地测试 Toast 后活动通知 4→5，日志 `Notification: new kind=WeChat source=微信 ...`、`RecentApps: ...微信[...]x1:notify1`；底部截图确认微信图标橙色角标 `1`、消息栏显示 `1 条未读 · CardDesk 通知测试：本地模拟微信通知，用于验证消息栏与工作台角标`（中文测试脚本需 UTF-8 BOM，CardDesk 端显示正常）；删除测试 Toast 后计数回 4、角标消失，`clearmessages` 后恢复“暂无消息”。最终管理员 CardDesk pid `2580`、EdgeGlide pid `11592`、Taskmgr pid `28236`、helper pid `10136`；settings `1292E614AFEE7F36`。详见 [通知接入报告](../tests/notification-integration.md)。
 - 限制：角标语义为活动 Toast 通知数而非软件真实未读会话数；仅用本地微信 AUMID Toast 验证，未收到真实微信/企微/钉钉消息（企微未登录/钉钉未安装）；需通知访问权限；helper 依赖 Windows PowerShell 5.1 WinRT。
 
-### 4.18 仍存在的通用调度接缝
+### 4.18 R49 工作台角标改为纯红点
+
+- 用户明确不做 OCR，采用 Toast 方案的简化展示：工作台对应应用图标右上角只显示纯红点（不显示数字/99+）；`DeskView` 使用 `#FFEF4444` 填充、5 DIP 半径、深色描边；内部仍以 `NotificationCount > 0` 判断通知存在，消息提示栏逻辑不变。
+- 验证：部署 hash `E0F066E3...`、0 警告 0 错误、45/45 测试；本地微信 AUMID 测试 Toast 后 `Notification: new kind=WeChat source=微信`、`RecentApps ...微信...:notify1`，底部截图确认红点无数字 + 消息栏中文提示；移除 Toast 后活动通知回到 3、`RecentApps` 不带 notify、红点消失，`clearmessages` 后“暂无消息”。最终 CardDesk pid `34868`（管理员）、EdgeGlide `17720`、Taskmgr `28236`、helper `5828`；settings `1292E614AFEE7F36`。详见 [通知接入报告](../tests/notification-integration.md)。
+
+### 4.19 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

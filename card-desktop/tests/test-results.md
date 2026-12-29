@@ -4,6 +4,17 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R49：工作台角标改为纯红点（无数字）
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `E0F066E32206922B94493A80E1F34473C73AEE5F778EC5E3B3A1B18F6DC5258F`。最终状态：CardDesk pid `34868`（管理员）、EdgeGlide pid `17720`、Taskmgr pid `28236`、helper `powershell` pid `5828`；settings 哈希 `1292E614AFEE7F36`、`RunAsAdministrator=True`。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 数字角标改为纯红点 | PASS | 本地微信 AUMID 测试 Toast：日志 `Notification: new kind=WeChat source=微信 titleLength=13`、`RecentApps: ...微信[...]x1:notify1`；底部截图显示微信图标右上角红色圆点且无数字；消息栏显示 `1 条未读 · CardDesk 通知测试：本地模拟微信通知，用于验证消息栏与工作台角标`。 |
+| 清理/恢复 | PASS | 移除测试 Toast 后活动通知数回 3、RecentApps 不再带 `:notify1`、红点消失；`clearmessages` 后消息栏恢复“暂无消息”。 |
+
+限制与 R48 相同：红点表示存在活动 Toast 通知，不等同软件内真实未读会话数；需要通知访问权限；仅以本地微信 AUMID Toast 验证，未收到真实微信/企微/钉钉消息。详见 [通知接入报告](notification-integration.md)。
+
 ## 2026-12-28 R48：Windows Toast 消息接入（消息栏 + 工作台角标）
 
 部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `41F90605C71F9E71726FFB2789C5853747657085FA1EE355EE41193622B4BCB5`。最终状态：CardDesk pid `2580`（管理员）、EdgeGlide pid `11592`、Taskmgr pid `28236`、通知 helper `powershell` pid `10136`；settings 哈希 `1292E614AFEE7F36`、`RunAsAdministrator=True`，cards=3、page=0，C1 active=dsh。

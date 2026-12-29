@@ -31,3 +31,9 @@
 - 仅用本地 Toast 以微信 AUMID 验证了端到端链路；未收到真实微信/企业微信/钉钉消息（企业微信未登录，钉钉未安装），真实通知的 AUMID/字段需实际收到消息后再确认。
 - 需要 Windows 通知访问权限（本机 `GetAccessStatus()=Allowed`）；其他机器可能弹一次通知访问授权。
 - helper 脚本写入 `%LOCALAPPDATA%\CardDesk\notification-helper.ps1`，依赖 Windows PowerShell 5.1 的 WinRT 支持；测试中已验证可用。微信/企微/钉钉的本地 UIA 树（R47）当前不可读，因此没有采用 UI Automation 或本地数据库方案。
+
+## R49 更新：工作台角标改为纯红点（不显示数量）
+
+- 按用户要求不做 OCR，也不在图标角标显示具体条数；`DeskView` 的角标由“橙色数字圆”改为**纯红点**（`#FFEF4444` 填充，5 DIP 半径，深色描边），只要有活动通知就显示红点，不再绘制数字；内部仍用 `NotificationCount > 0` 判定是否有通知，消息提示栏逻辑不变。
+- 验证：部署 hash `E0F066E32206922B94493A80E1F34473C73AEE5F778EC5E3B3A1B18F6DC5258F`（0 警告 0 错误、45/45 测试）；本地微信 AUMID 测试 Toast 后日志 `Notification: new kind=WeChat source=微信 titleLength=13`、`RecentApps: ...微信[...]x1:notify1`，底部截图显示微信图标右上角**红色圆点（无数字）**，消息栏显示 `1 条未读 · CardDesk 通知测试：本地模拟微信通知，用于验证消息栏与工作台角标`；移除测试 Toast 后活动通知回到 3、RecentApps 不再带 `:notify1`、红点消失，`clearmessages` 后消息栏恢复“暂无消息”。
+- 最终 CardDesk pid `34868`（管理员）、EdgeGlide pid `17720`、Taskmgr pid `28236`、helper pid `5828`；settings `1292E614AFEE7F36`、`RunAsAdministrator=True`。

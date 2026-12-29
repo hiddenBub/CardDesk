@@ -610,12 +610,8 @@ public sealed class DeskView : FrameworkElement
             }
             if (!_recentEditMode && !entry.Item.IsClosing && entry.Item.NotificationCount > 0)
             {
-                var count = entry.Item.NotificationCount;
-                var badgeText = count > 99 ? "99+" : count.ToString(CultureInfo.InvariantCulture);
-                var badgeCenter = new Point(entry.Rect.Right - 7, entry.Rect.Top + 7);
-                var badgeRadius = badgeText.Length > 2 ? 9.5 : 8.5;
-                dc.DrawEllipse(Accent, new Pen(PillFill, 1.5), badgeCenter, badgeRadius, badgeRadius);
-                DrawText(dc, badgeText, badgeCenter.X - badgeRadius, badgeCenter.Y - 6.2, 9.5, SemiBoldTypeface, DarkInk, badgeRadius * 2, TextAlignment.Center);
+                var badgeCenter = new Point(entry.Rect.Right - 6, entry.Rect.Top + 6);
+                dc.DrawEllipse(MakeBrush(239, 68, 68), new Pen(PillFill, 1.5), badgeCenter, 5.0, 5.0);
             }
             if (entry.Item.IsClosing)
             {
