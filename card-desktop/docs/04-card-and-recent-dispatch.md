@@ -185,7 +185,13 @@
 - VS Code 关闭窗口后本批新启动的 `Code` pid 29112 残留，由 runner 兜底结束；Logi Options+、Grok Build 无残留。每项探测页 slot 3 均回收，settings 恢复 `045F217D1F82D208`、`RunAsAdministrator=False`。
 - 累计审计 71/124（62 ADOPTED / 9 NOT_ADOPTED）；剩余 53 行含 CardDesk 自身与用户正在用的 Git Bash，约 51 个可继续，多为系统管理/安全/远程/隐私/正在运行应用。详见 [batch7 报告](../tests/adopt-audit-batch7.md)。
 
-### 4.14 仍存在的通用调度接缝
+### 4.14 R45 “立即以管理员身份重启”按钮
+
+- 设置窗口“启动方式”区新增按钮“立即以管理员身份重启”（当前已提权时禁用并显示“当前已以管理员身份运行”）；点击后自动勾选 `RunAsAdministrator`、保存设置并关闭设置窗口，DeskController 在设置应用后调用 `RestartAsAdministrator()`。
+- `RestartAsAdministrator()` 使用 `runas` 启动 `CardDesk.exe --elevated-takeover`：UAC 同意后记录 `AdminRestart: elevated pid=...; exiting current instance` 并 `RequestExit()`；新管理员实例最多等待 15 秒获取旧实例释放的单实例互斥量。取消 UAC（err=1223）记录 `AdminRestart: elevation failed/cancelled`，当前普通实例继续运行并提示下次启动仍会请求 UAC。设置保存本身不弹 UAC。
+- 验证：构建/部署 hash `A669D668...`，0 警告 0 错误，45/45 测试；截图确认按钮及更新说明；真实触发普通启动 UAC（用户保存 true 后重启），用户取消后日志 `Main: elevation cancelled/failed err=1223 ... continuing non-elevated`、`Main: starting`、`ApplyConfig: completed`，普通实例正常启动（CardDesk pid `29604`、EdgeGlide `28324`、Taskmgr `28236`），settings `1292E614AFEE7F36`、`RunAsAdministrator=True`。实际点击新按钮并同意 UAC 的完整管理员接管路径需用户手动验证。详见 [管理员重启按钮报告](../tests/admin-restart-button.md)。
+
+### 4.15 仍存在的通用调度接缝
 
 - `--command closeapp` 仍是旧语义：只向当前选中卡的活动 `_managed` 发一次 `WM_CLOSE`，不负责关闭该 app 其他实例。全部实例删除走最近 `×`；两条路径未来应统一到 `AppLifecycleService`。
 - dock 点击已绑定但未运行（该条目正常情况下已不在 dock；只能经旧命令/竞态）仍是 `ActivateBoundApp(topChanged=false)` → `SelectCard` 不启动；卡片占位点击可启动。R20 不改变这个旧路径。

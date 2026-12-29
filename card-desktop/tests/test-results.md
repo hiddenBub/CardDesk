@@ -4,6 +4,18 @@
 
 执行环境：Windows 10 19045，150% DPI；应用安装于 LocalAppData，数据目录 %LOCALAPPDATA%\CardDesk。桌面可能自动锁屏，锁屏期间不做 UI 输入测试。
 
+## 2026-12-28 R45：“立即以管理员身份重启”按钮
+
+部署：Release 构建 0 警告 0 错误；规则测试 `45 passed, 0 failed`。安装版与 `dist/CardDesk.dll` SHA256 均为 `A669D668C3DFCD19DC543D21ADC04B4BB749D92F303C520FAEC7B234075A0F6A`。最终状态：CardDesk pid `29604`、EdgeGlide pid `28324`、Taskmgr pid `28236`（中等权限、C1 后台），均 Responding；settings 哈希 `1292E614AFEE7F36`，`RunAsAdministrator=True`，cards=3、page=0，C1 active=dsh。
+
+| 用例 | 结果 | 证据摘要 |
+|---|---|---|
+| 设置界面按钮 + 说明 | PASS | 真实滚轮滚动到“启动方式”区并截图：已勾选“以管理员身份启动”，右侧显示“立即以管理员身份重启”按钮；说明文字更新包含“需要立即生效可点‘立即以管理员身份重启’”；底部“保存并应用”可见。 |
+| 普通启动 UAC 取消回退 | PASS | 用户设置 `RunAsAdministrator=True`（settings `1292E614AFEE7F36`）后新构建启动：日志 `Main: requesting elevated relaunch (RunAsAdministrator=true)`；用户取消 UAC 后 `Main: elevation cancelled/failed err=1223 ... continuing non-elevated`、`Main: starting`；随后 `ApplyConfig: completed 车机桌面已就绪`，CardDesk 以普通实例正常启动，未产生第二实例。 |
+| 单实例互斥等待代码 | 已实现，未在管理员 UAC 同意路径下实机验证 | `Program.Main` 识别 `--elevated-takeover`，最多 15 秒重试获取 `Local\CardDesk.Desktop.Singleton`；`DeskController.RestartAsAdministrator()` 在 UAC 同意后调用 `RequestExit()`。自动化无法点击 UAC 安全桌面确认，故按钮点击 → 管理员新实例接管的完整路径待用户手动验证。 |
+
+最终 CardDesk pid `29604`、EdgeGlide `28324`、Taskmgr `28236`；settings 保留 `RunAsAdministrator=True`（用户 20:59 保存），下次启动会再次请求 UAC。详见 [管理员重启按钮报告](admin-restart-button.md)。
+
 ## 2026-12-28 R44：第七批应用审计（VS Code、Logi Options+、Grok Build）
 
 环境：R43 构建运行中，CardDesk pid `39292`、EdgeGlide pid `37492`、Taskmgr pid `28236`；settings 基线/最终 SHA256 `045F217D1F82D208`，`RunAsAdministrator=False`，cards=3、page=0，C1 active=dsh。使用全满卡片探测页 runner，每项结束恢复基线。

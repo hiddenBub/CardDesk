@@ -48,6 +48,7 @@ public static class Program
             return 0;
         }
 
+        var elevatedTakeover = args.Length > 0 && Array.IndexOf(args, "--elevated-takeover") >= 0;
         var runAsAdministrator = SettingsStore.LoadRunAsAdministratorFlag();
         if (runAsAdministrator)
         {
@@ -69,7 +70,26 @@ public static class Program
             }
         }
 
-        using var mutex = new Mutex(true, "Local\\CardDesk.Desktop.Singleton", out var createdNew);
+        Mutex? instanceMutex = null;
+        var createdNew = false;
+        if (elevatedTakeover)
+        {
+            AppLog.Write("Main: elevated-takeover requested; waiting for previous instance to exit");
+            var takeoverDeadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < takeoverDeadline)
+            {
+                instanceMutex = new Mutex(true, "Local\\CardDesk.Desktop.Singleton", out createdNew);
+                if (createdNew) break;
+                instanceMutex.Dispose();
+                instanceMutex = null;
+                Thread.Sleep(200);
+            }
+        }
+        if (instanceMutex is null)
+        {
+            instanceMutex = new Mutex(true, "Local\\CardDesk.Desktop.Singleton", out createdNew);
+        }
+        using var mutex = instanceMutex;
         if (!createdNew)
         {
             AppLog.Write("Main: another instance already running; exiting");

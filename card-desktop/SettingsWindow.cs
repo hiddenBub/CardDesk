@@ -45,6 +45,7 @@ public sealed class SettingsWindow : Window
     private bool _closing;
 
     public DeskSettings? Result { get; private set; }
+    public bool RestartAsAdministrator { get; private set; }
 
     public SettingsWindow(DeskSettings current)
     {
@@ -268,11 +269,19 @@ public sealed class SettingsWindow : Window
         _runAsAdministratorCheck.Content = "以管理员身份启动";
         _runAsAdministratorCheck.Foreground = TextPrimary;
         _runAsAdministratorCheck.VerticalAlignment = VerticalAlignment.Center;
+        _runAsAdministratorCheck.Margin = new Thickness(0, 0, 16, 0);
         adminRow.Children.Add(_runAsAdministratorCheck);
+        var restartAdmin = BuildButton("立即以管理员身份重启", RequestElevatedRestart, false);
+        if (Native.IsCurrentProcessElevated())
+        {
+            restartAdmin.IsEnabled = false;
+            restartAdmin.Content = "当前已以管理员身份运行";
+        }
+        adminRow.Children.Add(restartAdmin);
         body.Children.Add(adminRow);
         body.Children.Add(new TextBlock
         {
-            Text = "保存后下次启动生效：开启会弹出 UAC 请求管理员权限，可直接接管管理员权限的任务管理器；关闭则普通启动。开机自启也会遵循此选项。",
+            Text = "保存后下次启动生效：开启会弹 UAC 请求管理员权限，可直接接管管理员任务管理器；关闭则普通启动。开机自启同样遵循。需要立即生效可点“立即以管理员身份重启”。",
             FontSize = 11,
             Foreground = TextSecondary,
             TextWrapping = TextWrapping.Wrap,
@@ -650,6 +659,13 @@ public sealed class SettingsWindow : Window
         Result = _draft.Clone();
         Result.Normalize();
         Close();
+    }
+
+    private void RequestElevatedRestart()
+    {
+        _runAsAdministratorCheck.IsChecked = true;
+        RestartAsAdministrator = true;
+        Save();
     }
 
     private static string SideLabel(Side side)

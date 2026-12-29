@@ -3636,6 +3636,10 @@ public sealed class DeskController : IDisposable
                         : "设置已保存");
                     _view.InvalidateVisual();
                     AppLog.Write($"Settings: applied RunAsAdministrator={_settings.RunAsAdministrator}");
+                    if (dialog.RestartAsAdministrator && !_exiting && !Native.IsCurrentProcessElevated())
+                    {
+                        RestartAsAdministrator();
+                    }
                 }
                 _view.InvalidateVisual();
                 _view.UpdateLayout();
@@ -3649,6 +3653,44 @@ public sealed class DeskController : IDisposable
             _view.SetOverlayInputBlocked(false);
             AppLog.Write("Settings error: " + error);
             SetBottomStatus("打开设置失败");
+        }
+    }
+
+    private void RestartAsAdministrator()
+    {
+        if (_exiting || Native.IsCurrentProcessElevated()) return;
+        var executable = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(executable)) return;
+        try
+        {
+            AppLog.Write("AdminRestart: requesting elevated relaunch");
+            var start = new ProcessStartInfo(executable)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                Arguments = "--elevated-takeover",
+            };
+            var launched = Process.Start(start);
+            if (launched is null)
+            {
+                AppLog.Write("AdminRestart: elevated relaunch returned null");
+                SetBottomStatus("未能启动管理员实例，当前继续普通运行");
+                return;
+            }
+            AppLog.Write($"AdminRestart: elevated pid={launched.Id}; exiting current instance");
+            RequestExit();
+        }
+        catch (System.ComponentModel.Win32Exception error)
+        {
+            AppLog.Write($"AdminRestart: elevation failed/cancelled err={error.NativeErrorCode} ({error.Message})");
+            SetBottomStatus(error.NativeErrorCode == 1223
+                ? "已取消管理员启动，当前继续普通运行；下次启动会再次请求 UAC"
+                : "管理员启动失败，当前继续普通运行");
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("AdminRestart: failed: " + error);
+            SetBottomStatus("管理员启动失败，当前继续普通运行");
         }
     }
 
