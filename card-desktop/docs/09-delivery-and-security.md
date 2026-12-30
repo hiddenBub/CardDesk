@@ -20,6 +20,7 @@ artifacts\CardDesk-1.2.0-win-x64.zip
 - 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
 - 打包只包含运行必需的负载，之前手工遗留的 EdgeGlide、deploy-test.txt 等旧文件会被清理掉（安装时 `robocopy /MIR` 镜像到安装目录）。
 - 安装脚本在复制前逐个校验 `SHA256SUMS.txt`，缺少校验清单或任一文件不匹配都会拒绝安装。
+- 打包脚本强制校验所有 `.ps1` 必须带 UTF-8 BOM（否则 Windows PowerShell 5.1 解析中文脚本会失败）；`CardDesk.csproj` 关闭了 `IncludeSourceRevisionInInformationalVersion`，因此仅文档/脚本提交后的重新打包不会改变二进制哈希，`HC-04` 可稳定比对安装版与 `dist`。
 
 用法：
 
@@ -37,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
   2. 规范化安装目录；如果目录已有文件但不像 CardDesk 安装目录（没有 CardDesk.exe/dll），拒绝覆盖。
   3. 若检测到**该安装目录下**正在运行的 CardDesk，通过命令文件发送 `exit` 并最多等待 25 秒正常退出（还原窗口/任务栏）；超时默认报错提示，可用 `-ForceStop` 强制结束。
   4. `robocopy /MIR` 把干净的 `app\` 镜像到安装目录（同时清掉旧版本残留文件），再复制卸载脚本并写入 `install-info.json`（版本、安装目录、时间、自启动状态）。
-  5. 注册：开始菜单 `CardDesk.lnk`；`HKCU\...\Run\CardDesk`（已存在则更新为新路径，或显式 `-Autostart` 启用，`-NoAutostart` 移除）；`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CardDesk`（DisplayName、DisplayVersion、Publisher、InstallLocation、DisplayIcon、UninstallString、QuietUninstallString、InstallDate、EstimatedSize、NoModify/NoRepair），因此出现在“设置 → 应用 → 已安装的应用”中。
+  5. 注册：开始菜单 `CardDesk.lnk`（如存在旧版 `车机桌面.lnk` 且指向本安装目录/可执行文件则合并删除）；`HKCU\...\Run\CardDesk`（已存在则更新为新路径，或显式 `-Autostart` 启用，`-NoAutostart` 移除）；`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CardDesk`（DisplayName、DisplayVersion、Publisher、InstallLocation、DisplayIcon、UninstallString、QuietUninstallString、InstallDate、EstimatedSize、NoModify/NoRepair），因此出现在“设置 → 应用 → 已安装的应用”中。
   6. 默认启动 CardDesk（`-NoStart` 可跳过）。
 - 参数：`-InstallDir`、`-NoStart`、`-Autostart`、`-NoAutostart`、`-ForceStop`、`-NoRegistry`（测试模式：跳过注册表与快捷方式）。
 - 升级/重装不会修改 `%LOCALAPPDATA%\CardDesk` 内的设置、备份、消息历史与日志。
@@ -47,8 +48,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - 由“应用和功能”的 UninstallString（`powershell.exe -NoProfile -ExecutionPolicy Bypass -File <安装目录>\Uninstall-CardDesk.ps1`）或安装目录里的 `Uninstall-CardDesk.cmd` 调用；未传 `-InstallDir` 时从脚本所在目录推断，再退回默认安装目录。
 - 卸载步骤：
   1. 只筛选位于本安装目录下的 CardDesk 进程（`-NoRegistry` 测试模式严格按路径，不触碰其他实例）；已注册安装遇到 elevated/路径不可读实例时会回退到正在运行的 CardDesk 实例。
-  2. 写入 `exit` 命令并等待最多 25 秒：正常路径会走统一退出事务，恢复所有被接管窗口与任务栏、删除 `recovery.json`。超时后强制结束进程，并在删除程序前运行 `CardDesk.exe --restore-recovery` 还原异常退出留下的窗口与任务栏；若快照仍存在会明确警告。
-  3. 仅当 `HKCU\...\Run\CardDesk` 指向本安装目录时才移除；仅当开始菜单 `CardDesk.lnk` 指向本安装目录时才移除；删除 HKCU 卸载登记。
+  2. 写入 `exit` 命令并等待最多 25 秒：正常路径会走统一退出事务，恢复所有被接管窗口与任务栏、删除 `recovery.json`。超时后强制结束进程。随后只要 `recovery.json` 与安装的 `CardDesk.exe` 同时存在（包括 CardDesk 已崩溃/强杀而根本不在运行、用户直接卸载的情况），在删除程序前运行 `CardDesk.exe --restore-recovery` 还原窗口与任务栏；若快照仍存在会明确警告。
+  3. 仅当 `HKCU\...\Run\CardDesk` 指向本安装目录时才移除；仅当开始菜单 `CardDesk.lnk` 或旧 `车机桌面.lnk` 指向本安装目录时才移除；删除 HKCU 卸载登记。
   4. 默认保留 `%LOCALAPPDATA%\CardDesk`（设置、备份、消息历史、日志、自检报告），`-RemoveUserData` 才删除。
   5. 删除安装目录中的全部文件；若运行中的脚本/包装器短暂占用文件，会由分离的隐藏 PowerShell 进程在约 1.2 秒后完成目录清理。
 - 限制：如果 CardDesk 是以管理员身份启动且当前卸载进程无权结束它，脚本会报错并提示先手动退出后再卸载；不会强行删除正在占用的文件。
@@ -73,7 +74,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 1. `actions/checkout@v4` + `actions/setup-dotnet@v4`（8.0.x）。
 2. 校验 `app.manifest` 必须为 `asInvoker`，不得请求提权。
 3. `dotnet build -c Release -warnaserror`（本机已验证 0 警告）。
-4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（86 项）。
+4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（88 项）。
 5. `packaging/Build-Package.ps1` 生成发布目录与 ZIP，并把版本写入 `GITHUB_ENV`。
 6. `packaging/Test-PackageInstall.ps1 -PackageDir ...` 安装器沙盒冒烟（不启动进程、不写注册表/快捷方式，不触碰真实用户数据）。
 7. `actions/upload-artifact@v4` 上传 `CardDesk-<version>-win-x64.zip`。
@@ -86,3 +87,13 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - CI 不运行 UI/桌面自动化（CardDesk 会隐藏任务栏并接管窗口，不适合在无交互 runner 上启动）；运行时健康回归仍由本机的 `tests\carddesk-health-check.ps1` 完成。
 - 管理员权限的 CardDesk 实例卸载需先手动退出（或在该权限级别运行卸载脚本）。
 - 非主屏容器、混合 DPI 跨屏仍待第二台显示器实机验收（M3 遗留）。
+
+## 8. 应用目录与选择器不会出现 CardDesk 自身
+
+安装器注册开始菜单快捷方式后，`Get-StartApps` 会返回 `CardDesk`（AppID 为 `%LOCALAPPDATA%\Programs\CardDesk\CardDesk.exe`）。应用通过三层过滤确保自己不作为应用出现：
+
+- `InstalledAppService.GetAll()`（应用目录与工作台的数据源）过滤 `AppCatalog.IsSelfApp`：名称等于 `CardDesk` / `车机桌面`，或 AppId / 快捷方式路径包含 `carddesk`。
+- `AppCatalog.GetAllTargets()` 过滤 `IsSelfTarget`；应用选择器 `GetCardPickerTargets()` 还按可执行文件名与自身进程比对去重；`AppCatalog.Get("carddesk")` 等查询返回 null。
+- `WindowManager.GetCandidates()` 排除 CardDesk 自身进程，因此最近应用/窗口接管不会把 CardDesk 自己当作候选。
+
+实测（1.2.0）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。

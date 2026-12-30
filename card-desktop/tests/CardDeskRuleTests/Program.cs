@@ -11,6 +11,12 @@ if (args.Contains("--list-targets"))
         Console.WriteLine($"{target.Key} || {target.Label} || {target.LaunchPath}");
     return 0;
 }
+if (args.Contains("--list-apps"))
+{
+    foreach (var app in InstalledAppService.GetAll())
+        Console.WriteLine($"{app.Name} || {app.AppId} || {app.ShortcutPath}");
+    return 0;
+}
 
 var failures = new List<string>();
 var passed = 0;
@@ -473,6 +479,24 @@ var dshIdle = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
 Check("DSH-03 reports idle after turn end and skips lines without type/seq", dshIdle.AgentStatus == "待命" && dshIdle.TotalTokens == 0);
 var dshEmpty = DshMetricsService.ParseJsonl(Array.Empty<byte>());
 Check("DSH-04 empty log is idle with zero usage", dshEmpty.AgentStatus == "待命" && dshEmpty.TotalTokens == 0);
+
+// Milestone 5 audit: CardDesk must never appear in its own app catalog or pickers.
+Check("SELF-01 installed-app filter drops CardDesk/车机桌面 shortcuts and exe-path identities",
+    AppCatalog.IsSelfApp(new InstalledAppInfo
+    {
+        Name = "CardDesk",
+        AppId = @"C:\Users\demo\AppData\Local\Programs\CardDesk\CardDesk.exe",
+        ShortcutPath = @"C:\Users\demo\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\CardDesk.lnk",
+    })
+    && AppCatalog.IsSelfApp(new InstalledAppInfo { Name = "车机桌面", AppId = "some-id" })
+    && AppCatalog.IsSelfApp(new InstalledAppInfo { Name = "Renamed", AppId = @"C:\Programs\CardDesk\CardDesk.exe" })
+    && !AppCatalog.IsSelfApp(new InstalledAppInfo { Name = "Notepad", AppId = @"C:\Windows\System32\notepad.exe" }));
+Check("SELF-02 target filter and app lookup refuse CardDesk aliases",
+    AppCatalog.IsSelfTarget(new ModeTarget("carddesk-any", "CardDesk", Array.Empty<string>(), "", null, false, IconKind.App))
+    && AppCatalog.IsSelfTarget(new ModeTarget("any", "车机桌面", Array.Empty<string>(), "", null, false, IconKind.App))
+    && !AppCatalog.IsSelfTarget(new ModeTarget("notepad", "草稿", new[] { "notepad" }, "", null, false, IconKind.Pen))
+    && AppCatalog.Get("carddesk") is null
+    && AppCatalog.Get("CardDesk") is null);
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

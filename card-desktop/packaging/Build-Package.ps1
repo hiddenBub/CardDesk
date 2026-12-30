@@ -56,6 +56,12 @@ Copy-Item -Path (Join-Path $petSource '*.png') -Destination $petTarget -Force
 foreach ($name in @('Install-CardDesk.ps1', 'Install-CardDesk.cmd', 'Uninstall-CardDesk.ps1', 'Uninstall-CardDesk.cmd')) {
     $source = Join-Path $packagingDir $name
     if (-not (Test-Path -LiteralPath $source)) { Fail "缺少打包脚本：$name" }
+    if ($name.EndsWith('.ps1', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $bytes = [System.IO.File]::ReadAllBytes($source)
+        if ($bytes.Length -lt 3 -or $bytes[0] -ne 0xEF -or $bytes[1] -ne 0xBB -or $bytes[2] -ne 0xBF) {
+            Fail "PowerShell 脚本必须保存为 UTF-8 带 BOM（否则 Windows PowerShell 5.1 会解析中文失败）：$name"
+        }
+    }
     Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name) -Force
 }
 [System.IO.File]::WriteAllText((Join-Path $payload 'VERSION.txt'), $Version, (New-Object System.Text.UTF8Encoding($false)))

@@ -829,3 +829,9 @@
 - 实机全新安装（-Autostart）：pid 42240，自检 1.2.0；dist/安装版/包负载 DLL 哈希一致（C9326F0C...303）；warnaserror 构建 0 警告；规则测试 86/86；HC-01..12 ALL PASS。
 - 权限最小化：manifest asInvoker（CI 强制校验）；安装/卸载全程普通用户、无 UAC。
 - 未在 GitHub Actions 远端实际运行（本机逐条执行等价命令）；发布包为框架依赖；管理员实例卸载需先手动退出。
+
+## 2026-12-30 R61：交付复核（M5 二次检查与修复）
+- 复核发现并修复：① 开始菜单旧快捷方式 车机桌面.lnk 残留（安装器合并、卸载器清理两个已知名称）；② 崩溃后未运行状态下卸载不还原 recovery 快照（现正常模式下发现快照即先 --restore-recovery；实测强杀后卸载恢复 3 窗口+任务栏、退出码 0、两快捷方式/Run/卸载登记/安装目录清理、数据保留）；③ 补丁工具移除 .ps1 BOM 导致 PS5.1 解析失败（恢复 BOM + Build-Package 强制 BOM 校验）；④ 构建含提交号导致 HC-04 哈希漂移（csproj 关闭 IncludeSourceRevisionInInformationalVersion，可复现）。
+- 应用目录自显示复核：Get-StartApps 会列出 CardDesk（exe 路径 AppID），InstalledAppService.GetAll/IsSelfApp 过滤；实际启动日志 AppCatalog: raw=124 filtered=123；--list-apps 123 项、自身匹配 0；--list-targets 121 项、自身匹配 0；应用目录截图显示共 123 个且可见列表无 CardDesk；新增 SELF-01/02 测试，规则测试 88/88。
+- 最终发布包：14,600,488 字节，SHA256 9814ED556AC9FC1A9D4ADD4123DDAF5ED648A76DAACB4B0349088536899BE367（ZIP 沙盒测试 PKG-01..10 ALL PASS）；最终安装版 DLL E4E227321F996D1A3DD2847BCEF9A3D0F2254CC0C0AF77F327D3008AE53C1B4C 与 dist/包负载一致；重新安装后 pid 21516、版本 1.2.0、管理员=否、HC-01..12 ALL PASS。
+- 文档：docs/09-delivery-and-security.md 增补崩溃卸载还原、旧快捷方式清理、BOM 守卫、可复现构建与“应用目录不显示自身”；tests/delivery-m5.md 增加第 10 节；修正根 README 过时表述与 tests/gesture-embedded.md 旧 GC 描述。

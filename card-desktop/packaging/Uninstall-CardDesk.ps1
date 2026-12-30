@@ -95,16 +95,18 @@ if ($procs.Count -gt 0) {
 }
 
 $snapshotPath = Join-Path $dataDir 'recovery.json'
-if ($stoppedAny -and (Test-Path -LiteralPath $snapshotPath) -and (Test-Path -LiteralPath $exePath)) {
+$shouldRestore = (Test-Path -LiteralPath $snapshotPath) -and (Test-Path -LiteralPath $exePath) -and
+    ((-not $NoRegistry) -or $stoppedAny)
+if ($shouldRestore) {
     Note '发现未清理的恢复快照，执行 --restore-recovery 还原窗口/任务栏…'
     try {
         Start-Process -FilePath $exePath -ArgumentList '--restore-recovery' -Wait -WindowStyle Hidden | Out-Null
     } catch {
         Write-Warning ("恢复命令失败：" + $_.Exception.Message)
     }
-}
-if ($stoppedAny -and (Test-Path -LiteralPath $snapshotPath)) {
-    Write-Warning '恢复快照仍然存在；请检查桌面/任务栏，必要时手动运行 CardDesk --restore-recovery。'
+    if (Test-Path -LiteralPath $snapshotPath) {
+        Write-Warning '恢复快照仍然存在；请检查桌面/任务栏，必要时手动运行 CardDesk --restore-recovery。'
+    }
 }
 
 if (-not $NoRegistry) {
@@ -125,8 +127,10 @@ if (-not $NoRegistry) {
         Remove-Item -Path $uninstallKeyPath -Recurse -Force
         Note '已移除“应用和功能”中的卸载登记'
     }
-    $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CardDesk.lnk'
-    if (Test-Path -LiteralPath $startMenu) {
+    $programsDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+    foreach ($shortcutName in @('CardDesk.lnk', '车机桌面.lnk')) {
+        $startMenu = Join-Path $programsDir $shortcutName
+        if (-not (Test-Path -LiteralPath $startMenu)) { continue }
         $removeShortcut = $true
         try {
             $shell = New-Object -ComObject WScript.Shell
@@ -140,9 +144,9 @@ if (-not $NoRegistry) {
         }
         if ($removeShortcut) {
             Remove-Item -LiteralPath $startMenu -Force -ErrorAction SilentlyContinue
-            Note '已移除开始菜单快捷方式'
+            Note "已移除开始菜单快捷方式 $shortcutName"
         } else {
-            Write-Warning "开始菜单中的 CardDesk 快捷方式指向其他位置，未移除。"
+            Write-Warning "开始菜单中的 $shortcutName 指向其他位置，未移除。"
         }
     }
 }

@@ -171,6 +171,22 @@ if (-not $NoRegistry) {
         $shortcut.IconLocation = $exePath + ',0'
         $shortcut.Description = 'CardDesk 车机桌面'
         $shortcut.Save()
+        # Earlier manual installs created a "车机桌面.lnk" shortcut. Keep a
+        # single canonical CardDesk.lnk entry by removing the legacy duplicate
+        # only when it points at this installation.
+        $legacyShortcut = Join-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs') '车机桌面.lnk'
+        if (Test-Path -LiteralPath $legacyShortcut) {
+            try {
+                $legacy = $shell.CreateShortcut($legacyShortcut)
+                $legacyTarget = [string]$legacy.TargetPath
+                if ($legacyTarget -ieq $exePath -or (Test-UnderDir $legacyTarget $prefix)) {
+                    Remove-Item -LiteralPath $legacyShortcut -Force -ErrorAction Stop
+                    Write-Host '    已合并旧的开始菜单快捷方式：车机桌面.lnk'
+                }
+            } catch {
+                Write-Warning ("清理旧开始菜单快捷方式失败：" + $_.Exception.Message)
+            }
+        }
     } catch {
         Write-Warning ("创建开始菜单快捷方式失败：" + $_.Exception.Message)
     }

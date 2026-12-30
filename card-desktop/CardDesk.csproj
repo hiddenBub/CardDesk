@@ -14,6 +14,8 @@
     <Version>1.2.0</Version>
     <StartupObject>CardDesk.Program</StartupObject>
     <DebugType>embedded</DebugType>
+    <!-- Keep package builds reproducible: only change the binary when source/version changes, not on docs/script commits. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
   <ItemGroup>
