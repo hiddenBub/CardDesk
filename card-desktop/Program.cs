@@ -15,6 +15,9 @@ namespace CardDesk;
 
 public static class Program
 {
+    public static string AppVersion =>
+        typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "unknown";
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -138,6 +141,8 @@ public static class Program
 
         DeskController? controller = null;
         AppLog.Write("Main: starting");
+        AppLog.Write("Main: CardDesk v" + AppVersion);
+        SettingsStore.EnsureStartupBackup();
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         UiTheme.Apply(app);
         app.DispatcherUnhandledException += (_, eventArgs) =>

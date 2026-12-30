@@ -113,6 +113,13 @@ public sealed class SettingsWindow : Window
             Margin = new Thickness(0, 7, 0, 0),
             TextWrapping = TextWrapping.Wrap,
         });
+        header.Children.Add(new TextBlock
+        {
+            Text = "CardDesk v" + Program.AppVersion + " · 配置自动备份已启用",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            Margin = new Thickness(0, 5, 0, 0),
+        });
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
@@ -356,10 +363,23 @@ public sealed class SettingsWindow : Window
         var footer = new Grid();
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var leftActions = new StackPanel { Orientation = Orientation.Horizontal };
         var defaults = BuildButton("恢复默认", RestoreDefaults, false);
-        Grid.SetColumn(defaults, 0);
-        defaults.HorizontalAlignment = HorizontalAlignment.Left;
-        footer.Children.Add(defaults);
+        defaults.Margin = new Thickness(0, 0, 10, 0);
+        leftActions.Children.Add(defaults);
+        var selfCheck = BuildButton("生成自检报告", () =>
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(AppPaths.DataDirectory);
+                System.IO.File.WriteAllText(AppPaths.CommandFile, "selfcheck");
+            }
+            catch { }
+        }, false);
+        leftActions.Children.Add(selfCheck);
+        Grid.SetColumn(leftActions, 0);
+        leftActions.HorizontalAlignment = HorizontalAlignment.Left;
+        footer.Children.Add(leftActions);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
         var cancel = BuildButton("取消", () => { Result = null; Close(); }, false);

@@ -770,3 +770,9 @@
 - 正常退出：recovery.json 清除，任务栏恢复可见。
 - 受控强制结束 CardDesk 再启动：Recover 恢复 7 个窗口（失败 0、跳过 0）并恢复任务栏，随后重新接管，新实例重建 recovery.json。
 - 部署哈希 BB726A1E135BF7C9B5F73090F85E1299A677659333ABEC39296F3A6A09D8E2CD。
+
+## 2026-12-30 R53：里程碑 2 可运维性（配置备份、自检报告、版本）
+- SettingsStore 原子写入 + .bak + 启动备份 + 损坏回退；设置窗口显示版本并新增“生成自检报告”；SelfCheckService 生成 selfcheck.txt。
+- 构建 0 警告 0 错误；规则测试 59/59 通过（新增 OPS-01）。
+- 实机：Main: CardDesk v1.1.0；settings.json.bak / settings.startup-backup.json 生成；selfcheck 命令输出包含版本/进程/托管窗口/手势/恢复快照/配置摘要/日志归档；日志轮转已产生归档。
+- 部署哈希 F5A6177694EEC7706ADCF7D65CC1E306B10774371CE08F060C25E2A01F4ED7BE。

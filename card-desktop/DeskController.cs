@@ -4658,6 +4658,28 @@ public sealed class DeskController : IDisposable
                 RefreshPetVisual(force: true);
                 AppLog.Write("DesktopPetState: " + _state.PetDebugSummary + " peek=" + _state.PetPeekLabel + " pending=" + _walkInProgressForLog());
             }
+            else if (command == "selfcheck" || command == "selfcheck:write")
+            {
+                RunSelfCheck();
+            }
+            else if (command == "backupsettings")
+            {
+                SettingsStore.EnsureStartupBackup();
+                var copy = Path.Combine(AppPaths.DataDirectory, "settings.backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+                try
+                {
+                    if (File.Exists(SettingsStore.FilePath))
+                    {
+                        File.Copy(SettingsStore.FilePath, copy, overwrite: true);
+                        AppLog.Write("Settings: manual backup " + copy);
+                        SetBottomStatus("已备份当前配置：" + Path.GetFileName(copy), 6000);
+                    }
+                }
+                catch (Exception error)
+                {
+                    AppLog.Warn("Settings: manual backup failed " + error.Message);
+                }
+            }
             else if (command == "petselect")
             {
                 var index = FindPetCardIndex();
@@ -5222,6 +5244,56 @@ public sealed class DeskController : IDisposable
         _state.BottomStatus = text;
         _bottomStatusUntil = DateTime.Now.AddMilliseconds(milliseconds);
         _view.InvalidateVisual();
+    }
+
+    /// <summary>Writes a local health report and logs its summary.</summary>
+    private void RunSelfCheck()
+    {
+        try
+        {
+            var recovery = RecoveryService.Load();
+            var card = _selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
+                ? _settings.Cards[_selectedCardIndex]
+                : null;
+            var input = new SelfCheckInput
+            {
+                Version = Program.AppVersion,
+                ProcessId = Environment.ProcessId,
+                Elevated = Native.IsCurrentProcessElevated(),
+                Layout = _settings.Layout,
+                CardCount = _settings.Cards.Count,
+                ManagedWindows = _managed.Count,
+                ParkedWindows = _backgroundParked.Count,
+                ViewHiddenWindows = _viewHidden.Count,
+                GesturesStarted = _edgeGestures.IsStarted,
+                PointerFreeze = _edgeGestures.PointerFreeze,
+                GestureLastState = _edgeGestures.LastState,
+                TaskbarHidden = _taskbarHidden,
+                RecoverySnapshotPresent = recovery is not null,
+                RecoveryWindowCount = recovery?.Windows.Count ?? 0,
+                NotificationStatus = _lastNotificationStatus,
+                DshStatus = _dshSnapshot.AgentStatus + " / " + _dshSnapshot.SessionId,
+                SettingsFileExists = File.Exists(SettingsStore.FilePath),
+                SettingsBackupExists = File.Exists(SettingsStore.BackupPath),
+                StartupBackupExists = File.Exists(SettingsStore.StartupBackupPath),
+                SettingsHash = SettingsStore.SettingsHash(),
+                LogBytes = SelfCheckService.CurrentLogBytes(),
+                LogArchives = SelfCheckService.CountLogArchives(),
+                PetSource = _desktopPet.SourceLabel,
+                PetState = _desktopPet.ActiveState,
+                SelectedCard = card is null ? "-" : $"C{_selectedCardIndex + 1}[{card.AppKey}]",
+            };
+            SelfCheckService.WriteReport(input);
+            AppLog.Write("SelfCheck: report written version=" + input.Version + " pid=" + input.ProcessId
+                + " managed=" + input.ManagedWindows + " gestures=" + input.GesturesStarted
+                + " recoveryWindows=" + input.RecoveryWindowCount + " logBytes=" + input.LogBytes);
+            SetBottomStatus("自检报告已生成：" + SelfCheckService.FilePath, 6000);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("SelfCheck: failed " + error.Message);
+            SetBottomStatus("自检失败：" + error.Message, 6000);
+        }
     }
 
     private static bool IsPetCardCard(CardConfig card)

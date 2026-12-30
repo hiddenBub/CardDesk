@@ -261,6 +261,37 @@ Check("REC-02 crash-recovery snapshot JSON round-trip",
     && recoveryRestored.Windows[0].Style == 0x14CF0000
     && recoveryRestored.Windows[0].Placement is { ShowCmd: 3, Left: 10, Top: 20, Right: 910, Bottom: 720 });
 
+// Milestone 2 operability: local self-check report content.
+var selfCheckReport = SelfCheckService.BuildReport(new SelfCheckInput
+{
+    Version = "1.1.0",
+    ProcessId = 1234,
+    Elevated = true,
+    Layout = "three",
+    CardCount = 3,
+    ManagedWindows = 2,
+    ParkedWindows = 4,
+    GesturesStarted = true,
+    TaskbarHidden = true,
+    RecoverySnapshotPresent = true,
+    RecoveryWindowCount = 7,
+    DshStatus = "待命",
+    PetSource = "本机 whale-girl",
+    PetState = "idle",
+    SettingsFileExists = true,
+    SettingsBackupExists = true,
+    SettingsHash = "ABCDEF1234567890",
+    LogBytes = 2 * 1024 * 1024,
+    LogArchives = 1,
+});
+Check("OPS-01 self-check report includes version/runtime/windows/recovery/settings/log",
+    selfCheckReport.Contains("版本: 1.1.0") && selfCheckReport.Contains("pid=1234 管理员=是")
+    && selfCheckReport.Contains("托管窗口=2 后台停放=4")
+    && selfCheckReport.Contains("已写入 7 个窗口")
+    && selfCheckReport.Contains("摘要=ABCDEF1234567890")
+    && selfCheckReport.Contains("2.0MB 归档数=1")
+    && selfCheckReport.Contains("桌宠: 来源=本机 whale-girl"));
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;
