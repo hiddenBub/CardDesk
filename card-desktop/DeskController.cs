@@ -281,6 +281,26 @@ public sealed class DeskController : IDisposable
         Exit();
     }
 
+    /// <summary>Called after WM_DISPLAYCHANGE or the displayrefresh diagnostic command.</summary>
+    public void OnDisplayChanged()
+    {
+        if (_exiting) return;
+        AppLog.Write("Display: changed " + DescribeDisplay());
+        try
+        {
+            EnsureLayoutSpans();
+            UpdateVisibleLayout(applyVisibility: false);
+            BuildSlots();
+            RepositionAll();
+            _view.InvalidateVisual();
+            SetBottomStatus("显示设置已变化，已重新布局卡片", 4000);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("Display: re-layout failed " + error.Message);
+        }
+    }
+
     public void RepositionAll()
     {
         foreach (var item in _managed)
@@ -4664,6 +4684,10 @@ public sealed class DeskController : IDisposable
             else if (command == "selfcheck" || command == "selfcheck:write")
             {
                 RunSelfCheck();
+            }
+            else if (command == "displayrefresh")
+            {
+                OnDisplayChanged();
             }
             else if (command == "backupsettings")
             {

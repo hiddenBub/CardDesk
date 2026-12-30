@@ -25,3 +25,8 @@
 - 实机 `exclude:notepad`：启动记事本后窗口保持正常可见位置（rect=589,108,1116,965），日志无 Attach/park 记录；`exclude:` 清空后设置恢复空列表。
 - 实机设置窗口截图确认显示 `CardDesk v1.1.0 · 配置自动备份已启用`、底部“生成自检报告”按钮；滚动区域包含“排除托管的进程”。
 - 实机执行健康脚本（-SkipBuild）：HC-03..HC-11 全部 PASS（HC-01/02 在完整模式下验证）。
+
+## 第二批：显示拓扑变化处理
+- DeskWindow 处理 WM_DISPLAYCHANGE 消息：重新读取主屏逻辑尺寸并调整壳窗口大小/位置，再调用 DeskController.OnDisplayChanged() 记录 Display 摘要、重新计算布局并让托管窗口归位。
+- 命令 displayrefresh 可触发同一流程；实机日志确认 Display: changed 1 屏 [\\.\DISPLAY1=2560x1600(primary)0,0,2560x1540] DPI缩放=1.5。
+- 限制：本机仅有单一显示器，非主屏容器、混合 DPI 跨屏与热插拔多屏场景无法在本机实测，待具备第二显示器环境时验收。

@@ -783,3 +783,9 @@
 - tests/carddesk-health-check.ps1：构建/测试/安装哈希/自检刷新/恢复快照/日志等级回归；实机 HC-03..11 全部 PASS。
 - 构建 0 警告 0 错误；规则测试 63/63 通过；部署哈希 9A6E101D6313FDDE4AC383A8AA90DEBE91C5298A2C035D03D70E338E3C212195。
 - 实机 exclude:notepad 测试：记事本窗口未被接管、未离屏；exclude: 清空后设置恢复。
+
+## 2026-12-30 R55：里程碑 3 第二批（显示变化重排与健康脚本全量验证）
+- DeskWindow 处理 WM_DISPLAYCHANGE：重新贴合主屏尺寸并调用 Controller.OnDisplayChanged() 重新布局卡片；命令 displayrefresh 可用于验证。
+- 完整健康脚本（含构建）HC-01..11 全部 PASS；构建 0 警告 0 错误；规则测试 63/63 通过。
+- 实机 displayrefresh 日志：Display: changed 1 屏 [\\.\DISPLAY1=2560x1600(primary)] DPI缩放=1.5。
+- 部署哈希 72DC7E0C2D1D626BBE63C4D7832C3368507E6C143F84DF82197AFCB1EBF53E59。

@@ -160,6 +160,11 @@ public sealed class DeskWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == 0x007E) // WM_DISPLAYCHANGE: resolution / monitor topology changed
+        {
+            Dispatcher.BeginInvoke(new Action(SyncDisplayBounds));
+            return IntPtr.Zero;
+        }
         if (msg == Native.WM_HOTKEY)
         {
             handled = true;
@@ -189,5 +194,31 @@ public sealed class DeskWindow : Window
             }
         }
         return IntPtr.Zero;
+    }
+
+    /// <summary>
+    /// Re-fits the shell window to the primary display after a resolution,
+    /// scaling or monitor-topology change, then lets the controller re-layout
+    /// the cards and managed windows.
+    /// </summary>
+    private void SyncDisplayBounds()
+    {
+        try
+        {
+            var width = SystemParameters.PrimaryScreenWidth;
+            var height = SystemParameters.PrimaryScreenHeight;
+            if (width > 0 && height > 0)
+            {
+                if (Math.Abs(Width - width) > 0.5) Width = width;
+                if (Math.Abs(Height - height) > 0.5) Height = height;
+                if (Math.Abs(Left) > 0.5) Left = 0;
+                if (Math.Abs(Top) > 0.5) Top = 0;
+            }
+            _controller.OnDisplayChanged();
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("Display: resize after display change failed " + error.Message);
+        }
     }
 }
