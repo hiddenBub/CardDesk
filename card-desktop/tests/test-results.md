@@ -812,3 +812,10 @@
 - 构建 0 警告 0 错误；规则测试 82/82 通过（新增 CUSTMODE-01..08）。
 - 实机：新增与点击切换自定义情景（ApplyConfig mode=custom-24c9936e）、底栏 5 按钮布局、设置界面添加/保存（accepted=True）、界面删除后 CurrentMode 回退 custom、上限校验、重启恢复；桌宠卡选中截图确认为单帧；恢复原 settings 后底栏与卡片堆栈还原；HC-01..12 ALL PASS。
 - 部署哈希 7CE53E6DCE4825FFABE0297A84E316818D2A5B2B88108BE24D7D7E7E7EED36DF。
+
+## 2026-12-30 R59：里程碑 4 第四批（内存/重绘/循环性能治理）
+- 新增 RenderStats + perf 命令；定位并优化 OnTick 热点：UpdateMetrics 30.7ms→0.1ms、RefreshRecentApps 39.5ms/次（实际单次最高 637ms）→约 7.9ms、DSH 后台解析由同步改为后台线程并按文件体积分层节流。
+- 发现 DSH 会话压缩约 36–38MB、解压后 3GB，ZstdSharp Unwrap 因 2GB 上限抛异常；旧实现每 2.5s 静默重试并重复读取 36MB。现大文件跳过解析、用文件增长推断状态；按 UTF-8 字节逐行解析并修复行游标；规则测试新增 DSH-01..04。
+- 移除强制 GC/清空工作集策略（含 90 秒压缩 GC 试验），解决 GC 抖动；NetworkOnline 按需+15s 缓存；音频监控空闲退避；托盘扫描 15s；桌宠偷看窗口去重更新并复用 PetPlacementInfo；窗口守卫 50ms→150ms。
+- 实测：CPU 8.6%→1.9%，OnTick 86.6→15.95ms/s，累计分配 45s 656MB→生命周期 33.8MB，私有内存 176–250MB→173–210MB，空闲渲染 1.0/s；记事本开关最近应用刷新回归通过。
+- 构建 0 警告 0 错误；规则测试 86/86 通过；HC-01..12 ALL PASS；部署哈希 211ACB389AA31F36CAAEA344DF1154C25EEB04214093D2945A2681D68CD5D0C1。

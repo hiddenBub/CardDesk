@@ -24,6 +24,14 @@ public sealed class DesktopPetPeekWindow : Window, IDisposable
     private readonly Border _label;
     private readonly DesktopPetService? _pet;
     private bool _initialized;
+    private int _lastPeekSide = -1;
+    private string _lastPeekState = "";
+    private bool _lastPeekWalking;
+    private int _lastPeekFrame = -1;
+    private double _lastPeekLeft = double.NaN;
+    private double _lastPeekTop = double.NaN;
+    private double _lastPeekWidth = double.NaN;
+    private double _lastPeekHeight = double.NaN;
 
     public DesktopPetPeekWindow(DesktopPetService? pet = null)
     {
@@ -79,37 +87,60 @@ public sealed class DesktopPetPeekWindow : Window, IDisposable
 
     public void ShowPeek(PetPlacementInfo info, string state, bool walking)
     {
-        _image.Source = null;
         var custom = _pet?.PeekImage(info.Side);
         var w = Math.Max(64, info.Rect.Width);
         var h = custom is not null ? w : Math.Max(70, info.Rect.Height) + 20;
-        Width = w;
-        Height = h;
-        Left = info.Rect.Left;
-        Top = custom is not null ? info.Rect.Top : info.Rect.Top - 20;
-        _label.Visibility = Visibility.Collapsed;
-        _label.Child = new TextBlock
+        var left = info.Rect.Left;
+        var top = custom is not null ? info.Rect.Top : info.Rect.Top - 20;
+        var sideKey = (int)info.Side;
+        var stateText = state ?? "";
+        var frameIndex = custom is not null ? -1 : _pet?.FrameIndex ?? -1;
+        if (_initialized && IsVisible
+            && _lastPeekSide == sideKey && _lastPeekState == stateText && _lastPeekWalking == walking
+            && _lastPeekFrame == frameIndex
+            && _lastPeekLeft.Equals(left) && _lastPeekTop.Equals(top)
+            && _lastPeekWidth.Equals(w) && _lastPeekHeight.Equals(h))
         {
-            Text = info.Side switch
-            {
-                PetPeekSide.Left => "左偷看",
-                PetPeekSide.Right => "右偷看",
-                PetPeekSide.Top => "顶部偷看",
-                _ => "底部偷看",
-            },
-            Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250)),
-            FontSize = 9.5,
-            FontWeight = FontWeights.SemiBold,
-        };
-        if (!_initialized) Show();
-        else if (!IsVisible) Show();
-        _image.Source = custom ?? _pet?.FrameImage(walking ? "walk" : state, out _);
-        if (_image.Source is null)
-        {
-            _image.Source = _pet?.Icon;
+            return;
         }
-        _image.Width = w;
-        _image.Height = h - 20;
+        var sideChanged = _lastPeekSide != sideKey;
+        _lastPeekSide = sideKey;
+        _lastPeekState = stateText;
+        _lastPeekWalking = walking;
+        _lastPeekFrame = frameIndex;
+        _lastPeekLeft = left;
+        _lastPeekTop = top;
+        _lastPeekWidth = w;
+        _lastPeekHeight = h;
+        if (!_initialized || !IsVisible) Show();
+        if (sideChanged)
+        {
+            _label.Child = new TextBlock
+            {
+                Text = info.Side switch
+                {
+                    PetPeekSide.Left => "左偷看",
+                    PetPeekSide.Right => "右偷看",
+                    PetPeekSide.Top => "顶部偷看",
+                    _ => "底部偷看",
+                },
+                Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250)),
+                FontSize = 9.5,
+                FontWeight = FontWeights.SemiBold,
+            };
+        }
+        _label.Visibility = Visibility.Collapsed;
+        if (Math.Abs(Width - w) > 0.01) Width = w;
+        if (Math.Abs(Height - h) > 0.01) Height = h;
+        if (Math.Abs(Left - left) > 0.01) Left = left;
+        if (Math.Abs(Top - top) > 0.01) Top = top;
+        var source = custom ?? _pet?.FrameImage(walking ? "walk" : stateText, out _) ?? _pet?.Icon;
+        if (!ReferenceEquals(_image.Source, source))
+        {
+            _image.Source = source;
+        }
+        if (Math.Abs(_image.Width - w) > 0.01) _image.Width = w;
+        if (Math.Abs(_image.Height - (h - 20)) > 0.01) _image.Height = h - 20;
         _image.VerticalAlignment = VerticalAlignment.Top;
         _image.HorizontalAlignment = HorizontalAlignment.Center;
     }

@@ -117,7 +117,18 @@ public sealed class DeskView : FrameworkElement
     public event Action? AppCatalogRequested;
     public event Action? PetPokeRequested;
     public event Action<DrawingContext>? PetDrawRequested;
-    public void InvalidatePet() => InvalidateVisual();
+    public void InvalidatePet()
+    {
+        RenderStats.PetInvalidates++;
+        InvalidateVisual();
+    }
+
+    /// <summary>Whole-shell redraw request from the controller, tracked for perf diagnostics.</summary>
+    public void RefreshShell()
+    {
+        RenderStats.ShellInvalidates++;
+        InvalidateVisual();
+    }
 
     private const double ModeButtonWidth = 94;
     private const double BottomControlHeight = 42;
@@ -384,6 +395,7 @@ public sealed class DeskView : FrameworkElement
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
+        RenderStats.Render();
         var width = ActualWidth;
         var height = ActualHeight;
         if (width <= 0 || height <= 0)

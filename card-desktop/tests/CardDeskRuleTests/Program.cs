@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using CardDesk;
 
@@ -448,6 +449,30 @@ Check("CUSTMODE-07 registry exposes three built-ins plus customs and resets clea
         .SequenceEqual(new[] { "dsh", "edge", "notepad" }));
 ScenarioModes.SetCustomModes(Array.Empty<ScenarioMode>());
 Check("CUSTMODE-08 clearing customs restores the built-in rail", ScenarioModes.All.Length == 3);
+
+// Milestone 4: DSH session log parsing from raw UTF-8 lines.
+var dshLines = Encoding.UTF8.GetBytes(
+    "\uFEFF{\"type\":\"session\",\"cwd\":\"C:\\\\work\",\"id\":\"sess-1\"}\r\n"
+    + "{\"type\":\"turn/start\",\"seq\":1}\n"
+    + "not json at all\n"
+    + "{\"seq\":2}\n"
+    + "{\"type\":\"assistant/message\",\"seq\":3,\"data\":{\"usage\":{\"totalTokens\":120,\"inputTokens\":100,\"outputTokens\":20,\"cacheReadTokens\":80}}}\n"
+    + "{\"type\":\"assistant/message\",\"seq\":4,\"data\":{\"usage\":{\"totalTokens\":30,\"inputTokens\":25,\"outputTokens\":5,\"cacheReadTokens\":10}}}\n");
+var dshWorking = DshMetricsService.ParseJsonl(dshLines);
+Check("DSH-01 parses session/usage and reports working during an open turn",
+    dshWorking.AgentStatus == "工作中" && dshWorking.Workspace == "C:\\work" && dshWorking.SessionId == "sess-1"
+    && dshWorking.TotalTokens == 150 && dshWorking.InputTokens == 125 && dshWorking.OutputTokens == 25
+    && dshWorking.CacheReadTokens == 90 && dshWorking.AssistantMessages == 2,
+    $"{dshWorking.AgentStatus} tokens={dshWorking.TotalTokens} msgs={dshWorking.AssistantMessages} ws={dshWorking.Workspace}");
+var dshApproval = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"type\":\"turn/start\",\"seq\":1}\n{\"type\":\"approval/asked\",\"seq\":2}\n"));
+Check("DSH-02 reports waiting approval", dshApproval.AgentStatus == "等待授权");
+var dshIdle = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"type\":\"turn/start\",\"seq\":1}\n{\"type\":\"turn/end\",\"seq\":2}\n"
+    + "{\"type\":\"approval/asked\",\"seq\":3}\n{\"type\":\"approval/decided\",\"seq\":4}\n"));
+Check("DSH-03 reports idle after turn end and skips lines without type/seq", dshIdle.AgentStatus == "待命" && dshIdle.TotalTokens == 0);
+var dshEmpty = DshMetricsService.ParseJsonl(Array.Empty<byte>());
+Check("DSH-04 empty log is idle with zero usage", dshEmpty.AgentStatus == "待命" && dshEmpty.TotalTokens == 0);
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

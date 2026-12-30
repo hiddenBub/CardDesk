@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 
 namespace CardDesk;
 
@@ -14,6 +16,55 @@ namespace CardDesk;
 public static class ApplicationWindowResolver
 {
     public const int MinimumMatchScore = 300;
+
+    private sealed class TargetProfile
+    {
+        public string Key = "";
+        public string Label = "";
+        public string ExecutableImage = "";
+        public string ExecutableName = "";
+        public bool HasExecutable;
+        public bool IsPackageIdentity;
+        public string[] Patterns = Array.Empty<string>();
+        public string[] Tokens = Array.Empty<string>();
+    }
+
+    // Target matching runs hundreds of times per scan; the executable hint,
+    // normalized patterns and label tokens never change for a given immutable
+    // ModeTarget instance, so resolve them once.
+    private static readonly ConditionalWeakTable<ModeTarget, TargetProfile> Profiles = new();
+
+    private static TargetProfile ProfileFor(ModeTarget target)
+    {
+        return Profiles.GetValue(target, BuildProfile);
+    }
+
+    private static TargetProfile BuildProfile(ModeTarget target)
+    {
+        var executable = AppCatalog.ResolveExecutableHint(target);
+        var hasExecutable = !string.IsNullOrWhiteSpace(executable);
+        var image = hasExecutable ? executable!.Replace('/', '\\').Trim() : "";
+        var tokens = new List<string>();
+        if (!hasExecutable)
+        {
+            foreach (Match match in Regex.Matches(labelOrIdentity(target), "[a-z0-9][a-z0-9-]{2,}"))
+            {
+                tokens.Add(match.Value);
+            }
+        }
+        var key = (target.Key ?? "").Trim();
+        return new TargetProfile
+        {
+            Key = key,
+            Label = (target.Label ?? "").Trim(),
+            ExecutableImage = image,
+            ExecutableName = hasExecutable ? NormalizeProcess(Path.GetFileNameWithoutExtension(image)) : "",
+            HasExecutable = hasExecutable,
+            IsPackageIdentity = key.Contains('!') || key.Contains('_'),
+            Patterns = (target.ProcessPatterns ?? Array.Empty<string>()).Select(NormalizeProcess).ToArray(),
+            Tokens = tokens.ToArray(),
+        };
+    }
 
     public static bool IsMatch(ModeTarget target, WindowCandidate candidate)
     {
@@ -83,8 +134,9 @@ public static class ApplicationWindowResolver
 
     public static int Score(ModeTarget target, WindowCandidate candidate)
     {
+        var profile = ProfileFor(target);
         var aumid = (candidate.AppUserModelId ?? "").Trim();
-        var key = (target.Key ?? "").Trim();
+        var key = profile.Key;
         var process = NormalizeProcess(candidate.ProcessName);
         var title = (candidate.Title ?? "").Trim();
 
@@ -99,17 +151,14 @@ public static class ApplicationWindowResolver
         }
 
         // 2. Executable identity: exact full image path, then image/process basename.
-        var executable = AppCatalog.ResolveExecutableHint(target);
-        if (!string.IsNullOrWhiteSpace(executable))
+        if (profile.HasExecutable)
         {
-            var expectedImage = executable.Replace('/', '\\').Trim();
             var actualImage = (candidate.ImagePath ?? "").Replace('/', '\\').Trim();
-            if (actualImage.Length > 0 && actualImage.Equals(expectedImage, StringComparison.OrdinalIgnoreCase))
+            if (actualImage.Length > 0 && actualImage.Equals(profile.ExecutableImage, StringComparison.OrdinalIgnoreCase))
             {
                 return 960;
             }
-            var expectedName = NormalizeProcess(Path.GetFileNameWithoutExtension(expectedImage));
-            if (expectedName.Length > 0 && expectedName == process)
+            if (profile.ExecutableName.Length > 0 && profile.ExecutableName == process)
             {
                 return 930;
             }
@@ -120,16 +169,16 @@ public static class ApplicationWindowResolver
         // through to a generic process-name heuristic; the host process is
         // shared by every UWP app.
         if (process == "applicationframehost") return 0;
-        var patterns = target.ProcessPatterns ?? Array.Empty<string>();
+        var patterns = profile.Patterns;
         foreach (var rawPattern in patterns)
         {
-            var pattern = NormalizeProcess(rawPattern);
+            var pattern = rawPattern;
             if (pattern.Length < 2) continue;
             if (pattern == process) return 900;
         }
         foreach (var rawPattern in patterns)
         {
-            var pattern = NormalizeProcess(rawPattern);
+            var pattern = rawPattern;
             if (pattern.Length < 4 || pattern is "microsoft.windows" or "microsoft.office") continue;
             // Avoid broad process substring false-positive unless the pattern is a
             // concrete binary/name (contains no dotted package namespace).
@@ -144,12 +193,10 @@ public static class ApplicationWindowResolver
         // Shell launchers sometimes start a child process whose binary name
         // differs from the shortcut executable (e.g. WPS Office -> wps.exe).
         // Match distinctive alphanumeric tokens at the start of a process name.
-        if (string.IsNullOrWhiteSpace(executable))
+        if (!profile.HasExecutable)
         {
-            foreach (System.Text.RegularExpressions.Match match in
-                     System.Text.RegularExpressions.Regex.Matches(labelOrIdentity(target), "[a-z0-9][a-z0-9-]{2,}"))
+            foreach (var token in profile.Tokens)
             {
-                var token = match.Value;
                 if (token is "office" or "windows" or "microsoft" or "desktop" or "client" or "config") continue;
                 if (process.Equals(token, StringComparison.OrdinalIgnoreCase)
                     || (token.Length >= 5 && process.StartsWith(token, StringComparison.Ordinal)))
@@ -157,11 +204,10 @@ public static class ApplicationWindowResolver
             }
         }
 
-        var label = (target.Label ?? "").Trim();
+        var label = profile.Label;
         // A real packaged/UWP identity must match its own package, not a
         // different app whose window happens to show a similar title.
-        var isPackageIdentity = key.Contains('!') || key.Contains('_');
-        if (!isPackageIdentity && label.Length >= 2 && title.Length > 0)
+        if (!profile.IsPackageIdentity && label.Length >= 2 && title.Length > 0)
         {
             if (title.Equals(label, StringComparison.OrdinalIgnoreCase)) return 690;
             if (title.StartsWith(label + " ", StringComparison.OrdinalIgnoreCase)

@@ -48,7 +48,6 @@ public sealed class DeskController : IDisposable
     private string _lastAudioWatchedSignature = "";
     private bool _lastAudioPollState;
     private int _lastAudioErrorCount;
-    private DateTime _nextMemoryTrimUtc = DateTime.MinValue;
     private bool _notificationBaselineReady;
     private string _lastNotificationStatus = "";
     private readonly Dictionary<IntPtr, string> _lastWindowTitles = new();
@@ -61,6 +60,9 @@ public sealed class DeskController : IDisposable
     private string? _removingRecentKey;
     private RecentAppDeleteDialog? _recentDeleteDialog;
     private string _lastRecentSignature = "";
+    private int _lastRecentInputHash;
+    private DateTime _lastRecentComputeUtc = DateTime.MinValue;
+    private DateTime _lastRecentPeriodicUtc = DateTime.MinValue;
     private const int RecentRemovalTimeoutMs = 8000;
     private const int SharedHostCloseGraceMs = 6000;
     private readonly System.Windows.Forms.NotifyIcon _tray;
@@ -82,6 +84,8 @@ public sealed class DeskController : IDisposable
     private string _cpuText = "—";
     private string _memoryText = "—";
     private string _networkText = "—";
+    private bool _networkOnlineCache = true;
+    private DateTime _lastNetworkCheckUtc = DateTime.MinValue;
     private int _batteryPercent = -1;
     private bool _batteryOnline = true;
     private bool _started;
@@ -225,7 +229,7 @@ public sealed class DeskController : IDisposable
         _view.SetWallpaper(_settings.WallpaperPath);
         BuildSlots();
         RefreshPetVisual(force: true);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         _timer.Start();
         StartEmbeddedEdgeGestures();
         _keyboardGuard = new ManagedKeyboardGuard
@@ -243,18 +247,26 @@ public sealed class DeskController : IDisposable
         {
             AppLog.Write("Mouse guard: install failed");
         }
-        _windowGuardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        _windowGuardTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         _windowGuardTimer.Tick += (_, _) =>
         {
-            EnforceManagedWindowState();
-            EnsureBackdropBehindApps();
-            UpdateSelectedCardFromForeground();
+            RenderStats.GuardTickCount++;
+            var guardStart = Stopwatch.GetTimestamp();
+            try
+            {
+                EnforceManagedWindowState();
+                EnsureBackdropBehindApps();
+                UpdateSelectedCardFromForeground();
+            }
+            finally
+            {
+                RenderStats.GuardTicks += Stopwatch.GetTimestamp() - guardStart;
+            }
         };
         _windowGuardTimer.Start();
         _petTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(120) };
         _petTimer.Tick += (_, _) => RefreshPetVisual();
         _petTimer.Start();
-        _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(10);
         _ = ApplyConfigurationAsync("正在载入卡片…", "车机桌面已就绪");
     }
 
@@ -294,7 +306,7 @@ public sealed class DeskController : IDisposable
             UpdateVisibleLayout(applyVisibility: false);
             BuildSlots();
             RepositionAll();
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             SetBottomStatus("显示设置已变化，已重新布局卡片", 4000);
         }
         catch (Exception error)
@@ -902,7 +914,7 @@ public sealed class DeskController : IDisposable
         BuildSlots();
         RepositionAll();
         SetBottomStatus("卡片聚焦 · 点击标题返回三屏卡片", 8000);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void EnterDetail(int cardIndex)
@@ -933,7 +945,7 @@ public sealed class DeskController : IDisposable
         _windows.Activate(managed);
         Native.SetForegroundWindow(managed.Handle);
         SetBottomStatus("应用详情 · 返回桌面恢复三分屏", 8000);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void ExitToDesktop(string layout)
@@ -950,7 +962,7 @@ public sealed class DeskController : IDisposable
         BuildSlots();
         RepositionAll();
         SetBottomStatus(layout == "three" ? "已返回三分屏桌面" : "已切换分屏布局");
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void SetLayout(string layout)
@@ -970,7 +982,7 @@ public sealed class DeskController : IDisposable
         BuildSlots();
         RepositionAll();
         SetBottomStatus(layout == "three" ? "三分屏布局" : layout == "two" ? "两分屏布局" : "单卡一屏布局");
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void ReturnDesktop()
@@ -1047,7 +1059,7 @@ public sealed class DeskController : IDisposable
         var label = next < 4 ? new[] { "屏幕一", "屏幕二", "屏幕三", "屏幕四" }[next] : $"屏幕{next + 1}";
         SetBottomStatus($"{label}（{next + 1}/{pageCount}）");
         AppLog.Write($"Page: {label} index={next} pageCount={pageCount} selected={_selectedCardIndex} cards=[{CardsSummary()}]");
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
     private void AddCardToWorkspace(string appKey)
     {
@@ -1163,7 +1175,7 @@ public sealed class DeskController : IDisposable
         TouchRecentApp(normalized);
         UpdateVisibleLayout(applyVisibility: false);
         SettingsStore.Save(_settings);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         AppLog.Write($"PlaceApp: key={normalized} origin={origin} highlighted={highlighted} button={buttonSlot?.ToString() ?? "-"} -> slot={decision.Slot} page={decision.Page} count={_settings.Cards[decision.Slot].BoundCount()} reason={decision.Reason} needsNewPage={decision.NeedsNewPage} pages={decision.PageCountAfter} cards=[{CardsSummary()}]");
         _ = ApplyConfigurationAsync("正在打开应用…", "应用已打开", activateSelected: true, launchSlot: decision.Slot);
         return true;
@@ -1198,7 +1210,7 @@ public sealed class DeskController : IDisposable
             TouchRecentApp(normalized);
             UpdateVisibleLayout(applyVisibility: false);
             SettingsStore.Save(_settings);
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             AppLog.Write($"BoundActivate: key={normalized} homeSlot={homeSlot} topChanged=true selected={_selectedCardIndex} page={_settings.CurrentPage} view={_viewMode} cards=[{CardsSummary()}]");
             _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
             return;
@@ -1236,7 +1248,7 @@ public sealed class DeskController : IDisposable
         _view.SetWallpaper(_settings.WallpaperPath);
         SetBottomStatus(string.IsNullOrWhiteSpace(_settings.WallpaperPath) ? "已清除壁纸" : "壁纸已更新");
         AppLog.Write("Wallpaper: " + _settings.WallpaperPath);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private async Task ApplyOnlineWallpaperAsync(string provider)
@@ -1284,7 +1296,7 @@ public sealed class DeskController : IDisposable
         _state.UnreadMessages = _unreadMessages;
         _state.BottomStatus = "";
         _bottomStatusUntil = DateTime.MinValue;
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         MessageStore.Save(_messages);
         AppLog.Write($"Message: {message.Source} | {text}" + (muted ? " (muted)" : ""));
         if (!muted)
@@ -1358,7 +1370,7 @@ public sealed class DeskController : IDisposable
         }
         _unreadMessages = 0;
         _state.UnreadMessages = 0;
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         var window = new MessageCenterWindow(
             () => _messages.ToList(),
             ClearMessages,
@@ -1379,7 +1391,7 @@ public sealed class DeskController : IDisposable
         _state.LatestMessage = "";
         MessageStore.Save(_messages);
         AppLog.Write("MessageCenter: cleared");
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void LoadMessageHistory()
@@ -1430,7 +1442,7 @@ public sealed class DeskController : IDisposable
         _settings.MutedMessageSources = MessageStore.NormalizeSources(muted);
         SettingsStore.Save(_settings);
         AppLog.Write("MessageMute: [" + string.Join(",", _settings.MutedMessageSources) + "]");
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void ClearNotificationStateForApp(string? appKey)
@@ -1482,7 +1494,7 @@ public sealed class DeskController : IDisposable
             _removingRecentKey = null;
         }
         RefreshRecentApps();
-        _view.InvalidateVisual();
+        _view.RefreshShell();
 
         try { _messageCenterWindow?.Close(); } catch { }
         _messageCenterWindow = null;
@@ -1561,7 +1573,7 @@ public sealed class DeskController : IDisposable
         {
             RemoveRecentHistoryKey(key);
             RefreshRecentApps();
-            _view.InvalidateVisual();
+            _view.RefreshShell();
         SetBottomStatus($"{target.Label} 已在工作台中移除");
             return;
         }
@@ -1673,7 +1685,7 @@ public sealed class DeskController : IDisposable
                 }
                 RefreshRecentApps();
                 BuildSlots();
-                _view.InvalidateVisual();
+                _view.RefreshShell();
                 await Task.Delay(180);
             }
         }
@@ -1723,7 +1735,7 @@ public sealed class DeskController : IDisposable
         {
             _removingRecentKey = null;
             RefreshRecentApps();
-            _view.InvalidateVisual();
+            _view.RefreshShell();
         }
         if (result.Success && needApply && !_exiting)
         {
@@ -2040,6 +2052,90 @@ public sealed class DeskController : IDisposable
     {
         var visibleOrTracked = _windows.GetCandidates(includeMinimized: true);
         var allInstances = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        RefreshRecentAppsCore(visibleOrTracked, allInstances);
+    }
+
+    /// <summary>
+    /// Tick-driven refresh. Building the list matches every catalog target
+    /// against every candidate window (tens of milliseconds with ~120 targets),
+    /// so skip it while the window set, bindings, selection and counters are
+    /// unchanged. A periodic forced refresh picks up catalog changes.
+    /// </summary>
+    private void RefreshRecentAppsThrottled()
+    {
+        var nowPeriodic = DateTime.UtcNow;
+        if ((nowPeriodic - _lastRecentPeriodicUtc).TotalSeconds < 4) return;
+        _lastRecentPeriodicUtc = nowPeriodic;
+        var candidatesStart = Stopwatch.GetTimestamp();
+        var visibleOrTracked = _windows.GetCandidates(includeMinimized: true);
+        var allInstances = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        RenderStats.RecentCandidateTicks += Stopwatch.GetTimestamp() - candidatesStart;
+        RenderStats.RecentCandidateCount += allInstances.Count;
+        var hash = new HashCode();
+        hash.Add(_selectedCardIndex);
+        hash.Add(_removingRecentKey ?? "");
+        hash.Add(_modeSwitching);
+        hash.Add(_view.IsRecentEditMode);
+        hash.Add(AppCatalog.GetAllTargets().Length);
+        foreach (var candidate in allInstances)
+        {
+            hash.Add(candidate.Handle);
+            hash.Add(candidate.ProcessId);
+            hash.Add(candidate.ProcessName ?? "");
+            hash.Add(candidate.Title ?? "");
+            hash.Add(candidate.ClassName ?? "");
+        }
+        foreach (var candidate in visibleOrTracked)
+        {
+            hash.Add(candidate.Handle);
+        }
+        foreach (var card in _settings.Cards)
+        {
+            hash.Add(card.AppKey ?? "");
+            foreach (var bound in card.BoundApps ?? new List<string>())
+            {
+                hash.Add(bound);
+            }
+        }
+        foreach (var managed in _managed)
+        {
+            hash.Add(managed.Handle);
+            hash.Add(managed.SlotIndex);
+            hash.Add(managed.Title ?? "");
+            hash.Add(managed.IsMinimized);
+        }
+        foreach (var pair in _notificationCounts)
+        {
+            hash.Add(pair.Key);
+            hash.Add(pair.Value);
+        }
+        foreach (var pair in _audioAlertCounts)
+        {
+            hash.Add(pair.Key);
+            hash.Add(pair.Value);
+        }
+        var signature = hash.ToHashCode();
+        if (signature == _lastRecentInputHash && (nowPeriodic - _lastRecentComputeUtc).TotalSeconds < 15)
+        {
+            return;
+        }
+        _lastRecentInputHash = signature;
+        _lastRecentComputeUtc = nowPeriodic;
+        RenderStats.RecentRefreshCount++;
+        var start = Stopwatch.GetTimestamp();
+        try
+        {
+            RefreshRecentAppsCore(visibleOrTracked, allInstances);
+        }
+        finally
+        {
+            RenderStats.RecentTicks += Stopwatch.GetTimestamp() - start;
+        }
+    }
+
+    private void RefreshRecentAppsCore(List<WindowCandidate> visibleOrTracked, List<WindowCandidate> allInstances)
+    {
+        var targetLoopStart = Stopwatch.GetTimestamp();
         var previousIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in _state.RecentApps)
         {
@@ -2069,6 +2165,7 @@ public sealed class DeskController : IDisposable
                     && allInstances.Any(candidate => ApplicationWindowResolver.IsMatch(target, candidate))))
                 runningKeys[identity].Add(target.Key);
         }
+        RenderStats.RecentTargetLoopTicks += Stopwatch.GetTimestamp() - targetLoopStart;
         foreach (var managed in _managed)
         {
             if (managed.SlotIndex < 0 || managed.SlotIndex >= _settings.Cards.Count || !_windows.IsAlive(managed)) continue;
@@ -2149,6 +2246,9 @@ public sealed class DeskController : IDisposable
             var target = AppCatalog.Get(repKey);
             if (target is null) continue;
             var visual = AppVisuals.Describe(target.ProcessPatterns.FirstOrDefault() ?? "", "");
+            var handlesStart = Stopwatch.GetTimestamp();
+            var instanceHandles = GetAppDisplayInstanceHandles(target.Key, allInstances);
+            RenderStats.RecentHandleTicks += Stopwatch.GetTimestamp() - handlesStart;
             var item = new RecentAppItem
             {
                 Key = target.Key,
@@ -2157,7 +2257,7 @@ public sealed class DeskController : IDisposable
                 AppIcon = AppCatalog.GetAppIconSource(target.Key),
                 Accent = visual.Accent,
                 IsFixed = fixedKeys.Contains(target.Key, StringComparer.OrdinalIgnoreCase),
-                InstanceCount = GetAppDisplayInstanceHandles(target.Key, allInstances).Count,
+                InstanceCount = instanceHandles.Count,
                 NotificationCount = GetNotificationCount(target),
                 AudioAlertCount = GetAudioAlertCount(target),
                 IsActive = activeIdentity.Length > 0
@@ -2501,7 +2601,7 @@ public sealed class DeskController : IDisposable
         _selectionOverrideForeground = Native.GetForegroundWindow();
         UpdateVisibleLayout(applyVisibility: false);
         SettingsStore.Save(_settings);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         _ = ApplyConfigurationAsync("正在切换应用实例…", "已切换应用实例", activateSelected: true, launchSlot: homeSlot);
     }
 
@@ -2939,7 +3039,7 @@ public sealed class DeskController : IDisposable
         if (changed)
         {
             RefreshRecentApps();
-            _view.InvalidateVisual();
+            _view.RefreshShell();
         }
     }
 
@@ -2990,8 +3090,10 @@ public sealed class DeskController : IDisposable
             if (pids.Count == 0)
             {
                 _lastAudioPollState = false;
+                _nextAudioPollUtc = now.AddSeconds(3);
                 return;
             }
+            _nextAudioPollUtc = now.AddMilliseconds(150);
             var foreground = IsWeChatForeground(pids);
             if (foreground)
             {
@@ -3081,7 +3183,7 @@ public sealed class DeskController : IDisposable
             ShowWeChatCornerToast();
         }
         RefreshRecentApps();
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void AddOrMergeWeChatMessage(string text, bool merge)
@@ -3101,7 +3203,7 @@ public sealed class DeskController : IDisposable
                 _state.BottomStatus = "";
                 _bottomStatusUntil = DateTime.MinValue;
                 MessageStore.Save(_messages);
-                _view.InvalidateVisual();
+                _view.RefreshShell();
                 return;
             }
         }
@@ -3129,7 +3231,7 @@ public sealed class DeskController : IDisposable
         _state.BottomStatus = "";
         _bottomStatusUntil = DateTime.MinValue;
         MessageStore.Save(_messages);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         AppLog.Write($"Message: {message.Source} | {text}" + (muted ? " (muted)" : ""));
     }
 
@@ -3204,7 +3306,7 @@ public sealed class DeskController : IDisposable
     private void OnLayoutChanged()
     {
         RepositionAll();
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void OnLayoutSettled()
@@ -3228,7 +3330,7 @@ public sealed class DeskController : IDisposable
         }
         SettingsStore.Save(_settings);
         SetBottomStatus("卡片宽度：" + string.Join(" / ", _state.ColumnSpans) + " 列（12 列网格）", 5000);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void ResetGrid()
@@ -3255,7 +3357,7 @@ public sealed class DeskController : IDisposable
         SettingsStore.Save(_settings);
         RepositionAll();
         SetBottomStatus("已均分卡片：" + string.Join(" / ", even) + " 列");
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void SelectCard(int index)
@@ -3302,7 +3404,7 @@ public sealed class DeskController : IDisposable
             _windows.Activate(managed);
         }
         RefreshPetVisual(force: true);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void ApplyMode(string modeId)
@@ -3352,7 +3454,7 @@ public sealed class DeskController : IDisposable
         }
         UpdateVisibleLayout(applyVisibility: true);
         SettingsStore.Save(_settings);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         _ = ApplyConfigurationAsync($"正在切换到{mode.Label}模式…", $"已切换到{mode.Label}模式");
     }
 
@@ -3366,7 +3468,7 @@ public sealed class DeskController : IDisposable
         AppLog.Write($"ApplyConfig: begin cards={_settings.Cards.Count} mode={_settings.CurrentMode}");
         _state.BottomStatus = workingStatus;
         _bottomStatusUntil = DateTime.MinValue;
-        _view.InvalidateVisual();
+        _view.RefreshShell();
         try
         {
             var cards = _settings.Cards;
@@ -3628,7 +3730,7 @@ public sealed class DeskController : IDisposable
             {
                 ExitToDesktop("three");
             }
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             RefreshPetVisual(force: true);
             PersistRecoverySnapshotIfDirty();
             if (activateSelected && !_exiting && _viewMode != "detail")
@@ -3877,7 +3979,7 @@ public sealed class DeskController : IDisposable
         RefreshManagedMetadata();
         BuildSlots();
         RepositionAll();
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void OnCardActivate(int slotIndex)
@@ -3914,7 +4016,7 @@ public sealed class DeskController : IDisposable
             TriggerPetWalkIfChanged();
             BuildSlots();
             RefreshPetVisual(force: true);
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             return;
         }
         if (managed is not null)
@@ -4155,7 +4257,7 @@ public sealed class DeskController : IDisposable
                 RemoveRecentHistoryKey(key);
                 RefreshManagedMetadata();
                 RefreshRecentApps();
-                _view.InvalidateVisual();
+                _view.RefreshShell();
             }
         }
         catch (Exception ex)
@@ -4173,7 +4275,7 @@ public sealed class DeskController : IDisposable
             RefreshManagedMetadata();
             BuildSlots();
             RepositionAll();
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             return;
         }
         _removingRecentKey = null;
@@ -4254,7 +4356,7 @@ public sealed class DeskController : IDisposable
         var activeTarget = AppCatalog.Get(removed.AppKey);
         var closedCount = Math.Max(1, removed.BoundApps?.Count ?? 0);
         SetBottomStatus(activeTarget is null ? "已关闭" : $"已关闭：{activeTarget.Label}" + (closedCount > 1 ? $" 等 {closedCount} 个应用" : ""), 8000);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void MarkCustom()
@@ -4321,14 +4423,14 @@ public sealed class DeskController : IDisposable
                             ? "设置已保存：下次启动将以管理员身份运行（会弹出 UAC）"
                             : "设置已保存：下次启动将普通启动")
                         : "设置已保存");
-                    _view.InvalidateVisual();
+                    _view.RefreshShell();
                     AppLog.Write($"Settings: applied RunAsAdministrator={_settings.RunAsAdministrator}");
                     if (dialog.RestartAsAdministrator && !_exiting && !Native.IsCurrentProcessElevated())
                     {
                         RestartAsAdministrator();
                     }
                 }
-                _view.InvalidateVisual();
+                _view.RefreshShell();
                 _view.UpdateLayout();
                 RestoreBackdropOrder();
             };
@@ -4395,7 +4497,7 @@ public sealed class DeskController : IDisposable
             0,
             0,
             Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void EnsureBackdropBehindApps()
@@ -4476,7 +4578,7 @@ public sealed class DeskController : IDisposable
         TriggerPetWalkIfChanged();
         RefreshRecentApps();
         RefreshPetVisual(force: true);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void OnTick()
@@ -4485,6 +4587,8 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
+        var tickStart = Stopwatch.GetTimestamp();
+        RenderStats.TickCount++;
         if (ProcessCommandFile())
         {
             return;
@@ -4493,14 +4597,22 @@ public sealed class DeskController : IDisposable
         RefreshPetVisual();
         PersistRecoverySnapshotIfDirty();
         TickCycleMode();
+        var sectionStart = Stopwatch.GetTimestamp();
         UpdateMetrics();
+        RenderStats.MetricsTicks += Stopwatch.GetTimestamp() - sectionStart;
+        sectionStart = Stopwatch.GetTimestamp();
         RefreshTrayItems();
+        RenderStats.TrayTicks += Stopwatch.GetTimestamp() - sectionStart;
+        sectionStart = Stopwatch.GetTimestamp();
         RefreshManagedMetadata();
+        RenderStats.MetadataTicks += Stopwatch.GetTimestamp() - sectionStart;
         AdoptPendingTargets();
         CleanupOrphanManagedWindows();
         MonitorAppMessages();
+        sectionStart = Stopwatch.GetTimestamp();
         MonitorNotifications();
         MonitorAudioAlerts();
+        RenderStats.NotifyTicks += Stopwatch.GetTimestamp() - sectionStart;
         if (_viewMode == "detail")
         {
             var detailManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
@@ -4516,8 +4628,12 @@ public sealed class DeskController : IDisposable
             ExitToDesktop("three");
         }
         ApplyViewVisibility();
+        sectionStart = Stopwatch.GetTimestamp();
         BuildSlots();
+        RenderStats.BuildSlotsTicks += Stopwatch.GetTimestamp() - sectionStart;
+        sectionStart = Stopwatch.GetTimestamp();
         RepositionAll();
+        RenderStats.RepositionTicks += Stopwatch.GetTimestamp() - sectionStart;
         if (!_taskbarHidden)
         {
             HideTaskbar();
@@ -4527,34 +4643,9 @@ public sealed class DeskController : IDisposable
             _bottomStatusUntil = DateTime.MinValue;
             _state.BottomStatus = "";
         }
-        RefreshRecentApps();
-        _view.InvalidateVisual();
-        TrimMemoryIfIdle();
-    }
-
-    private void TrimMemoryIfIdle()
-    {
-        if (DateTime.UtcNow < _nextMemoryTrimUtc
-            || _exiting
-            || _settingsWindow is not null
-            || _appPicker is not null
-            || _appCatalogWindow is not null
-            || _messageCenterWindow is not null)
-        {
-            return;
-        }
-        _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(5);
-        try
-        {
-            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
-            Native.SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, new IntPtr(-1), new IntPtr(-1));
-        }
-        catch
-        {
-        }
+        RefreshRecentAppsThrottled();
+        _view.RefreshShell();
+        RenderStats.OnTickTicks += Stopwatch.GetTimestamp() - tickStart;
     }
 
     private void TickCycleMode()
@@ -4830,7 +4921,7 @@ public sealed class DeskController : IDisposable
                 SetBottomStatus(_settings.MutedMessageSources.Count == 0
                     ? "已清空消息静音来源"
                     : "消息静音来源：" + string.Join(", ", _settings.MutedMessageSources), 5000);
-                _view.InvalidateVisual();
+                _view.RefreshShell();
             }
             else if (command == "petselect")
             {
@@ -4899,6 +4990,12 @@ public sealed class DeskController : IDisposable
             {
                 AppLog.Write("ScenarioModes: active=" + _settings.CurrentMode + " all=[" + string.Join("; ",
                     ScenarioModes.All.Select(mode => mode.Id + ":" + mode.Label + ":" + string.Join("/", mode.Targets.Select(target => target.Key)))) + "]");
+            }
+            else if (command == "perf")
+            {
+                AppLog.Write(RenderStats.Snapshot());
+                RenderStats.Reset();
+                SetBottomStatus("性能统计已写入日志", 4000);
             }
             else if (command.StartsWith("selectcard:", StringComparison.Ordinal) && int.TryParse(command.Substring("selectcard:".Length), out var cardIndex))
             {
@@ -4969,7 +5066,7 @@ public sealed class DeskController : IDisposable
                 _state.CycleIntervalMinutes = _settings.CycleIntervalMinutes;
                 SettingsStore.Save(_settings);
                 SetBottomStatus(_settings.CycleModeEnabled ? $"循环模式已开启 · {_settings.CycleIntervalMinutes} 分钟" : "循环模式已关闭");
-                _view.InvalidateVisual();
+                _view.RefreshShell();
             }
             else if (command.StartsWith("volume:", StringComparison.Ordinal) && int.TryParse(command.Substring("volume:".Length), out var volumeValue))
             {
@@ -5024,7 +5121,7 @@ public sealed class DeskController : IDisposable
                     SettingsStore.Save(_settings);
                     RepositionAll();
                     SetBottomStatus("卡片宽度：" + string.Join(" / ", parsed) + " 列（12 列网格）");
-                    _view.InvalidateVisual();
+                    _view.RefreshShell();
                 }
             }
         }
@@ -5176,10 +5273,57 @@ public sealed class DeskController : IDisposable
         _batteryText = SystemMetrics.BatteryText(out _batteryPercent, out _batteryOnline);
         _cpuText = _cpu.Sample() is int cpu ? $"{cpu}%" : "—";
         _memoryText = $"{SystemMetrics.MemoryUsagePercent()}%";
-        _networkText = SystemMetrics.NetworkOnline() ? "在线" : "离线";
-        _dsh.Update();
+        // NetworkInterface.GetIsNetworkAvailable() costs ~20-30ms on this
+        // machine; only query it when the network status item is visible and
+        // cache the answer instead of probing every second.
+        if (_settings.TopItems.Any(item => item.Visible && string.Equals(item.Id, "network", StringComparison.Ordinal)))
+        {
+            var nowNetwork = DateTime.UtcNow;
+            if (_lastNetworkCheckUtc == DateTime.MinValue
+                || (nowNetwork - _lastNetworkCheckUtc).TotalSeconds >= 15)
+            {
+                _lastNetworkCheckUtc = nowNetwork;
+                _networkOnlineCache = SystemMetrics.NetworkOnline();
+            }
+            _networkText = _networkOnlineCache ? "在线" : "离线";
+        }
+        KickDshUpdate();
         _dshSnapshot = _dsh.Snapshot;
         UpdateTopItems();
+    }
+
+    private DateTime _lastDshKickUtc = DateTime.MinValue;
+    private int _dshUpdateInFlight;
+
+    /// <summary>
+    /// DSH session decoding can take tens of milliseconds on large sessions, so
+    /// it runs on the thread pool at a bounded cadence. The UI keeps rendering
+    /// the last snapshot and picks up the new one on the next tick.
+    /// </summary>
+    private void KickDshUpdate()
+    {
+        var now = DateTime.UtcNow;
+        if ((now - _lastDshKickUtc).TotalMilliseconds < 2200) return;
+        if (Interlocked.CompareExchange(ref _dshUpdateInFlight, 1, 0) != 0) return;
+        _lastDshKickUtc = now;
+        Task.Run(() =>
+        {
+            RenderStats.DshUpdateCount++;
+            var dshStart = Stopwatch.GetTimestamp();
+            try
+            {
+                _dsh.Update();
+            }
+            catch (Exception error)
+            {
+                AppLog.Warn("DshMetrics: background update failed " + error.Message);
+            }
+            finally
+            {
+                RenderStats.DshUpdateTicks += Stopwatch.GetTimestamp() - dshStart;
+                Interlocked.Exchange(ref _dshUpdateInFlight, 0);
+            }
+        });
     }
 
     private void UpdateTopItems()
@@ -5428,7 +5572,7 @@ public sealed class DeskController : IDisposable
     {
         _state.BottomStatus = text;
         _bottomStatusUntil = DateTime.Now.AddMilliseconds(milliseconds);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     /// <summary>Writes a local health report and logs its summary.</summary>
@@ -5547,7 +5691,7 @@ public sealed class DeskController : IDisposable
         {
             _desktopPet.Reload(_settings.PetAssetDirectory, _settings.PetPeekDirectory);
             RefreshPetVisual(force: true);
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             AppLog.Write("PetProvider: assets=" + (string.IsNullOrWhiteSpace(_settings.PetAssetDirectory) ? "(auto)" : _settings.PetAssetDirectory)
                 + " peeks=" + (string.IsNullOrWhiteSpace(_settings.PetPeekDirectory) ? "(auto)" : _settings.PetPeekDirectory)
                 + " source=" + _desktopPet.SourceLabel + " available=" + _desktopPet.IsAvailable);
@@ -5609,7 +5753,7 @@ public sealed class DeskController : IDisposable
         SettingsStore.Save(_settings);
         AppLog.Write("ScenarioModes: added id=" + mode.Id + " label=" + mode.Label + " apps=" + string.Join(",", mode.AppKeys));
         SetBottomStatus("已添加情景「" + label + "」", 5000);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     /// <summary>Removes a custom preset by id or label and re-validates the active mode.</summary>
@@ -5632,7 +5776,7 @@ public sealed class DeskController : IDisposable
         _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
         AppLog.Write("ScenarioModes: removed " + target + " active=" + _settings.CurrentMode);
         SetBottomStatus("已移除情景「" + target + "」", 5000);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private PetPeekSide SideForCardLayout(int columnIndex, int columnCount, bool isPetCardSelected)
@@ -5769,6 +5913,20 @@ public sealed class DeskController : IDisposable
 
     private void RefreshPetVisual(bool force = false)
     {
+        RenderStats.PetRefreshCount++;
+        var petStart = Stopwatch.GetTimestamp();
+        try
+        {
+            RefreshPetVisualCore(force);
+        }
+        finally
+        {
+            RenderStats.PetTicks += Stopwatch.GetTimestamp() - petStart;
+        }
+    }
+
+    private void RefreshPetVisualCore(bool force = false)
+    {
         if (_disposed || _exiting) return;
         if (_viewMode != "desktop")
         {
@@ -5806,19 +5964,18 @@ public sealed class DeskController : IDisposable
         _state.PetCardIndex = petCardIndex;
         _state.PetDebugSummary = $"card={petCardIndex} col={highlightedColumn} side={placement.Peek} anim={_petWalkInProgress} state={_desktopPet.ActiveState} frame={_desktopPet.FrameIndex} source={_desktopPet.SourceLabel}";
         var signature = HashCode.Combine(placement.Visible, placement.Peek, placement.Rect.Left, placement.Rect.Top, placement.Rect.Width, placement.CardIndex, _petWalkInProgress, placement.Animating);
-        _state.PetPlacement = new PetPlacementInfo
-        {
-            Visible = placement.Visible,
-            Animating = placement.Animating,
-            Column = placement.CardColumn,
-            CardIndex = _petWalkInProgress ? -1 : highlightedColumn,
-            Side = placement.Peek,
-            Rect = new Rect(placement.Rect.Left, placement.Rect.Top, placement.Rect.Width, placement.Rect.Height),
-            Card = new Rect(placement.Card.Left, placement.Card.Top, placement.Card.Width, placement.Card.Height),
-            State = _desktopPet.ActiveState,
-            Frame = _desktopPet.FrameIndex,
-            IsWalking = _petWalkInProgress,
-        };
+        var placementInfo = _state.PetPlacement ?? new PetPlacementInfo();
+        placementInfo.Visible = placement.Visible;
+        placementInfo.Animating = placement.Animating;
+        placementInfo.Column = placement.CardColumn;
+        placementInfo.CardIndex = _petWalkInProgress ? -1 : highlightedColumn;
+        placementInfo.Side = placement.Peek;
+        placementInfo.Rect = new Rect(placement.Rect.Left, placement.Rect.Top, placement.Rect.Width, placement.Rect.Height);
+        placementInfo.Card = new Rect(placement.Card.Left, placement.Card.Top, placement.Card.Width, placement.Card.Height);
+        placementInfo.State = _desktopPet.ActiveState;
+        placementInfo.Frame = _desktopPet.FrameIndex;
+        placementInfo.IsWalking = _petWalkInProgress;
+        _state.PetPlacement = placementInfo;
         if (placement.Peek != PetPeekSide.Inside)
         {
             try
@@ -5888,7 +6045,7 @@ public sealed class DeskController : IDisposable
 
     private void RefreshTrayItems(bool force = false)
     {
-        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 8)
+        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 15)
         {
             return;
         }
@@ -5951,7 +6108,7 @@ public sealed class DeskController : IDisposable
         }
         SettingsStore.Save(_settings);
         RefreshTrayItems(force: true);
-        _view.InvalidateVisual();
+        _view.RefreshShell();
     }
 
     private void OpenTrayFlyout()
@@ -5975,7 +6132,7 @@ public sealed class DeskController : IDisposable
         flyout.Closed += (_, _) =>
         {
             _trayFlyout = null;
-            _view.InvalidateVisual();
+            _view.RefreshShell();
             AppLog.Write("TrayFlyout: closed");
         };
         AppLog.Write("TrayFlyout: show");
