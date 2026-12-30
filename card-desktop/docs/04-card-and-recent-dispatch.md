@@ -253,3 +253,11 @@
 2. `_backgroundMinimized` 是关闭整卡唯一枚举源，但绑定是持久目标；建议 `AppInstance/Binding` 分离后用 `Binding → current instance` 找全窗口，不按集合凑。
 3. `ApplyConfigurationAsync` finally 会 `RefreshManagedMetadata`、重算 UI、`ApplyViewVisibility`；关闭事务期间应加互斥/操作代号，避免把正在关闭的窗口重新 attach/激活。
 4. 一切用“当前顶部 `AppKey` + `_managed`”推断正在运行的地方，都要在引入 `NotRunning/Closing` 后更新显示与点击行为。
+
+## R50：微信声音提醒 + 数字角标
+
+- 新增 AudioActivityMonitor（NAudio Core Audio）：每 100ms 轮询默认播放设备的进程音频会话，监听 Weixin.exe/WeChat.exe 的 AudioSessionState；仅在进程音频会话从 Inactive 变 Active 时算一次声音提醒（900ms 去抖），不读取、不录制、不改系统音量。
+- 微信提示音触发时：工作台微信图标显示红色实心圆 + 淡灰外框/淡灰数字（AudioAlertCount）；右下角消息栏合并为一条“微信有新消息”；右上角 Toast 使用微信应用图标 + “您有一条新消息”，重复提醒刷新同一 Toast 而不堆叠。
+- 微信窗口为当前前台窗口时不累计提醒次数（IsWeChatForeground）。
+- 消息中心消息可点击：点击后清空该应用消息提示，关闭消息中心，并切换到对应应用。
+- 实测：真实微信提示音 50ms 轮询日志从 0 累计到 7 次，右下角始终一条消息，工作台数字角标累计；微信前台期间不增加计数。

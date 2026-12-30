@@ -608,10 +608,15 @@ public sealed class DeskView : FrameworkElement
             {
                 DrawIcon(dc, entry.Item.Icon, iconRect.Left, iconRect.Top, workspaceIconSize, active ? Accent : new SolidColorBrush(entry.Item.Accent));
             }
-            if (!_recentEditMode && !entry.Item.IsClosing && entry.Item.NotificationCount > 0)
+            var badgeCount = Math.Max(entry.Item.NotificationCount, entry.Item.AudioAlertCount);
+            if (!_recentEditMode && !entry.Item.IsClosing && badgeCount > 0)
             {
                 var badgeCenter = new Point(entry.Rect.Right - 6, entry.Rect.Top + 6);
-                dc.DrawEllipse(MakeBrush(239, 68, 68), new Pen(PillFill, 1.5), badgeCenter, 5.0, 5.0);
+                var badgeText = badgeCount > 99 ? "99+" : badgeCount.ToString(CultureInfo.InvariantCulture);
+                var badgeRadius = badgeText.Length > 2 ? 9.5 : badgeText.Length > 1 ? 8.5 : 7.5;
+                // 红色实心圆不变；仅把外框和数字调整为淡灰色风格
+                dc.DrawEllipse(MakeBrush(239, 68, 68), new Pen(MakeBrush(215, 220, 225), 1.4), badgeCenter, badgeRadius, badgeRadius);
+                DrawText(dc, badgeText, badgeCenter.X - badgeRadius, badgeCenter.Y - 6.2, 9.0, SemiBoldTypeface, MakeBrush(225, 230, 235), badgeRadius * 2, TextAlignment.Center);
             }
             if (entry.Item.IsClosing)
             {

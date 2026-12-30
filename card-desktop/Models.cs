@@ -118,6 +118,8 @@ public sealed class RecentAppItem
     /// <summary>Number of live top-level instances found for this application.</summary>
     public int InstanceCount { get; set; }
     public int NotificationCount { get; set; }
+    /// <summary>Number of detected notification-sound events for this app in the current session.</summary>
+    public int AudioAlertCount { get; set; }
     public bool IsClosing { get; set; }
 }
 

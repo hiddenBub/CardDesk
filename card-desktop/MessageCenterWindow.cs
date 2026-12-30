@@ -11,13 +11,18 @@ public sealed class MessageCenterWindow : Window
 {
     private readonly Func<IReadOnlyList<DeskMessage>> _itemsProvider;
     private readonly Action _clearRequested;
+    private readonly Action<string>? _messageActivated;
     private readonly StackPanel _list = new();
     private readonly TextBlock _countLabel = new();
 
-    public MessageCenterWindow(Func<IReadOnlyList<DeskMessage>> itemsProvider, Action clearRequested)
+    public MessageCenterWindow(
+        Func<IReadOnlyList<DeskMessage>> itemsProvider,
+        Action clearRequested,
+        Action<string>? messageActivated = null)
     {
         _itemsProvider = itemsProvider;
         _clearRequested = clearRequested;
+        _messageActivated = messageActivated;
         Title = "消息中心";
         Width = 540;
         Height = 600;
@@ -110,7 +115,7 @@ public sealed class MessageCenterWindow : Window
         {
             _list.Children.Add(new TextBlock
             {
-                Text = "还没有应用消息。可通过 CardDesk 的消息接口或微信/QQ 未读标题检测接收消息。",
+                Text = "还没有应用消息。点击任意消息可清空该应用提示并打开对应应用。",
                 Foreground = Brush(147, 168, 186),
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
@@ -120,15 +125,13 @@ public sealed class MessageCenterWindow : Window
         }
         foreach (var message in messages)
         {
-            var row = new Border
-            {
-                Background = Brush(17, 28, 38),
-                BorderBrush = Brush(36, 54, 69),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(0, 0, 0, 8),
-            };
+            var row = MakeClickableRow(() => OnMessageRowActivated(message));
+            row.Background = Brush(18, 30, 42);
+            row.BorderBrush = Brush(36, 54, 69);
+            row.BorderThickness = new Thickness(1);
+            row.CornerRadius = new CornerRadius(12);
+            row.Padding = new Thickness(12, 9, 12, 9);
+            row.Margin = new Thickness(0, 0, 0, 8);
             var stack = new StackPanel();
             var top = new StackPanel { Orientation = Orientation.Horizontal };
             top.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(message.Source) ? "应用" : message.Source, Foreground = Brush(255, 138, 61), FontWeight = FontWeights.SemiBold, FontSize = 11.5 });
@@ -145,6 +148,38 @@ public sealed class MessageCenterWindow : Window
             row.Child = stack;
             _list.Children.Add(row);
         }
+    }
+
+    private void OnMessageRowActivated(DeskMessage message)
+    {
+        var source = string.IsNullOrWhiteSpace(message.Source) ? "应用" : message.Source.Trim();
+        _messageActivated?.Invoke(source);
+    }
+
+    private Border MakeClickableRow(Action onClick)
+    {
+        var row = new Border
+        {
+            Cursor = Cursors.Hand,
+            Background = Brush(17, 28, 38),
+            BorderBrush = Brush(36, 54, 69),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 9, 12, 9),
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        row.MouseLeftButtonUp += (_, _) => onClick();
+        row.MouseEnter += (_, _) =>
+        {
+            row.Background = Brush(25, 40, 54);
+            row.BorderBrush = Brush(255, 138, 61);
+        };
+        row.MouseLeave += (_, _) =>
+        {
+            row.Background = Brush(17, 28, 38);
+            row.BorderBrush = Brush(36, 54, 69);
+        };
+        return row;
     }
 
     private static Button MakeButton(string text, Action onClick, bool accent)

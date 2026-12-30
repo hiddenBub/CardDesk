@@ -29,6 +29,13 @@ public sealed class DeskController : IDisposable
     private readonly NotificationMonitorService _notificationService = new();
     private readonly HashSet<string> _seenNotificationKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<NotificationAppKind, int> _notificationCounts = new();
+    private readonly AudioActivityMonitor _audioMonitor = new();
+    private readonly Dictionary<NotificationAppKind, int> _audioAlertCounts = new();
+    private readonly Dictionary<NotificationAppKind, DateTime> _audioLastAlertUtc = new();
+    private DateTime _nextAudioPollUtc = DateTime.MinValue;
+    private string _lastAudioWatchedSignature = "";
+    private bool _lastAudioPollState;
+    private int _lastAudioErrorCount;
     private bool _notificationBaselineReady;
     private string _lastNotificationStatus = "";
     private readonly Dictionary<IntPtr, string> _lastWindowTitles = new();
@@ -138,7 +145,7 @@ public sealed class DeskController : IDisposable
         {
             if (!_exiting && (_settingsWindow is not null || _appPicker is not null || _appCatalogWindow is not null || _messageCenterWindow is not null))
             {
-                ProcessCommandFile();
+        ProcessCommandFile();
             }
         };
         _commandTimer.Start();
@@ -1220,7 +1227,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         var message = _messageQueue.Dequeue();
-        var window = new MessageToastWindow(message);
+        var window = new MessageToastWindow(message, ResolveAppIconForSource(message.Source));
         _messageToastWindow = window;
         window.Closed += (_, _) =>
         {
@@ -1230,6 +1237,21 @@ public sealed class DeskController : IDisposable
         window.Show();
     }
 
+    private static ImageSource? ResolveAppIconForSource(string? source)
+    {
+        var normalized = (source ?? "").Trim();
+        if (normalized.Length == 0) return null;
+        var known = AppCatalog.All.FirstOrDefault(target =>
+            string.Equals(target.Label, normalized, StringComparison.OrdinalIgnoreCase)
+            || normalized.Contains(target.Label, StringComparison.OrdinalIgnoreCase));
+        if (known is null)
+        {
+            known = AppCatalog.GetAllTargets().FirstOrDefault(target =>
+                string.Equals(target.Label, normalized, StringComparison.OrdinalIgnoreCase));
+        }
+        return known is null ? null : AppCatalog.GetAppIconSource(known.Key);
+    }
+
     private void OpenMessageCenter()
     {
         if (_messageCenterWindow is not null)
@@ -1237,10 +1259,17 @@ public sealed class DeskController : IDisposable
             _messageCenterWindow.Activate();
             return;
         }
+        if (_viewMode != "desktop")
+        {
+            ExitToDesktop("three");
+        }
         _unreadMessages = 0;
         _state.UnreadMessages = 0;
         _view.InvalidateVisual();
-        var window = new MessageCenterWindow(() => _messages.ToList(), ClearMessages);
+        var window = new MessageCenterWindow(
+            () => _messages.ToList(),
+            ClearMessages,
+            OnMessageCenterMessageActivated);
         _messageCenterWindow = window;
         window.Closed += (_, _) => _messageCenterWindow = null;
         window.Show();
@@ -1254,6 +1283,71 @@ public sealed class DeskController : IDisposable
         _state.UnreadMessages = 0;
         _state.LatestMessage = "";
         _view.InvalidateVisual();
+    }
+
+    private void OnMessageCenterMessageActivated(string source)
+    {
+        var kind = ResolveAppKindForSource(source);
+        _messages.RemoveAll(message =>
+            string.Equals((message.Source ?? "").Trim(), (source ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+        _unreadMessages = _messages.Count == 0 ? 0 : 1;
+        _state.MessageCount = _messages.Count;
+        _state.UnreadMessages = _unreadMessages;
+        _state.LatestMessage = _messages.Count > 0 ? _messages[0].Text : "";
+        _state.BottomStatus = "";
+        _bottomStatusUntil = DateTime.MinValue;
+
+        if (kind != NotificationAppKind.Other)
+        {
+            _notificationCounts[kind] = 0;
+            _audioAlertCounts[kind] = 0;
+            _audioLastAlertUtc.Remove(kind);
+        }
+        var target = ResolveAppTargetForSource(source);
+
+        if (!string.IsNullOrEmpty(_removingRecentKey))
+        {
+            _removingRecentKey = null;
+        }
+        RefreshRecentApps();
+        _view.InvalidateVisual();
+
+        try { _messageCenterWindow?.Close(); } catch { }
+        _messageCenterWindow = null;
+        if (target is not null)
+        {
+            OpenRecentApp(target.Key);
+        }
+        else
+        {
+            SetBottomStatus("已清空 " + (string.IsNullOrWhiteSpace(source) ? "该应用" : source) + " 的消息提示");
+        }
+    }
+
+    private static NotificationAppKind ResolveAppKindForSource(string? source)
+    {
+        var normalized = (source ?? "").Trim();
+        if (normalized.Length == 0) return NotificationAppKind.Other;
+        var exact = AppCatalog.GetAllTargets().FirstOrDefault(target =>
+            string.Equals(target.Label, normalized, StringComparison.OrdinalIgnoreCase));
+        return NotificationMonitorService.ClassifyTarget(exact ?? AppCatalog.Get(normalized));
+    }
+
+    private static ModeTarget? ResolveAppTargetForSource(string? source)
+    {
+        var normalized = (source ?? "").Trim();
+        if (normalized.Length == 0) return null;
+        var exact = AppCatalog.GetAllTargets().FirstOrDefault(target =>
+            string.Equals(target.Label, normalized, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null) return exact;
+        var known = AppCatalog.All.FirstOrDefault(target =>
+            string.Equals(target.Label, normalized, StringComparison.OrdinalIgnoreCase)
+            || normalized.Contains(target.Label, StringComparison.OrdinalIgnoreCase)
+            || (NotificationMonitorService.ClassifyTarget(target) == NotificationMonitorService.ClassifyApp(normalized, normalized)
+                && NotificationMonitorService.ClassifyApp(normalized, normalized) != NotificationAppKind.Other));
+        if (known is not null) return known;
+        return AppCatalog.GetAllTargets().FirstOrDefault(target =>
+            string.Equals(target.Key, normalized, StringComparison.OrdinalIgnoreCase));
     }
 
     private void TouchRecentApp(string key)
@@ -1879,6 +1973,7 @@ public sealed class DeskController : IDisposable
                 IsFixed = fixedKeys.Contains(target.Key, StringComparer.OrdinalIgnoreCase),
                 InstanceCount = GetAppDisplayInstanceHandles(target.Key, allInstances).Count,
                 NotificationCount = GetNotificationCount(target),
+                AudioAlertCount = GetAudioAlertCount(target),
                 IsActive = activeIdentity.Length > 0
                     && string.Equals(identity, activeIdentity, StringComparison.OrdinalIgnoreCase),
                 IsClosing = removingIdentity.Length > 0
@@ -1903,11 +1998,11 @@ public sealed class DeskController : IDisposable
         {
             _view.ExitRecentEditMode();
         }
-        var recentSignature = string.Join("|", _state.RecentApps.Select(item => $"{item.Key}#{item.InstanceCount}#{(item.IsClosing ? "closing" : "ready")}#n{item.NotificationCount}"));
+        var recentSignature = string.Join("|", _state.RecentApps.Select(item => $"{item.Key}#{item.InstanceCount}#{(item.IsClosing ? "closing" : "ready")}#n{item.NotificationCount}#a{item.AudioAlertCount}"));
         if (!string.Equals(_lastRecentSignature, recentSignature, StringComparison.Ordinal))
         {
             _lastRecentSignature = recentSignature;
-            AppLog.Write("RecentApps: " + (_state.RecentApps.Count == 0 ? "(none)" : string.Join(", ", _state.RecentApps.Select(item => $"{item.Title}[{item.Key}]x{item.InstanceCount}" + (item.IsClosing ? ":closing" : "") + (item.NotificationCount > 0 ? $":notify{item.NotificationCount}" : "")))));
+            AppLog.Write("RecentApps: " + (_state.RecentApps.Count == 0 ? "(none)" : string.Join(", ", _state.RecentApps.Select(item => $"{item.Title}[{item.Key}]x{item.InstanceCount}" + (item.IsClosing ? ":closing" : "") + (item.AudioAlertCount > 0 ? $":alert{item.AudioAlertCount}" : "") + (item.NotificationCount > 0 ? $":notify{item.NotificationCount}" : "")))));
         }
     }
 
@@ -2674,10 +2769,235 @@ public sealed class DeskController : IDisposable
         return text;
     }
 
+    private void MonitorAudioAlerts()
+    {
+        var now = DateTime.UtcNow;
+        if (now < _nextAudioPollUtc) return;
+        _nextAudioPollUtc = now.AddMilliseconds(100);
+        var processes = new List<System.Diagnostics.Process>();
+        try
+        {
+            processes.AddRange(Process.GetProcessesByName("Weixin"));
+            processes.AddRange(Process.GetProcessesByName("WeChat"));
+            var pids = new List<int>();
+            var signatureParts = new List<string>();
+            foreach (var process in processes)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        pids.Add(process.Id);
+                        signatureParts.Add(process.Id.ToString(CultureInfo.InvariantCulture));
+                    }
+                }
+                catch { }
+            }
+            signatureParts.Sort(StringComparer.Ordinal);
+            var signature = string.Join(",", signatureParts);
+            if (!string.Equals(signature, _lastAudioWatchedSignature, StringComparison.Ordinal))
+            {
+                _lastAudioWatchedSignature = signature;
+                _audioMonitor.SetWatchedPids(pids);
+                AppLog.Write("Audio: watching Weixin pids=" + (signature.Length == 0 ? "(none)" : signature));
+            }
+            if (pids.Count == 0)
+            {
+                _lastAudioPollState = false;
+                return;
+            }
+            var foreground = IsWeChatForeground(pids);
+            if (foreground)
+            {
+                // 微信窗口在前台时用户正在查看对话，不应累计底部提醒次数。
+                _audioMonitor.Poll(discard: true);
+                return;
+            }
+            var alertPid = _audioMonitor.Poll();
+            if (alertPid > 0)
+            {
+                RegisterWeChatAudioAlert();
+            }
+            var pollingFailed = !string.IsNullOrEmpty(_audioMonitor.LastError);
+            if (pollingFailed != _lastAudioPollState)
+            {
+                _lastAudioPollState = pollingFailed;
+                if (pollingFailed)
+                {
+                    AppLog.Write("Audio: poll error=" + _audioMonitor.LastError);
+                }
+            }
+            if (pollingFailed) _lastAudioErrorCount++;
+        }
+        catch (Exception error)
+        {
+            if (++_lastAudioErrorCount <= 5)
+            {
+                AppLog.Write("Audio: monitor error=" + error.Message);
+            }
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                try { process.Dispose(); } catch { }
+            }
+        }
+    }
+
+    private static bool IsWeChatForeground(IEnumerable<int> weChatPids)
+    {
+        var foreground = Native.GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return false;
+        Native.GetWindowThreadProcessId(foreground, out var foregroundPid);
+        if (foregroundPid == 0) return false;
+        foreach (var pid in weChatPids)
+        {
+            if (foregroundPid == (uint)pid) return true;
+        }
+        // Some WeChat builds host the visible window in a child process;
+        // fall back to the window class/title when the PID is not the main process.
+        var className = WindowManager.GetClassName(foreground);
+        if (className is not null && className.Contains("Qt51514QWindowIcon", StringComparison.OrdinalIgnoreCase))
+        {
+            var builder = new System.Text.StringBuilder(128);
+            Native.GetWindowText(foreground, builder, builder.Capacity);
+            var title = builder.ToString().Trim();
+            if (title.Length > 0 && title.Contains("Weixin", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void RegisterWeChatAudioAlert()
+    {
+        var nowUtc = DateTime.UtcNow;
+        if (_audioLastAlertUtc.TryGetValue(NotificationAppKind.WeChat, out var lastUtc)
+            && (nowUtc - lastUtc).TotalMilliseconds < 900)
+        {
+            return;
+        }
+        _audioLastAlertUtc[NotificationAppKind.WeChat] = nowUtc;
+        _audioAlertCounts[NotificationAppKind.WeChat] =
+            _audioAlertCounts.GetValueOrDefault(NotificationAppKind.WeChat) + 1;
+        var count = _audioAlertCounts[NotificationAppKind.WeChat];
+        AppLog.Write("Audio: WeChat sound alert count=" + count.ToString(CultureInfo.InvariantCulture)
+            + " peakMilli=" + _audioMonitor.LastPeakMilli.ToString(CultureInfo.InvariantCulture));
+
+        // The bottom rail and the floating corner toast collapse repeated
+        // sound triggers into one stable entry so a busy chat cannot flood the UI.
+        AddOrMergeWeChatMessage("微信有新消息", merge: true);
+        ShowWeChatCornerToast();
+        RefreshRecentApps();
+        _view.InvalidateVisual();
+    }
+
+    private void AddOrMergeWeChatMessage(string text, bool merge)
+    {
+        if (merge)
+        {
+            var existing = _messages.FirstOrDefault(message =>
+                string.Equals(message.Source, "微信", StringComparison.Ordinal)
+                && string.Equals(message.Text, text, StringComparison.Ordinal));
+            if (existing is not null)
+            {
+                existing.Time = DateTime.Now;
+                _state.LatestMessage = text;
+                _state.BottomStatus = "";
+                _bottomStatusUntil = DateTime.MinValue;
+                _view.InvalidateVisual();
+                return;
+            }
+        }
+        var message = new DeskMessage
+        {
+            Time = DateTime.Now,
+            Source = "微信",
+            Text = text,
+        };
+        _messages.Insert(0, message);
+        if (_messages.Count > 100)
+        {
+            _messages.RemoveAt(_messages.Count - 1);
+        }
+        _unreadMessages = 1;
+        _state.MessageCount = _messages.Count;
+        _state.UnreadMessages = _unreadMessages;
+        _state.LatestMessage = text;
+        _state.BottomStatus = "";
+        _bottomStatusUntil = DateTime.MinValue;
+        _view.InvalidateVisual();
+        AppLog.Write($"Message: {message.Source} | {text}");
+    }
+
+    private void ShowWeChatCornerToast()
+    {
+        var icon = AppCatalog.GetAppIconSource(ResolveWeChatTargetKey());
+        if (_messageToastWindow is not null && _messageToastWindow.IsLoaded && _messageToastWindow.IsVisible)
+        {
+            try
+            {
+                _messageToastWindow.RefreshWeChatAlert(icon);
+                _messageToastWindow.Activate();
+                AppLog.Write("Toast: refreshed WeChat corner alert");
+                return;
+            }
+            catch (Exception error)
+            {
+                AppLog.Write("Toast: refresh failed " + error.Message);
+                try { _messageToastWindow.Close(); } catch { }
+                _messageToastWindow = null;
+            }
+        }
+        var message = new DeskMessage
+        {
+            Time = DateTime.Now,
+            Source = "微信",
+            Text = "您有一条新消息",
+        };
+        var window = new MessageToastWindow(message, icon);
+        _messageToastWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_messageToastWindow, window))
+            {
+                _messageToastWindow = null;
+            }
+        };
+        window.Show();
+        window.ShowActivated = false;
+        window.Topmost = true;
+        window.Visibility = Visibility.Visible;
+        window.UpdateLayout();
+        AppLog.Write("Toast: shown WeChat corner alert visible=" + window.IsVisible + " topmost=" + window.Topmost);
+    }
+
+    private static string ResolveWeChatTargetKey()
+    {
+        var known = AppCatalog.All.FirstOrDefault(target =>
+            NotificationMonitorService.ClassifyTarget(target) == NotificationAppKind.WeChat
+            || (target.ProcessPatterns ?? Array.Empty<string>()).Any(pattern =>
+                pattern.Contains("weixin", StringComparison.OrdinalIgnoreCase)
+                || pattern.Contains("wechat", StringComparison.OrdinalIgnoreCase)));
+        return known?.Key ?? "";
+    }
+
     private int GetNotificationCount(ModeTarget target)
     {
         var kind = NotificationMonitorService.ClassifyTarget(target);
+        if (kind == NotificationAppKind.WeChat)
+        {
+            return _audioAlertCounts.GetValueOrDefault(kind);
+        }
         return _notificationCounts.GetValueOrDefault(kind);
+    }
+
+    private int GetAudioAlertCount(ModeTarget target)
+    {
+        var kind = NotificationMonitorService.ClassifyTarget(target);
+        return _audioAlertCounts.GetValueOrDefault(kind);
     }
 
     private void OnLayoutChanged()
@@ -3664,7 +3984,7 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
-        if (_settingsWindow is not null)
+            if (_settingsWindow is not null)
         {
             _settingsWindow.Activate();
             return;
@@ -3881,6 +4201,7 @@ public sealed class DeskController : IDisposable
         CleanupOrphanManagedWindows();
         MonitorAppMessages();
         MonitorNotifications();
+        MonitorAudioAlerts();
         if (_viewMode == "detail")
         {
             var detailManaged = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
@@ -4042,6 +4363,17 @@ public sealed class DeskController : IDisposable
             else if (command == "clearmessages")
             {
                 ClearMessages();
+            }
+            else if (command == "audioprobe" || command == "audioprobe:")
+            {
+                _lastAudioErrorCount = 0;
+                AppLog.Write("AudioProbe: tick trigger");
+                MonitorAudioAlerts();
+                AppLog.Write("AudioProbe: status pids=" + _lastAudioWatchedSignature
+                    + " lastError=" + _audioMonitor.LastError
+                    + " lastPeakMilli=" + _audioMonitor.LastPeakMilli.ToString(CultureInfo.InvariantCulture)
+                    + " alertCount=" + _audioAlertCounts.GetValueOrDefault(NotificationAppKind.WeChat).ToString(CultureInfo.InvariantCulture)
+                    + " sessions=" + _audioMonitor.LastSessionStatus);
             }
             else if (command == "messages")
             {
@@ -5099,6 +5431,7 @@ public sealed class DeskController : IDisposable
         _exiting = true;
         AppLog.Write("Controller: Exit");
         _timer.Stop();
+        _audioMonitor.Dispose();
         try
         {
             _settingsWindow?.Close();
@@ -5169,6 +5502,7 @@ public sealed class DeskController : IDisposable
         }
         _disposed = true;
         _notificationService.Dispose();
+        _audioMonitor.Dispose();
         if (!_exiting)
         {
             _exiting = true;

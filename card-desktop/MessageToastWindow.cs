@@ -14,8 +14,10 @@ public sealed class MessageToastWindow : Window
     private readonly double _startX;
     private readonly double _targetX;
     private readonly double _centerX;
+    private readonly Border _badge = new();
+    private readonly TextBlock _headline = new();
 
-    public MessageToastWindow(DeskMessage message)
+    public MessageToastWindow(DeskMessage message, ImageSource? appIcon = null)
     {
         Title = "消息提示";
         Width = 390;
@@ -35,7 +37,7 @@ public sealed class MessageToastWindow : Window
         Left = _startX;
         Top = DeskGeometry.TopBarHeight + 10;
         Opacity = 0;
-        Content = BuildContent(message);
+        Content = BuildContent(message, appIcon);
         _timer.Tick += (_, _) => Tick();
         Loaded += (_, _) =>
         {
@@ -44,7 +46,31 @@ public sealed class MessageToastWindow : Window
         };
     }
 
-    private UIElement BuildContent(DeskMessage message)
+    public void RefreshWeChatAlert(ImageSource? appIcon)
+    {
+        if (appIcon is not null)
+        {
+            _badge.Child = new Image
+            {
+                Source = appIcon,
+                Width = 28,
+                Height = 28,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+        _headline.Text = "您有一条新消息";
+        _watch.Restart();
+        Opacity = 1;
+        Left = _targetX;
+        Top = DeskGeometry.TopBarHeight + 10;
+        Topmost = true;
+        Visibility = Visibility.Visible;
+        UpdateLayout();
+    }
+
+    private UIElement BuildContent(DeskMessage message, ImageSource? appIcon)
     {
         var border = new Border
         {
@@ -58,16 +84,15 @@ public sealed class MessageToastWindow : Window
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var badge = new Border
-        {
-            Width = 36,
-            Height = 36,
-            CornerRadius = new CornerRadius(11),
-            Background = new SolidColorBrush(Color.FromArgb(42, 255, 138, 61)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 138, 61)),
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
+        _badge.Width = 36;
+        _badge.Height = 36;
+        _badge.CornerRadius = new CornerRadius(11);
+        _badge.Background = new SolidColorBrush(Color.FromArgb(42, 255, 138, 61));
+        _badge.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 138, 61));
+        _badge.BorderThickness = new Thickness(1);
+        _badge.VerticalAlignment = VerticalAlignment.Center;
+        _badge.Child = appIcon is null
+            ? new TextBlock
             {
                 Text = "!",
                 Foreground = new SolidColorBrush(Color.FromRgb(255, 138, 61)),
@@ -75,9 +100,17 @@ public sealed class MessageToastWindow : Window
                 FontSize = 18,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-            },
-        };
-        grid.Children.Add(badge);
+            }
+            : new Image
+            {
+                Source = appIcon,
+                Width = 28,
+                Height = 28,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        grid.Children.Add(_badge);
         var copy = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         var head = new StackPanel { Orientation = Orientation.Horizontal };
         head.Children.Add(new TextBlock
@@ -87,23 +120,38 @@ public sealed class MessageToastWindow : Window
             FontWeight = FontWeights.SemiBold,
             Foreground = new SolidColorBrush(Color.FromRgb(255, 138, 61)),
         });
-        head.Children.Add(new TextBlock
-        {
-            Text = "  " + message.Time.ToString("HH:mm"),
-            FontSize = 10.5,
-            Foreground = new SolidColorBrush(Color.FromRgb(147, 168, 186)),
-        });
         copy.Children.Add(head);
-        copy.Children.Add(new TextBlock
+        var isOneLineAlert = message.Source == "微信" && message.Text == "您有一条新消息";
+        if (!isOneLineAlert)
         {
-            Text = message.Text,
-            FontSize = 13.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250)),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(0, 3, 0, 0),
-        });
+            head.Children.Add(new TextBlock
+            {
+                Text = "  " + message.Time.ToString("HH:mm"),
+                FontSize = 10.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(147, 168, 186)),
+            });
+            copy.Children.Add(new TextBlock
+            {
+                Text = message.Text,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250)),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                Margin = new Thickness(0, 3, 0, 0),
+            });
+        }
+        else
+        {
+            _headline.Text = message.Text;
+            _headline.FontSize = 13.5;
+            _headline.FontWeight = FontWeights.SemiBold;
+            _headline.Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250));
+            _headline.TextTrimming = TextTrimming.CharacterEllipsis;
+            _headline.TextWrapping = TextWrapping.NoWrap;
+            _headline.Margin = new Thickness(0, 1, 0, 0);
+            head.Children.Add(_headline);
+        }
         Grid.SetColumn(copy, 1);
         grid.Children.Add(copy);
         border.Child = grid;

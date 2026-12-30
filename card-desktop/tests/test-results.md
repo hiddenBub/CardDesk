@@ -744,3 +744,11 @@
 - 界面：`DeskView.GetPageTabButtons` 底部绘画屏幕一..；HitKey `page:N`，MouseDown `PageSelectedRequested→GoToPage`。顶部1/2指示保留。
 - 修复：AppCatalog ExplorerTarget改为`%WINDIR%\explorer.exe`；老冒烟脚本按规则1预期更新。测试工程`tests/CardDeskRuleTests`排除在主工程Compile/资源外。
 - 实机最终状态：cards=[dsh], [WeChat,有道]=>有道, [clash], custom/three/page0，微信隐藏由CardDesk管理可恢复；CardDesk pid20956、EdgeGlide pid25068；安装DLL2026-12-27 03:20:47与dist hash一致，junction恢复。清理了我们启动的测试Code/Notepad/PowerShell/charmap/Explorer旧窗口及旧有道实例后重启干净有道。
+
+## R50：微信声音提醒 + 数字角标
+
+- 新增 AudioActivityMonitor（NAudio Core Audio）：每 100ms 轮询默认播放设备的进程音频会话，监听 Weixin.exe/WeChat.exe 的 AudioSessionState；仅在进程音频会话从 Inactive 变 Active 时算一次声音提醒（900ms 去抖），不读取、不录制、不改系统音量。
+- 微信提示音触发时：工作台微信图标显示红色实心圆 + 淡灰外框/淡灰数字（AudioAlertCount）；右下角消息栏合并为一条“微信有新消息”；右上角 Toast 使用微信应用图标 + “您有一条新消息”，重复提醒刷新同一 Toast 而不堆叠。
+- 微信窗口为当前前台窗口时不累计提醒次数（IsWeChatForeground）。
+- 消息中心消息可点击：点击后清空该应用消息提示，关闭消息中心，并切换到对应应用。
+- 实测：真实微信提示音 50ms 轮询日志从 0 累计到 7 次，右下角始终一条消息，工作台数字角标累计；微信前台期间不增加计数。
