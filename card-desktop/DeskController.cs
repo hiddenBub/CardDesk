@@ -1109,6 +1109,7 @@ public sealed class DeskController : IDisposable
         var card = _settings.Cards[homeSlot];
         if (!card.HasBoundApp(appKey)) return;
         var normalized = card.BoundApps!.First(item => string.Equals(item, appKey, StringComparison.OrdinalIgnoreCase));
+        ClearNotificationStateForApp(normalized);
         var topChanged = !string.Equals(card.AppKey, normalized, StringComparison.OrdinalIgnoreCase);
         if (topChanged)
         {
@@ -1283,6 +1284,28 @@ public sealed class DeskController : IDisposable
         _state.UnreadMessages = 0;
         _state.LatestMessage = "";
         _view.InvalidateVisual();
+    }
+
+    private void ClearNotificationStateForApp(string? appKey)
+    {
+        var target = AppCatalog.Get(appKey);
+        var kind = NotificationMonitorService.ClassifyTarget(target);
+        if (kind != NotificationAppKind.Other)
+        {
+            _notificationCounts[kind] = 0;
+            _audioAlertCounts[kind] = 0;
+            _audioLastAlertUtc.Remove(kind);
+        }
+        if (target is null) return;
+        var labels = new[] { target.Label, NotificationMonitorService.Label(kind) }
+            .Where(label => !string.IsNullOrWhiteSpace(label))
+            .ToArray();
+        _messages.RemoveAll(message => labels.Any(label =>
+            string.Equals((message.Source ?? "").Trim(), label.Trim(), StringComparison.OrdinalIgnoreCase)));
+        _unreadMessages = _messages.Count == 0 ? 0 : 1;
+        _state.MessageCount = _messages.Count;
+        _state.UnreadMessages = _unreadMessages;
+        _state.LatestMessage = _messages.Count > 0 ? _messages[0].Text : "";
     }
 
     private void OnMessageCenterMessageActivated(string source)
@@ -3064,6 +3087,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         _selectedCardIndex = Math.Clamp(index, 0, _settings.Cards.Count - 1);
+        ClearNotificationStateForApp(_settings.Cards[_selectedCardIndex].AppKey);
         _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
         _selectionOverrideForeground = Native.GetForegroundWindow();
         AppLog.Write($"SelectCard: index={_selectedCardIndex} mode={_viewMode} layout={_settings.Layout}");
