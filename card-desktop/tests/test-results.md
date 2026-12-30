@@ -757,3 +757,9 @@
 - 内嵌手势服务启动；EdgeGlide 进程数 0；Precision Touchpad detected and Raw Input registered（日志）。
 - HUD 左右两条透明竖条连续显示验证：亮度 72% 左侧太阳图标+橙色竖条；音量 72% 右侧喇叭图标+绿色竖条；切换后仍显示。
 - 构建 0 警告 0 错误；CardDeskRuleTests 45 passed, 0 failed。
+
+## 2026-12-30 内存驻留优化
+- 空闲路径 GC/LOH compaction 与 SetProcessWorkingSetSize 移到每秒 OnTick 的 TrimMemoryIfIdle，避免仅在微信提示时触发；CardDesk 空闲维持约 5 秒周期。
+- 渲染热路径消除高频 SolidColorBrush/Pen 临时分配，改为冻结静态缓存。
+- Release 构建 0 警告 0 错误，CardDeskRuleTests 45 passed, 0 failed；最终部署哈希 E8EBB55D8EB504F43D50D34A4ACE203017BA1442DEC98F40A164EE3679747025。
+- 20 秒空闲采样：Working Set 约 14–106MB（周期波动），Private Bytes 约 113–180MB；测试时 PID 30652 当前 WS 65.6MB、Private 148.4MB，进程响应正常，EdgeGlide 进程数 0。

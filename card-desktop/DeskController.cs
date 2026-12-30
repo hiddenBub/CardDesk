@@ -213,7 +213,7 @@ public sealed class DeskController : IDisposable
             UpdateSelectedCardFromForeground();
         };
         _windowGuardTimer.Start();
-        _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(8);
+        _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(10);
         _ = ApplyConfigurationAsync("正在载入卡片…", "车机桌面已就绪");
     }
 
@@ -2925,18 +2925,6 @@ public sealed class DeskController : IDisposable
         ShowWeChatCornerToast();
         RefreshRecentApps();
         _view.InvalidateVisual();
-        if (DateTime.UtcNow >= _nextMemoryTrimUtc && !_exiting && _settingsWindow is null && _appPicker is null && _appCatalogWindow is null && _messageCenterWindow is null)
-        {
-            _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(30);
-            try
-            {
-                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
-                GC.WaitForPendingFinalizers();
-                GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
-            }
-            catch { }
-        }
     }
 
     private void AddOrMergeWeChatMessage(string text, bool merge)
@@ -4276,6 +4264,32 @@ public sealed class DeskController : IDisposable
         }
         RefreshRecentApps();
         _view.InvalidateVisual();
+        TrimMemoryIfIdle();
+    }
+
+    private void TrimMemoryIfIdle()
+    {
+        if (DateTime.UtcNow < _nextMemoryTrimUtc
+            || _exiting
+            || _settingsWindow is not null
+            || _appPicker is not null
+            || _appCatalogWindow is not null
+            || _messageCenterWindow is not null)
+        {
+            return;
+        }
+        _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(5);
+        try
+        {
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
+            Native.SetProcessWorkingSetSize(Process.GetCurrentProcess().Handle, new IntPtr(-1), new IntPtr(-1));
+        }
+        catch
+        {
+        }
     }
 
     private void TickCycleMode()

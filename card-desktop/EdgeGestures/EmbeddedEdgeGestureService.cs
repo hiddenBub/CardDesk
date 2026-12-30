@@ -53,6 +53,10 @@ public sealed class EmbeddedEdgeGestureService : IDisposable
             _gestureEngine.GestureStateChanged += (state, _) =>
             {
                 LastState = state.ToString();
+                if (state is GestureState.ActiveBrightness or GestureState.ActiveVolume)
+                {
+                    _logger?.Info(nameof(EmbeddedEdgeGestureService), "GestureState=" + state);
+                }
             };
             _mouseHookGuard.AttachEngine(_gestureEngine);
             _mouseHookGuard.Install();
@@ -79,6 +83,7 @@ public sealed class EmbeddedEdgeGestureService : IDisposable
             _touchpadListener = new RawTouchpadListener(_windowHost, _logger);
             _touchpadListener.TouchFrameReceived += frame =>
             {
+                _touchFrameCount++;
                 _mouseHookGuard?.NotifyHidActivity(frame.TimestampTicks);
                 _gestureEngine?.ProcessFrame(frame);
             };
@@ -90,7 +95,7 @@ public sealed class EmbeddedEdgeGestureService : IDisposable
             };
             _touchpadListener.Initialize();
             _started = true;
-            AppLog.Write("EmbeddedGestures: started precision touchpad edge gestures");
+            AppLog.Write("EmbeddedGestures: started precision touchpad edge gestures touchFrames=" + _touchFrameCount);
         }
         catch (Exception error)
         {
@@ -154,4 +159,5 @@ public sealed class EmbeddedEdgeGestureService : IDisposable
     }
 
     public void Dispose() => Stop();
+    private long _touchFrameCount;
 }

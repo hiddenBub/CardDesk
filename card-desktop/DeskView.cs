@@ -159,6 +159,11 @@ public sealed class DeskView : FrameworkElement
     private static readonly Pen WhitePen = MakePen(White, 2.2);
     private static readonly Pen DarkPen = MakePen(DarkInk, 2.2);
     private static readonly Pen SecondaryPen = MakePen(TextSecondary, 1.8);
+    private static readonly SolidColorBrush WorkTintBrush = MakeSolidBrush(Color.FromArgb(34, 0, 0, 0));
+    private static readonly Pen WorkTintBorderPen = MakePen(MakeSolidBrush(Color.FromArgb(80, 0, 0, 0)), 1);
+    private static readonly SolidColorBrush IconTileBrush = MakeSolidBrush(Color.FromArgb(28, 0, 0, 0));
+    private static readonly Pen IconTilePen = MakePen(MakeSolidBrush(Color.FromArgb(70, 0, 0, 0)), 1);
+    private static readonly SolidColorBrush WallpaperScrimBrush = MakeSolidBrush(Color.FromArgb(92, 6, 11, 17));
 
     private static readonly LinearGradientBrush RootBrush = MakeLinear(
         new Point(0, 0), new Point(0.35, 1),
@@ -386,7 +391,7 @@ public sealed class DeskView : FrameworkElement
         if (_wallpaperBrush is not null)
         {
             dc.DrawRectangle(_wallpaperBrush, null, new Rect(0, 0, width, height));
-            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(92, 6, 11, 17)), null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(WallpaperScrimBrush, null, new Rect(0, 0, width, height));
         }
         else
         {
@@ -762,7 +767,7 @@ public sealed class DeskView : FrameworkElement
     private void DrawCardHeader(DrawingContext dc, Rect card, DeskSlot slot, int index, Brush accentBrush)
     {
         var tile = new Rect(card.Left + 12, card.Top + 8, 26, 26);
-        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(34, slot.Accent.R, slot.Accent.G, slot.Accent.B)), new Pen(new SolidColorBrush(Color.FromArgb(80, slot.Accent.R, slot.Accent.G, slot.Accent.B)), 1), tile, 8, 8);
+        dc.DrawRoundedRectangle(WorkTintBrush, WorkTintBorderPen, tile, 8, 8);
         if (slot.AppIcon is not null)
         {
             dc.DrawImage(slot.AppIcon, new Rect(tile.Left + 4, tile.Top + 4, 18, 18));
@@ -854,7 +859,7 @@ public sealed class DeskView : FrameworkElement
         var centerX = body.Left + body.Width / 2;
         var centerY = body.Top + body.Height / 2;
         var iconTile = new Rect(centerX - 34, centerY - 76, 68, 68);
-        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(28, slot.Accent.R, slot.Accent.G, slot.Accent.B)), new Pen(new SolidColorBrush(Color.FromArgb(70, slot.Accent.R, slot.Accent.G, slot.Accent.B)), 1), iconTile, 22, 22);
+        dc.DrawRoundedRectangle(IconTileBrush, IconTilePen, iconTile, 22, 22);
         DrawIcon(dc, slot.Icon, iconTile.Left + 20, iconTile.Top + 20, 28, accentBrush);
         var title = slot.HasWindow ? "已最小化" : slot.Title;
         var subtitle = slot.HasWindow ? "点击卡片恢复窗口" : (string.IsNullOrWhiteSpace(slot.Subtitle) ? "等待窗口" : slot.Subtitle);
@@ -1820,6 +1825,13 @@ public sealed class DeskView : FrameworkElement
         var pen = new Pen(brush, thickness);
         pen.Freeze();
         return pen;
+    }
+
+    private static SolidColorBrush MakeSolidBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 
     private static LinearGradientBrush MakeLinear(Point start, Point end, Color from, Color to)
