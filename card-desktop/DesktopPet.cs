@@ -43,24 +43,32 @@ public sealed class DesktopPetService : IDisposable
         LoadAssets();
     }
 
-    public void LoadAssets()
+    /// <summary>Reloads sprites and peek art from the configured providers.</summary>
+    public void Reload(string? customAssetsDirectory, string? customPeekDirectory)
     {
         if (_disposed) return;
-        var roots = new List<string>();
-        var dshHome = Environment.GetEnvironmentVariable("DSH_HOME");
-        if (string.IsNullOrWhiteSpace(dshHome))
+        _peekImages.Clear();
+        LoadAssets(customAssetsDirectory);
+        LoadPeeks(customPeekDirectory);
+    }
+
+    public void LoadAssets(string? customDirectory = null)
+    {
+        if (_disposed) return;
+        var configured = (customDirectory ?? "").Trim();
+        if (configured.Length > 0 && !PetProviders.IsUsableAssetRoot(configured))
         {
-            dshHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh");
+            AppLog.Warn("DesktopPet: 自定义素材目录不可用，回退默认: " + configured);
         }
-        roots.Add(Path.Combine(dshHome, "profiles", "desktop", "node_modules", "whale-girl", "lib", "assets", "characters", "whale-girl"));
-        roots.Add(Path.Combine(AppContext.BaseDirectory, "pet-assets"));
-        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        var roots = PetProviders.BuildAssetRoots(
+            configured,
+            DefaultDshAssetRoot(),
+            Path.Combine(AppContext.BaseDirectory, "pet-assets"));
+        foreach (var root in roots)
         {
-            if (!Directory.Exists(root)) continue;
-            var manifest = Path.Combine(root, "idle.png");
-            if (!File.Exists(manifest)) continue;
-            _states.Clear();
-            foreach (var file in Directory.EnumerateFiles(root, "*.png"))
+            if (!PetProviders.IsUsableAssetRoot(root.Directory)) continue;
+            var loaded = new Dictionary<string, StateSheet>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in Directory.EnumerateFiles(root.Directory, "*.png"))
             {
                 var name = Path.GetFileNameWithoutExtension(file);
                 try
@@ -72,23 +80,38 @@ public sealed class DesktopPetService : IDisposable
                     bitmap.EndInit();
                     bitmap.Freeze();
                     var frames = Math.Max(1, bitmap.PixelWidth / 256);
-                    _states[name.ToLowerInvariant()] = new StateSheet(bitmap, frames);
+                    loaded[name.ToLowerInvariant()] = new StateSheet(bitmap, frames);
                 }
                 catch { }
             }
-            if (_states.ContainsKey("idle"))
+            if (loaded.ContainsKey("idle"))
             {
-                _sourceDirectory = root;
+                _states.Clear();
+                foreach (var pair in loaded)
+                {
+                    _states[pair.Key] = pair.Value;
+                }
+                _sourceDirectory = root.Directory;
                 IsAvailable = true;
-                SourceLabel = "本机 whale-girl";
+                SourceLabel = root.Label;
                 Icon = _states["idle"].Bitmap;
                 return;
             }
         }
         _states.Clear();
         IsAvailable = false;
-        SourceLabel = "内置回退";
+        SourceLabel = PetProviders.FallbackLabel;
         Icon = null;
+    }
+
+    private static string DefaultDshAssetRoot()
+    {
+        var dshHome = Environment.GetEnvironmentVariable("DSH_HOME");
+        if (string.IsNullOrWhiteSpace(dshHome))
+        {
+            dshHome = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dsh");
+        }
+        return Path.Combine(dshHome, "profiles", "desktop", "node_modules", "whale-girl", "lib", "assets", "characters", "whale-girl");
     }
 
     public void Update(DateTime nowUtc, string dshStatus, bool petCardSelected, bool petCardVisible, int visibleHighlightSlot)
@@ -138,24 +161,49 @@ public sealed class DesktopPetService : IDisposable
         return true;
     }
 
-    public void LoadCustomPeeks(string directory)
+    private void LoadPeeks(string? customDirectory)
     {
-        if (_disposed || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory) || _peekImages.Count > 0) return;
-        foreach (var side in new[] { "left", "right", "top", "bottom" })
+        if (_disposed) return;
+        var configured = (customDirectory ?? "").Trim();
+        var bundledClean = Path.Combine(AppContext.BaseDirectory, "pet-assets", "clean");
+        var userDownloads = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "desktoppet");
+        List<string> roots;
+        if (configured.Length > 0)
         {
-            var path = Path.Combine(directory, side + ".png");
-            if (!File.Exists(path)) continue;
-            try
+            if (PetProviders.IsUsablePeekRoot(configured))
             {
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.UriSource = new Uri(path, UriKind.Absolute);
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.EndInit();
-                image.Freeze();
-                _peekImages[side] = image;
+                roots = PetProviders.BuildPeekRoots(configured, bundledClean, userDownloads);
             }
-            catch { }
+            else
+            {
+                AppLog.Warn("DesktopPet: 自定义偷看图目录不可用，回退默认: " + configured);
+                roots = PetProviders.BuildPeekRoots(null, bundledClean, userDownloads);
+            }
+        }
+        else
+        {
+            roots = PetProviders.BuildPeekRoots(null, bundledClean, userDownloads);
+        }
+        foreach (var root in roots)
+        {
+            foreach (var side in PetProviders.PeekSides)
+            {
+                if (_peekImages.ContainsKey(side)) continue;
+                var path = Path.Combine(root, side + ".png");
+                if (!File.Exists(path)) continue;
+                try
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.UriSource = new Uri(path, UriKind.Absolute);
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.EndInit();
+                    image.Freeze();
+                    _peekImages[side] = image;
+                }
+                catch { }
+            }
         }
         if (_peekImages.Count > 0) SourceLabel += " + 自定义偷看图";
     }

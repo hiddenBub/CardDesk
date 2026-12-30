@@ -797,3 +797,10 @@
 - 构建 0 警告 0 错误；规则测试 69/69 通过（新增 MSG-01..06，OPS-01 扩展）。
 - 实机：消息保存、静音行为（未读 2→3 仅 QQ）、UI 静音按钮点击、重启后加载 4 条历史、HC-01..12 ALL PASS。
 - 部署哈希 2A5701AB6BF57F108231210183C9C9BF61936635E98BF06F25169008363A7102。
+
+## 2026-12-30 R57：里程碑 4 第二批（桌宠 provider 化）
+- 新增 DeskSettings.PetAssetDirectory / PetPeekDirectory 与 PetProviders 解析（自定义优先、内置回退）；DesktopPetService.Reload 可即时重载状态图与偷看图。
+- 设置窗口新增“桌面宠物”区域（两个目录输入框、选择/清除按钮）；命令 petassets: / petpeeks:；自检附带自定义目录。
+- 构建 0 警告 0 错误；规则测试 74/74 通过（新增 PETPROV-01..05）。
+- 实机：自定义素材/偷看图目录加载成功（source=自定义素材 + 自定义偷看图），无效目录 WARN 回退，清空恢复自动；品红色偷看图截图确认实际渲染；HC-01..12 ALL PASS。
+- 部署哈希 414E339FC96E862EEBFEA5A93DE2EE04AAF6E9CAD10A05F1AAA8C4610A15563F。

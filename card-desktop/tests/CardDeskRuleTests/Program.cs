@@ -349,6 +349,45 @@ Check("MSG-06 settings normalize and deep-copy muted sources",
     muteSettings.MutedMessageSources.SequenceEqual(new[] { "微信", "qq*" })
     && muteSettings.MutedMessageSources.Count == 2);
 
+// Milestone 4: desktop-pet asset providers (custom directory first, fallback chain).
+var providerTempRoot = Path.Combine(AppContext.BaseDirectory, "petprov-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(providerTempRoot);
+var goodAssets = Path.Combine(providerTempRoot, "good-assets");
+Directory.CreateDirectory(goodAssets);
+File.WriteAllText(Path.Combine(goodAssets, "idle.png"), "dummy");
+var emptyDir = Path.Combine(providerTempRoot, "empty");
+Directory.CreateDirectory(emptyDir);
+var goodPeeks = Path.Combine(providerTempRoot, "good-peeks");
+Directory.CreateDirectory(goodPeeks);
+File.WriteAllText(Path.Combine(goodPeeks, "left.png"), "dummy");
+var assetRoots = PetProviders.BuildAssetRoots("  " + goodAssets + "  ", @"C:\dsh-root", @"C:\bundled-root");
+Check("PETPROV-01 asset roots put custom directory first and keep fallback chain",
+    assetRoots.Count == 3 && assetRoots[0].Directory == goodAssets && assetRoots[0].Label == PetProviders.CustomLabel
+    && assetRoots[1].Directory == @"C:\dsh-root" && assetRoots[1].Label == PetProviders.DshLabel
+    && assetRoots[2].Label == PetProviders.BundledLabel);
+Check("PETPROV-02 asset root requires a directory with idle.png",
+    PetProviders.IsUsableAssetRoot(goodAssets) && !PetProviders.IsUsableAssetRoot(emptyDir)
+    && !PetProviders.IsUsableAssetRoot(Path.Combine(providerTempRoot, "missing")));
+var peekRoots = PetProviders.BuildPeekRoots(goodPeeks, @"C:\bundled-clean", @"C:\downloads-pet");
+Check("PETPROV-03 configured peek directory replaces the default chain",
+    peekRoots.Count == 1 && peekRoots[0] == goodPeeks
+    && PetProviders.BuildPeekRoots(" ", @"C:\bundled-clean", @"C:\downloads-pet")
+        .SequenceEqual(new[] { @"C:\bundled-clean", @"C:\downloads-pet" }));
+Check("PETPROV-04 peek root requires at least one side image",
+    PetProviders.IsUsablePeekRoot(goodPeeks) && !PetProviders.IsUsablePeekRoot(emptyDir));
+var petProviderSettings = new DeskSettings
+{
+    PetAssetDirectory = "  " + goodAssets + " ",
+    PetPeekDirectory = "  " + goodPeeks + " ",
+};
+petProviderSettings.Normalize();
+var petProviderClone = petProviderSettings.Clone();
+petProviderClone.PetAssetDirectory = "changed";
+Check("PETPROV-05 settings trim and deep-copy pet provider directories",
+    petProviderSettings.PetAssetDirectory == goodAssets && petProviderSettings.PetPeekDirectory == goodPeeks
+    && petProviderClone.PetAssetDirectory == "changed");
+try { Directory.Delete(providerTempRoot, recursive: true); } catch { }
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

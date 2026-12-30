@@ -42,6 +42,8 @@ public sealed class SettingsWindow : Window
     private Button _wifiConnectButton = null!;
     private TextBox _excludedProcessesBox = null!;
     private TextBox _mutedSourcesBox = null!;
+    private TextBox _petAssetDirectoryBox = null!;
+    private TextBox _petPeekDirectoryBox = null!;
     private bool _syncingVolume;
     private bool _suppressDeactivatedClose;
     private bool _closing;
@@ -56,6 +58,8 @@ public sealed class SettingsWindow : Window
         _cycleIntervalBox = new TextBox();
         _excludedProcessesBox = new TextBox();
         _mutedSourcesBox = new TextBox();
+        _petAssetDirectoryBox = new TextBox();
+        _petPeekDirectoryBox = new TextBox();
         _draft = current.Clone();
         _draft.Normalize();
 
@@ -337,6 +341,18 @@ public sealed class SettingsWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
         });
 
+        body.Children.Add(SectionTitle("桌面宠物"));
+        body.Children.Add(BuildDirectoryField(
+            "桌宠素材目录",
+            "包含 idle.png 及其他状态图（如 walk.png、think.png、sleep.png）的文件夹。留空时优先使用本机 whale-girl 素材，其次内置素材；目录无效会自动回退并在日志记录警告。",
+            _petAssetDirectoryBox,
+            ChoosePetAssetDirectory));
+        body.Children.Add(BuildDirectoryField(
+            "偷看图片目录",
+            "包含 left.png / right.png / top.png / bottom.png 的文件夹。留空时使用内置透明图与 Downloads\\desktoppet；目录无效会自动回退。",
+            _petPeekDirectoryBox,
+            ChoosePetPeekDirectory));
+
         body.Children.Add(SectionTitle("桌面壁纸"));
         _wallpaperLabel = new TextBlock
         {
@@ -546,6 +562,8 @@ public sealed class SettingsWindow : Window
         _runAsAdministratorCheck.IsChecked = _draft.RunAsAdministrator;
         _excludedProcessesBox.Text = string.Join(", ", _draft.ExcludedProcesses ?? new List<string>());
         _mutedSourcesBox.Text = string.Join(", ", _draft.MutedMessageSources ?? new List<string>());
+        _petAssetDirectoryBox.Text = _draft.PetAssetDirectory ?? "";
+        _petPeekDirectoryBox.Text = _draft.PetPeekDirectory ?? "";
     }
 
     private void RestoreDefaults()
@@ -560,6 +578,8 @@ public sealed class SettingsWindow : Window
         _draft.RunAsAdministrator = false;
         _draft.ExcludedProcesses = new List<string>();
         _draft.MutedMessageSources = new List<string>();
+        _draft.PetAssetDirectory = "";
+        _draft.PetPeekDirectory = "";
         _draft.CurrentPage = 0;
         SyncControls();
         UpdateWallpaperLabel();
@@ -581,6 +601,79 @@ public sealed class SettingsWindow : Window
             {
                 _draft.WallpaperPath = dialog.FileName;
                 UpdateWallpaperLabel();
+            }
+        }
+        finally
+        {
+            _suppressDeactivatedClose = false;
+        }
+    }
+
+    private UIElement BuildDirectoryField(string title, string hint, TextBox box, Action choose)
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = TextPrimary,
+            Margin = new Thickness(0, 0, 0, 4),
+        });
+        box.Background = SurfaceAltBrush;
+        box.Foreground = TextPrimary;
+        box.BorderBrush = StrokeBrush;
+        box.BorderThickness = new Thickness(1);
+        box.Padding = new Thickness(9, 6, 9, 6);
+        box.FontSize = 11.5;
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(box);
+        var browse = BuildButton("选择…", choose, false);
+        browse.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(browse, 1);
+        row.Children.Add(browse);
+        var clear = BuildButton("清除", () => box.Text = "", false);
+        clear.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(clear, 2);
+        row.Children.Add(clear);
+        panel.Children.Add(row);
+        panel.Children.Add(new TextBlock
+        {
+            Text = hint,
+            FontSize = 10.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0),
+        });
+        return panel;
+    }
+
+    private void ChoosePetAssetDirectory()
+    {
+        ChoosePetDirectory("选择桌宠素材目录", _petAssetDirectoryBox);
+    }
+
+    private void ChoosePetPeekDirectory()
+    {
+        ChoosePetDirectory("选择偷看图片目录", _petPeekDirectoryBox);
+    }
+
+    private void ChoosePetDirectory(string title, TextBox target)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = title,
+            Multiselect = false,
+        };
+        _suppressDeactivatedClose = true;
+        try
+        {
+            if (dialog.ShowDialog(this) == true)
+            {
+                target.Text = dialog.FolderName;
             }
         }
         finally
@@ -726,6 +819,8 @@ public sealed class SettingsWindow : Window
             .ToList();
         _draft.MutedMessageSources = MessageStore.NormalizeSources((_mutedSourcesBox.Text ?? "")
             .Split(new[] { ',', '，', ';', '；', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+        _draft.PetAssetDirectory = (_petAssetDirectoryBox.Text ?? "").Trim();
+        _draft.PetPeekDirectory = (_petPeekDirectoryBox.Text ?? "").Trim();
         if (int.TryParse(_cycleIntervalBox.Text, out var cycleMinutes))
         {
             _draft.CycleIntervalMinutes = Math.Clamp(cycleMinutes, 1, 240);

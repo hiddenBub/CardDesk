@@ -39,3 +39,36 @@
 ## 说明与限制
 - 微信声音提醒的静音分支复用同一 `AddMessage`/静音匹配逻辑；本机测试时微信未运行且没有新的声音事件，该分支未做现场触发验证。
 - 消息历史只保存在本机，不含窗口内容采集与远端上传。
+
+## 第二批：桌宠 provider 化（自定义素材与偷看图目录）
+
+### 数据与解析
+- `DeskSettings.PetAssetDirectory`（状态图素材目录）与 `DeskSettings.PetPeekDirectory`（偷看图目录）：可空字符串，Normalize 去除两端空白，Clone 深拷贝，随 settings.json 原子保存/备份。
+- 新增 `PetProviders`：
+  - `BuildAssetRoots`：配置目录优先，其后依次为本机 whale-girl 素材、内置 pet-assets；路径规范化去重。
+  - `BuildPeekRoots`：配置了目录时只使用该目录；未配置时使用内置 clean 与用户 Downloads\desktoppet。
+  - `IsUsableAssetRoot` 要求目录存在且含 idle.png；`IsUsablePeekRoot` 要求目录存在且至少有一张 left/right/top/bottom.png。
+
+### 桌宠服务
+- `DesktopPetService.Reload(customAssets, customPeeks)` 先清空偷看图缓存再重新加载状态图与偷看图；移除了原先只在首次加载生效的 `LoadCustomPeeks` 累积路径，素材切换可以即时生效。
+- 状态图先加载到临时字典，确认包含 idle 后再整体替换，避免读取失败留下半套素材；自定义素材目录无效时写 WARN 并回退到默认链。
+- `SourceLabel` 反映实际来源：`自定义素材` / `本机 whale-girl` / `内置素材` / `内置回退`，加载到偷看图时追加 ` + 自定义偷看图`。
+- `DeskController.InitializeDesktopPet` 按设置中的两个目录加载；设置窗口保存后调用 `ApplyPetProviderSettings` 立即重载并刷新偷看浮窗/卡片视觉。
+- 新增命令 `petassets:<目录>` 与 `petpeeks:<目录>`（空值恢复自动），与设置保存共用同一重载逻辑，便于自动化与排障；日志输出 `PetProvider: assets=... peeks=... source=... available=...`。
+- 自检报告“桌宠”行在配置了自定义目录时附带 `素材目录=...`、`偷看图目录=...`。
+
+### 设置窗口
+- 新增“桌面宠物”区域：桌宠素材目录、偷看图片目录两个输入框，各带“选择…”（WPF OpenFolderDialog）与“清除”按钮及说明；“恢复默认”会清空两个目录；保存后立即生效。
+
+### 验证
+- 构建 0 警告 0 错误；规则测试 74/74 通过（新增 PETPROV-01..05：目录优先级、可用性判定、偷看图目录替换默认链、设置规范化与深拷贝）。
+- 实机启动日志：`DesktopPet: initialized source=本机 whale-girl + 自定义偷看图 available=True assets=(auto) peeks=(auto)`。
+- 实机将临时复制的 15 张 whale-girl 状态图与 4 张 clean 偷看图分别通过 `petassets:` / `petpeeks:` 指定：日志 `PetProvider: ... source=自定义素材 + 自定义偷看图 available=True`，自检显示两个自定义目录，settings.json 记录两目录路径，随后清除均恢复为空。
+- 无效目录测试（不存在的 `C:\carddesk-nonexistent-dir`）：分别输出 WARN `自定义素材目录不可用，回退默认` / `自定义偷看图目录不可用，回退默认`，宠物仍 `available=True`；清空命令后 `source` 回到 `本机 whale-girl + 自定义偷看图`。
+- 可视化验证：把临时偷看图整体叠加半透明品红色后设为 `petpeeks`，截图显示 C2 卡片左上角的偷看图变为品红色，证明自定义图片确实被渲染；随后清除并删除临时目录。
+- 设置窗口滚动截图确认“桌面宠物”区域的两个目录输入框、“选择…/清除”按钮与说明可见。
+- 完整健康回归 `HC-01..12` 全部 PASS；部署哈希 `414E339FC96E862EEBFEA5A93DE2EE04AAF6E9CAD10A05F1AAA8C4610A15563F`。
+
+### 说明与限制
+- 状态图沿用内置 whale-girl 素材约定（PNG 状态表按宽度/256 计算帧数，至少需要 idle.png），自定义素材需提供同规格文件。
+- 文件夹选择对话框未做自动化点击，但其保存路径与命令入口共用同一 `ApplyPetProviderSettings` 重载逻辑并已实机验证。

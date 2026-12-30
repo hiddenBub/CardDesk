@@ -303,6 +303,10 @@ public sealed class DeskSettings
     public List<string> ExcludedProcesses { get; set; } = new();
     /// <summary>Message-center sources (case-insensitive, optional trailing *) that stay silent.</summary>
     public List<string> MutedMessageSources { get; set; } = new();
+    /// <summary>Optional directory with custom desktop-pet state sheets (idle.png, walk.png, ...). Empty = built-in provider chain.</summary>
+    public string PetAssetDirectory { get; set; } = "";
+    /// <summary>Optional directory with custom peek images (left/right/top/bottom.png). Empty = bundled + user defaults.</summary>
+    public string PetPeekDirectory { get; set; } = "";
 
     public DeskSettings Clone()
     {
@@ -333,6 +337,8 @@ public sealed class DeskSettings
             RunAsAdministrator = RunAsAdministrator,
             ExcludedProcesses = (ExcludedProcesses ?? new()).ToList(),
             MutedMessageSources = (MutedMessageSources ?? new()).ToList(),
+            PetAssetDirectory = PetAssetDirectory ?? "",
+            PetPeekDirectory = PetPeekDirectory ?? "",
         };
     }
 
@@ -379,6 +385,8 @@ public sealed class DeskSettings
             .Take(64)
             .ToList();
         MutedMessageSources = MessageStore.NormalizeSources(MutedMessageSources);
+        PetAssetDirectory = (PetAssetDirectory ?? "").Trim();
+        PetPeekDirectory = (PetPeekDirectory ?? "").Trim();
         while (Cards.Count < 3)
         {
             Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0 });

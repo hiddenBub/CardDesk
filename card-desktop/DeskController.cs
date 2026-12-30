@@ -4312,6 +4312,7 @@ public sealed class DeskController : IDisposable
                     UpdateVisibleLayout(applyVisibility: true);
                     BuildSlots();
                     RepositionAll();
+                    ApplyPetProviderSettings();
                     var adminChanged = previousAdmin != _settings.RunAsAdministrator;
                     SetBottomStatus(adminChanged
                         ? (_settings.RunAsAdministrator
@@ -4837,6 +4838,26 @@ public sealed class DeskController : IDisposable
             else if (command.StartsWith("petpoke", StringComparison.Ordinal))
             {
                 OnPetPokeRequested();
+            }
+            else if (command.StartsWith("petassets:", StringComparison.Ordinal))
+            {
+                _settings.PetAssetDirectory = rawCommand.Substring("petassets:".Length).Trim();
+                _settings.Normalize();
+                SettingsStore.Save(_settings);
+                ApplyPetProviderSettings();
+                SetBottomStatus(string.IsNullOrWhiteSpace(_settings.PetAssetDirectory)
+                    ? "桌宠素材目录已恢复自动"
+                    : "已切换桌宠素材目录：" + _desktopPet.SourceLabel, 5000);
+            }
+            else if (command.StartsWith("petpeeks:", StringComparison.Ordinal))
+            {
+                _settings.PetPeekDirectory = rawCommand.Substring("petpeeks:".Length).Trim();
+                _settings.Normalize();
+                SettingsStore.Save(_settings);
+                ApplyPetProviderSettings();
+                SetBottomStatus(string.IsNullOrWhiteSpace(_settings.PetPeekDirectory)
+                    ? "桌宠偷看图目录已恢复自动"
+                    : "已切换桌宠偷看图目录：" + _desktopPet.SourceLabel, 5000);
             }
             else if (command == "tray")
             {
@@ -5428,7 +5449,9 @@ public sealed class DeskController : IDisposable
                 SettingsHash = SettingsStore.SettingsHash(),
                 LogBytes = SelfCheckService.CurrentLogBytes(),
                 LogArchives = SelfCheckService.CountLogArchives(),
-                PetSource = _desktopPet.SourceLabel,
+                PetSource = _desktopPet.SourceLabel
+                    + (string.IsNullOrWhiteSpace(_settings.PetAssetDirectory) ? "" : " 素材目录=" + _settings.PetAssetDirectory)
+                    + (string.IsNullOrWhiteSpace(_settings.PetPeekDirectory) ? "" : " 偷看图目录=" + _settings.PetPeekDirectory),
                 PetState = _desktopPet.ActiveState,
                 SelectedCard = card is null ? "-" : $"C{_selectedCardIndex + 1}[{card.AppKey}]",
                 Display = DescribeDisplay(),
@@ -5491,15 +5514,33 @@ public sealed class DeskController : IDisposable
 
     private void InitializeDesktopPet()
     {
-        _desktopPet.LoadCustomPeeks(Path.Combine(AppContext.BaseDirectory, "pet-assets", "clean"));
-        var userPeekDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "desktoppet");
-        _desktopPet.LoadCustomPeeks(userPeekDir);
+        _desktopPet.Reload(_settings.PetAssetDirectory, _settings.PetPeekDirectory);
         EnsureDesktopPetBinding(persist: false);
         _state.PetEnabled = true;
         _state.PetSourceLabel = _desktopPet.SourceLabel;
         _state.PetState = _desktopPet.ActiveState;
         _state.PetStatusText = _desktopPet.IsSpeaking ? "本地陪伴中" : "本机状态 · 0 token";
-        AppLog.Write("DesktopPet: initialized source=" + _desktopPet.SourceLabel + " available=" + _desktopPet.IsAvailable);
+        AppLog.Write("DesktopPet: initialized source=" + _desktopPet.SourceLabel + " available=" + _desktopPet.IsAvailable
+            + " assets=" + (string.IsNullOrWhiteSpace(_settings.PetAssetDirectory) ? "(auto)" : _settings.PetAssetDirectory)
+            + " peeks=" + (string.IsNullOrWhiteSpace(_settings.PetPeekDirectory) ? "(auto)" : _settings.PetPeekDirectory));
+    }
+
+    /// <summary>Reloads pet sprites and peek art after the provider directories change.</summary>
+    private void ApplyPetProviderSettings()
+    {
+        try
+        {
+            _desktopPet.Reload(_settings.PetAssetDirectory, _settings.PetPeekDirectory);
+            RefreshPetVisual(force: true);
+            _view.InvalidateVisual();
+            AppLog.Write("PetProvider: assets=" + (string.IsNullOrWhiteSpace(_settings.PetAssetDirectory) ? "(auto)" : _settings.PetAssetDirectory)
+                + " peeks=" + (string.IsNullOrWhiteSpace(_settings.PetPeekDirectory) ? "(auto)" : _settings.PetPeekDirectory)
+                + " source=" + _desktopPet.SourceLabel + " available=" + _desktopPet.IsAvailable);
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("PetProvider: reload failed " + error.Message);
+        }
     }
 
     private PetPeekSide SideForCardLayout(int columnIndex, int columnCount, bool isPetCardSelected)
