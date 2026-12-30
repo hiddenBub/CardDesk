@@ -34,6 +34,10 @@ public sealed class SelfCheckInput
     public string SelectedCard { get; set; } = "";
     public string Display { get; set; } = "";
     public string ExcludedProcesses { get; set; } = "";
+    public int MessageCount { get; set; }
+    public int MutedMessageCount { get; set; }
+    public string MutedSources { get; set; } = "";
+    public int UnreadMessages { get; set; }
 }
 
 /// <summary>
@@ -65,6 +69,9 @@ public static class SelfCheckService
             ? "已写入 " + input.RecoveryWindowCount + " 个窗口"
             : "不存在(若 CardDesk 正常运行建议检查恢复快照)"));
         sb.AppendLine("通知监听: " + (string.IsNullOrWhiteSpace(input.NotificationStatus) ? "尚未初始化" : input.NotificationStatus));
+        sb.AppendLine("消息中心: 共 " + input.MessageCount + " 条 未读=" + input.UnreadMessages
+            + " 静音消息=" + input.MutedMessageCount
+            + " 静音来源=" + (string.IsNullOrWhiteSpace(input.MutedSources) ? "(无)" : input.MutedSources));
         sb.AppendLine("DSH 本地状态: " + (string.IsNullOrWhiteSpace(input.DshStatus) ? "未连接" : input.DshStatus));
         sb.AppendLine("桌宠: 来源=" + (string.IsNullOrWhiteSpace(input.PetSource) ? "-" : input.PetSource) + " 状态=" + input.PetState);
         sb.AppendLine("设置: 文件存在=" + (input.SettingsFileExists ? "是" : "否")

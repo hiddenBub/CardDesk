@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.IO;
 using System.Text.Json;
 using CardDesk;
 
@@ -283,6 +284,10 @@ var selfCheckReport = SelfCheckService.BuildReport(new SelfCheckInput
     SettingsHash = "ABCDEF1234567890",
     LogBytes = 2 * 1024 * 1024,
     LogArchives = 1,
+    MessageCount = 5,
+    MutedMessageCount = 2,
+    MutedSources = "微信",
+    UnreadMessages = 3,
 });
 Check("OPS-01 self-check report includes version/runtime/windows/recovery/settings/log",
     selfCheckReport.Contains("版本: 1.1.0") && selfCheckReport.Contains("pid=1234 管理员=是")
@@ -290,6 +295,7 @@ Check("OPS-01 self-check report includes version/runtime/windows/recovery/settin
     && selfCheckReport.Contains("已写入 7 个窗口")
     && selfCheckReport.Contains("摘要=ABCDEF1234567890")
     && selfCheckReport.Contains("2.0MB 归档数=1")
+    && selfCheckReport.Contains("消息中心: 共 5 条 未读=3 静音消息=2 静音来源=微信")
     && selfCheckReport.Contains("桌宠: 来源=本机 whale-girl"));
 
 // Milestone 3: configurable adoption exclusions.
@@ -308,6 +314,40 @@ Check("EXCL-03 settings normalize trims/dedupes exclusions",
 var exclusionClone = exclusionSettings.Clone();
 exclusionClone.ExcludedProcesses.Add("other");
 Check("EXCL-04 settings clone deep-copies exclusions", exclusionSettings.ExcludedProcesses.Count == 2);
+
+// Milestone 4: persistent local message history and per-source mute.
+var msgNow = new DateTime(2026, 12, 30, 10, 0, 0, DateTimeKind.Local);
+var history = MessageStore.Normalize(new[]
+{
+    new DeskMessage { Time = msgNow.AddMinutes(-5), Source = " 微信 ", Text = " 旧消息 " },
+    new DeskMessage { Time = msgNow, Source = "QQ", Text = "新消息", Muted = true },
+    new DeskMessage { Time = msgNow, Source = "空", Text = "   " },
+}, max: 200);
+Check("MSG-01 history normalizes newest-first, trims and drops blanks",
+    history.Count == 2 && history[0].Source == "QQ" && history[0].Muted
+    && history[1].Source == "微信" && history[1].Text == "旧消息");
+var historyPath = Path.Combine(AppContext.BaseDirectory, "carddesk-msgtest-" + Guid.NewGuid().ToString("N") + ".json");
+MessageStore.Save(historyPath, history);
+var reloaded = MessageStore.Load(historyPath);
+Check("MSG-02 history round-trips through disk including muted flag",
+    reloaded.Count == 2 && reloaded[0].Text == "新消息" && reloaded[0].Muted && !reloaded[1].Muted);
+Check("MSG-03 history cap is enforced",
+    MessageStore.Normalize(Enumerable.Range(0, 260).Select(i => new DeskMessage
+        { Time = msgNow.AddSeconds(i), Source = "s", Text = "m" + i })).Count == MessageStore.MaxMessages);
+File.WriteAllText(historyPath, "{ this is not json");
+Check("MSG-04 corrupt history falls back to empty", MessageStore.Load(historyPath).Count == 0);
+if (File.Exists(historyPath)) File.Delete(historyPath);
+Check("MSG-05 mute matching is case-insensitive, trimmed and supports prefix wildcard",
+    MessageStore.IsMuted(new[] { " WeChat ", "qq*" }, "wechat")
+    && MessageStore.IsMuted(new[] { "qq*" }, "QQ")
+    && !MessageStore.IsMuted(new[] { "微信" }, "QQ"));
+var muteSettings = new DeskSettings { MutedMessageSources = new List<string> { " 微信 ", "微信", "QQ*", "" } };
+muteSettings.Normalize();
+var muteClone = muteSettings.Clone();
+muteClone.MutedMessageSources.Add("other");
+Check("MSG-06 settings normalize and deep-copy muted sources",
+    muteSettings.MutedMessageSources.SequenceEqual(new[] { "微信", "qq*" })
+    && muteSettings.MutedMessageSources.Count == 2);
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

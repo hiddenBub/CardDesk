@@ -171,6 +171,7 @@ public sealed class DeskController : IDisposable
             CycleIntervalMinutes = _settings.CycleIntervalMinutes,
         };
         _view.State = _state;
+        LoadMessageHistory();
         InitializeDesktopPet();
         _windows.TrackHiddenBackground(_backgroundMinimized);
         UpdateVisibleLayout(applyVisibility: false);
@@ -1259,26 +1260,36 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
+        var sourceLabel = string.IsNullOrWhiteSpace(source) ? "应用" : source.Trim();
+        var muted = IsMessageSourceMuted(sourceLabel);
         var message = new DeskMessage
         {
             Time = DateTime.Now,
-            Source = string.IsNullOrWhiteSpace(source) ? "应用" : source.Trim(),
+            Source = sourceLabel,
             Text = text,
+            Muted = muted,
         };
         _messages.Insert(0, message);
-        if (_messages.Count > 100)
+        if (_messages.Count > MessageStore.MaxMessages)
         {
             _messages.RemoveAt(_messages.Count - 1);
         }
-        _unreadMessages++;
+        if (!muted)
+        {
+            _unreadMessages++;
+            _state.LatestMessage = text;
+        }
         _state.MessageCount = _messages.Count;
         _state.UnreadMessages = _unreadMessages;
-        _state.LatestMessage = text;
         _state.BottomStatus = "";
         _bottomStatusUntil = DateTime.MinValue;
         _view.InvalidateVisual();
-        AppLog.Write($"Message: {message.Source} | {text}");
-        EnqueueMessageToast(message);
+        MessageStore.Save(_messages);
+        AppLog.Write($"Message: {message.Source} | {text}" + (muted ? " (muted)" : ""));
+        if (!muted)
+        {
+            EnqueueMessageToast(message);
+        }
     }
 
     private void EnqueueMessageToast(DeskMessage message)
@@ -1296,7 +1307,18 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
-        var message = _messageQueue.Dequeue();
+        DeskMessage? message = null;
+        while (_messageQueue.Count > 0)
+        {
+            var candidate = _messageQueue.Dequeue();
+            if (IsMessageSourceMuted(candidate.Source)) continue;
+            message = candidate;
+            break;
+        }
+        if (message is null)
+        {
+            return;
+        }
         var window = new MessageToastWindow(message, ResolveAppIconForSource(message.Source));
         _messageToastWindow = window;
         window.Closed += (_, _) =>
@@ -1339,7 +1361,9 @@ public sealed class DeskController : IDisposable
         var window = new MessageCenterWindow(
             () => _messages.ToList(),
             ClearMessages,
-            OnMessageCenterMessageActivated);
+            OnMessageCenterMessageActivated,
+            IsMessageSourceMuted,
+            OnMessageCenterToggleMute);
         _messageCenterWindow = window;
         window.Closed += (_, _) => _messageCenterWindow = null;
         window.Show();
@@ -1352,6 +1376,59 @@ public sealed class DeskController : IDisposable
         _state.MessageCount = 0;
         _state.UnreadMessages = 0;
         _state.LatestMessage = "";
+        MessageStore.Save(_messages);
+        AppLog.Write("MessageCenter: cleared");
+        _view.InvalidateVisual();
+    }
+
+    private void LoadMessageHistory()
+    {
+        try
+        {
+            var loaded = MessageStore.Load();
+            if (loaded.Count == 0) return;
+            _messages.AddRange(loaded);
+            _state.MessageCount = _messages.Count;
+            _state.LatestMessage = _messages.FirstOrDefault(message => !message.Muted)?.Text ?? "";
+            AppLog.Write("MessageStore: loaded " + _messages.Count + " messages");
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("MessageStore: load failed " + error.Message);
+        }
+    }
+
+    private bool IsMessageSourceMuted(string? source)
+    {
+        return MessageStore.IsMuted(_settings.MutedMessageSources, source);
+    }
+
+    /// <summary>Adds or removes a source from the mute list and persists the setting.</summary>
+    private void OnMessageCenterToggleMute(string source)
+    {
+        var label = (source ?? "").Trim();
+        if (label.Length == 0) return;
+        var muted = (_settings.MutedMessageSources ?? new List<string>()).ToList();
+        if (MessageStore.IsMuted(muted, label))
+        {
+            muted.RemoveAll(entry =>
+            {
+                var rule = (entry ?? "").Trim();
+                if (rule.Length == 0) return true;
+                if (string.Equals(rule, label, StringComparison.OrdinalIgnoreCase)) return true;
+                return rule.EndsWith("*", StringComparison.Ordinal)
+                    && label.StartsWith(rule[..^1], StringComparison.OrdinalIgnoreCase);
+            });
+            SetBottomStatus("已取消静音：" + label, 4000);
+        }
+        else
+        {
+            muted.Add(label);
+            SetBottomStatus("已静音：" + label + "（仍会记录到消息中心）", 4000);
+        }
+        _settings.MutedMessageSources = MessageStore.NormalizeSources(muted);
+        SettingsStore.Save(_settings);
+        AppLog.Write("MessageMute: [" + string.Join(",", _settings.MutedMessageSources) + "]");
         _view.InvalidateVisual();
     }
 
@@ -1371,6 +1448,7 @@ public sealed class DeskController : IDisposable
             .ToArray();
         _messages.RemoveAll(message => labels.Any(label =>
             string.Equals((message.Source ?? "").Trim(), label.Trim(), StringComparison.OrdinalIgnoreCase)));
+        MessageStore.Save(_messages);
         _unreadMessages = _messages.Count == 0 ? 0 : 1;
         _state.MessageCount = _messages.Count;
         _state.UnreadMessages = _unreadMessages;
@@ -1382,6 +1460,7 @@ public sealed class DeskController : IDisposable
         var kind = ResolveAppKindForSource(source);
         _messages.RemoveAll(message =>
             string.Equals((message.Source ?? "").Trim(), (source ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+        MessageStore.Save(_messages);
         _unreadMessages = _messages.Count == 0 ? 0 : 1;
         _state.MessageCount = _messages.Count;
         _state.UnreadMessages = _unreadMessages;
@@ -2994,8 +3073,12 @@ public sealed class DeskController : IDisposable
 
         // The bottom rail and the floating corner toast collapse repeated
         // sound triggers into one stable entry so a busy chat cannot flood the UI.
+        var muted = IsMessageSourceMuted("微信");
         AddOrMergeWeChatMessage("微信有新消息", merge: true);
-        ShowWeChatCornerToast();
+        if (!muted)
+        {
+            ShowWeChatCornerToast();
+        }
         RefreshRecentApps();
         _view.InvalidateVisual();
     }
@@ -3010,32 +3093,43 @@ public sealed class DeskController : IDisposable
             if (existing is not null)
             {
                 existing.Time = DateTime.Now;
-                _state.LatestMessage = text;
+                if (!IsMessageSourceMuted(existing.Source))
+                {
+                    _state.LatestMessage = text;
+                }
                 _state.BottomStatus = "";
                 _bottomStatusUntil = DateTime.MinValue;
+                MessageStore.Save(_messages);
                 _view.InvalidateVisual();
                 return;
             }
         }
+        var sourceLabel = "微信";
+        var muted = IsMessageSourceMuted(sourceLabel);
         var message = new DeskMessage
         {
             Time = DateTime.Now,
-            Source = "微信",
+            Source = sourceLabel,
             Text = text,
+            Muted = muted,
         };
         _messages.Insert(0, message);
-        if (_messages.Count > 100)
+        if (_messages.Count > MessageStore.MaxMessages)
         {
             _messages.RemoveAt(_messages.Count - 1);
         }
-        _unreadMessages = 1;
+        if (!muted)
+        {
+            _unreadMessages = 1;
+            _state.LatestMessage = text;
+        }
         _state.MessageCount = _messages.Count;
         _state.UnreadMessages = _unreadMessages;
-        _state.LatestMessage = text;
         _state.BottomStatus = "";
         _bottomStatusUntil = DateTime.MinValue;
+        MessageStore.Save(_messages);
         _view.InvalidateVisual();
-        AppLog.Write($"Message: {message.Source} | {text}");
+        AppLog.Write($"Message: {message.Source} | {text}" + (muted ? " (muted)" : ""));
     }
 
     private void ShowWeChatCornerToast()
@@ -4723,6 +4817,18 @@ public sealed class DeskController : IDisposable
                     ? "已清空排除托管进程"
                     : "已排除托管进程：" + string.Join(", ", _settings.ExcludedProcesses), 5000);
             }
+            else if (command.StartsWith("mute:", StringComparison.Ordinal))
+            {
+                var rawMute = rawCommand.Substring("mute:".Length);
+                _settings.MutedMessageSources = MessageStore.NormalizeSources(
+                    rawMute.Split(new[] { ',', '，', ';', '；', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));
+                SettingsStore.Save(_settings);
+                AppLog.Write("MessageMute: updated [" + string.Join(",", _settings.MutedMessageSources) + "]");
+                SetBottomStatus(_settings.MutedMessageSources.Count == 0
+                    ? "已清空消息静音来源"
+                    : "消息静音来源：" + string.Join(", ", _settings.MutedMessageSources), 5000);
+                _view.InvalidateVisual();
+            }
             else if (command == "petselect")
             {
                 var index = FindPetCardIndex();
@@ -5327,6 +5433,10 @@ public sealed class DeskController : IDisposable
                 SelectedCard = card is null ? "-" : $"C{_selectedCardIndex + 1}[{card.AppKey}]",
                 Display = DescribeDisplay(),
                 ExcludedProcesses = string.Join(", ", _settings.ExcludedProcesses),
+                MessageCount = _messages.Count,
+                MutedMessageCount = _messages.Count(message => message.Muted),
+                MutedSources = string.Join(", ", _settings.MutedMessageSources),
+                UnreadMessages = _unreadMessages,
             };
             SelfCheckService.WriteReport(input);
             AppLog.Write("SelfCheck: report written version=" + input.Version + " pid=" + input.ProcessId

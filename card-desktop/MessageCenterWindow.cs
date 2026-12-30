@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,17 +13,23 @@ public sealed class MessageCenterWindow : Window
     private readonly Func<IReadOnlyList<DeskMessage>> _itemsProvider;
     private readonly Action _clearRequested;
     private readonly Action<string>? _messageActivated;
+    private readonly Func<string, bool>? _isSourceMuted;
+    private readonly Action<string>? _toggleMute;
     private readonly StackPanel _list = new();
     private readonly TextBlock _countLabel = new();
 
     public MessageCenterWindow(
         Func<IReadOnlyList<DeskMessage>> itemsProvider,
         Action clearRequested,
-        Action<string>? messageActivated = null)
+        Action<string>? messageActivated = null,
+        Func<string, bool>? isSourceMuted = null,
+        Action<string>? toggleMute = null)
     {
         _itemsProvider = itemsProvider;
         _clearRequested = clearRequested;
         _messageActivated = messageActivated;
+        _isSourceMuted = isSourceMuted;
+        _toggleMute = toggleMute;
         Title = "消息中心";
         Width = 540;
         Height = 600;
@@ -110,7 +117,10 @@ public sealed class MessageCenterWindow : Window
     {
         _list.Children.Clear();
         var messages = _itemsProvider();
-        _countLabel.Text = messages.Count == 0 ? "暂无消息" : $"共 {messages.Count} 条消息";
+        var mutedCount = messages.Count(message => message.Muted);
+        _countLabel.Text = messages.Count == 0
+            ? "暂无消息"
+            : $"共 {messages.Count} 条消息" + (mutedCount > 0 ? $"（其中 {mutedCount} 条为静音到达）" : "");
         if (messages.Count == 0)
         {
             _list.Children.Add(new TextBlock
@@ -133,9 +143,33 @@ public sealed class MessageCenterWindow : Window
             row.Padding = new Thickness(12, 9, 12, 9);
             row.Margin = new Thickness(0, 0, 0, 8);
             var stack = new StackPanel();
-            var top = new StackPanel { Orientation = Orientation.Horizontal };
-            top.Children.Add(new TextBlock { Text = string.IsNullOrWhiteSpace(message.Source) ? "应用" : message.Source, Foreground = Brush(255, 138, 61), FontWeight = FontWeights.SemiBold, FontSize = 11.5 });
-            top.Children.Add(new TextBlock { Text = "  " + message.Time.ToString("MM-dd HH:mm"), Foreground = Brush(147, 168, 186), FontSize = 10.5 });
+            var sourceLabel = string.IsNullOrWhiteSpace(message.Source) ? "应用" : message.Source.Trim();
+            var top = new Grid();
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var meta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            meta.Children.Add(new TextBlock { Text = sourceLabel, Foreground = Brush(255, 138, 61), FontWeight = FontWeights.SemiBold, FontSize = 11.5 });
+            meta.Children.Add(new TextBlock { Text = "  " + message.Time.ToString("MM-dd HH:mm"), Foreground = Brush(147, 168, 186), FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center });
+            if (message.Muted)
+            {
+                meta.Children.Add(new TextBlock { Text = "  · 静音到达", Foreground = Brush(255, 190, 110), FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center });
+            }
+            top.Children.Add(meta);
+            if (_toggleMute is not null)
+            {
+                var mutedNow = _isSourceMuted?.Invoke(sourceLabel) ?? false;
+                var muteButton = MakeButton(mutedNow ? "取消静音" : "静音", () =>
+                {
+                    _toggleMute(sourceLabel);
+                    Rebuild();
+                }, false);
+                muteButton.FontSize = 10.5;
+                muteButton.Padding = new Thickness(9, 3, 9, 3);
+                muteButton.Margin = new Thickness(8, 0, 0, 0);
+                muteButton.ToolTip = "静音后该来源只记录到消息中心，不再弹出提示或增加未读数";
+                Grid.SetColumn(muteButton, 1);
+                top.Children.Add(muteButton);
+            }
             stack.Children.Add(top);
             stack.Children.Add(new TextBlock
             {

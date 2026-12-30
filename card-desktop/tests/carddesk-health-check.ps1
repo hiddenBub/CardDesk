@@ -54,6 +54,7 @@ if ($proc) {
         Check 'HC-07 Selfcheck has version and runtime fields' ($text -match '版本: ' -and $text -match '进程: pid=' -and $text -match '触摸板边缘手势: 已启动=是')
         Check 'HC-08 Selfcheck has settings backup fields' ($text -match '上次保存备份=是' -and $text -match '启动备份=是')
         Check 'HC-09 Selfcheck has display diagnostics' ($text -match '显示器: .*屏.*DPI缩放=')
+        Check 'HC-12 Selfcheck has message center fields' ($text -match '消息中心: 共 \d+ 条 未读=\d+ 静音消息=\d+ 静音来源=')
     }
     $snap = Join-Path $dataDir 'recovery.json'
     Check 'HC-10 Crash-recovery snapshot exists while running' (Test-Path $snap) 'recovery.json missing'

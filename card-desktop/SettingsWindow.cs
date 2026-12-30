@@ -41,6 +41,7 @@ public sealed class SettingsWindow : Window
     private ComboBox _wifiProfiles = null!;
     private Button _wifiConnectButton = null!;
     private TextBox _excludedProcessesBox = null!;
+    private TextBox _mutedSourcesBox = null!;
     private bool _syncingVolume;
     private bool _suppressDeactivatedClose;
     private bool _closing;
@@ -54,6 +55,7 @@ public sealed class SettingsWindow : Window
         _runAsAdministratorCheck = new CheckBox();
         _cycleIntervalBox = new TextBox();
         _excludedProcessesBox = new TextBox();
+        _mutedSourcesBox = new TextBox();
         _draft = current.Clone();
         _draft.Normalize();
 
@@ -316,6 +318,25 @@ public sealed class SettingsWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
         });
 
+        body.Children.Add(SectionTitle("消息与免打扰"));
+        _mutedSourcesBox.Background = SurfaceAltBrush;
+        _mutedSourcesBox.Foreground = TextPrimary;
+        _mutedSourcesBox.BorderBrush = StrokeBrush;
+        _mutedSourcesBox.BorderThickness = new Thickness(1);
+        _mutedSourcesBox.Padding = new Thickness(9, 6, 9, 6);
+        _mutedSourcesBox.FontSize = 12;
+        _mutedSourcesBox.Margin = new Thickness(0, 0, 0, 6);
+        _mutedSourcesBox.ToolTip = "消息来源名，逗号或空格分隔；末尾 * 表示前缀匹配。例：微信, qq";
+        body.Children.Add(_mutedSourcesBox);
+        body.Children.Add(new TextBlock
+        {
+            Text = "静音来源的消息仍会记录到消息中心，但不再弹出提示、不播放提醒、不增加未读数。也可在消息中心对单条消息点“静音”。保存后立即生效。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
         body.Children.Add(SectionTitle("桌面壁纸"));
         _wallpaperLabel = new TextBlock
         {
@@ -524,6 +545,7 @@ public sealed class SettingsWindow : Window
         _cycleIntervalBox.Text = _draft.CycleIntervalMinutes.ToString();
         _runAsAdministratorCheck.IsChecked = _draft.RunAsAdministrator;
         _excludedProcessesBox.Text = string.Join(", ", _draft.ExcludedProcesses ?? new List<string>());
+        _mutedSourcesBox.Text = string.Join(", ", _draft.MutedMessageSources ?? new List<string>());
     }
 
     private void RestoreDefaults()
@@ -537,6 +559,7 @@ public sealed class SettingsWindow : Window
         _draft.CycleIntervalMinutes = 10;
         _draft.RunAsAdministrator = false;
         _draft.ExcludedProcesses = new List<string>();
+        _draft.MutedMessageSources = new List<string>();
         _draft.CurrentPage = 0;
         SyncControls();
         UpdateWallpaperLabel();
@@ -701,6 +724,8 @@ public sealed class SettingsWindow : Window
             .Where(item => item.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
+        _draft.MutedMessageSources = MessageStore.NormalizeSources((_mutedSourcesBox.Text ?? "")
+            .Split(new[] { ',', '，', ';', '；', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
         if (int.TryParse(_cycleIntervalBox.Text, out var cycleMinutes))
         {
             _draft.CycleIntervalMinutes = Math.Clamp(cycleMinutes, 1, 240);

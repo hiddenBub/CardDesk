@@ -105,6 +105,8 @@ public sealed class DeskMessage
     public DateTime Time { get; set; } = DateTime.Now;
     public string Source { get; set; } = "";
     public string Text { get; set; } = "";
+    /// <summary>True when the source was muted at the moment this message arrived.</summary>
+    public bool Muted { get; set; }
 }
 
 public sealed class RecentAppItem
@@ -299,6 +301,8 @@ public sealed class DeskSettings
     public bool RunAsAdministrator { get; set; } = false;
     /// <summary>Process names (case-insensitive, optional trailing *) CardDesk must never adopt or park.</summary>
     public List<string> ExcludedProcesses { get; set; } = new();
+    /// <summary>Message-center sources (case-insensitive, optional trailing *) that stay silent.</summary>
+    public List<string> MutedMessageSources { get; set; } = new();
 
     public DeskSettings Clone()
     {
@@ -328,6 +332,7 @@ public sealed class DeskSettings
             CycleIntervalMinutes = CycleIntervalMinutes,
             RunAsAdministrator = RunAsAdministrator,
             ExcludedProcesses = (ExcludedProcesses ?? new()).ToList(),
+            MutedMessageSources = (MutedMessageSources ?? new()).ToList(),
         };
     }
 
@@ -373,6 +378,7 @@ public sealed class DeskSettings
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(64)
             .ToList();
+        MutedMessageSources = MessageStore.NormalizeSources(MutedMessageSources);
         while (Cards.Count < 3)
         {
             Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0 });
