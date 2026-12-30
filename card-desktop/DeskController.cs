@@ -17,6 +17,17 @@ public sealed class DeskController : IDisposable
     private readonly DeskView _view;
     private readonly WindowManager _windows = new();
     private readonly DshMetricsService _dsh = new();
+    private readonly DesktopPetService _desktopPet = new();
+    private DesktopPetPeekWindow? _petPeekWindow;
+    private DispatcherTimer? _petTimer;
+    private bool _petWalkInProgress;
+    private DateTime _petWalkStartedUtc;
+    private DateTime _petWalkEndUtc;
+    private int _petLastPlacementSignature;
+    private int _petIndexCache = -1;
+    private int _petPreviousColumn = -1;
+    private bool _petPreviousWasSelected;
+    private string _petLastStatus = "";
     private readonly CpuSampler _cpu = new();
     private readonly TrayService _trayService = new();
     private readonly DispatcherTimer _timer;
@@ -119,6 +130,13 @@ public sealed class DeskController : IDisposable
     public DeskController(DeskView view)
     {
         _view = view;
+        _view.PetDrawRequested += DrawDesktopPet;
+        _view.PetPokeRequested += OnPetPokeRequested;
+        _desktopPet.Changed += () =>
+        {
+            if (!_exiting) AppLog.Write("DesktopPet: state=" + _desktopPet.ActiveState + " frame=" + _desktopPet.FrameIndex + " source=" + _desktopPet.SourceLabel);
+            RefreshPetVisual(force: true);
+        };
         _edgeGestures = new CardDesk.EdgeGestures.EmbeddedEdgeGestureService(action =>
             _view.Dispatcher.BeginInvoke(action));
         _edgeGestures.HudFeedbackRequested += feedback =>
@@ -128,6 +146,7 @@ public sealed class DeskController : IDisposable
         };
         _settings = SettingsStore.Load();
         _settings.Normalize();
+        _petIndexCache = -1;
         _state = new DeskState
         {
             CurrentMode = _settings.CurrentMode,
@@ -139,6 +158,7 @@ public sealed class DeskController : IDisposable
             CycleIntervalMinutes = _settings.CycleIntervalMinutes,
         };
         _view.State = _state;
+        InitializeDesktopPet();
         _windows.TrackHiddenBackground(_backgroundMinimized);
         UpdateVisibleLayout(applyVisibility: false);
         _view.SetWallpaper(_settings.WallpaperPath);
@@ -187,6 +207,7 @@ public sealed class DeskController : IDisposable
         UpdateVisibleLayout(applyVisibility: false);
         _view.SetWallpaper(_settings.WallpaperPath);
         BuildSlots();
+        RefreshPetVisual(force: true);
         _view.InvalidateVisual();
         _timer.Start();
         StartEmbeddedEdgeGestures();
@@ -213,6 +234,9 @@ public sealed class DeskController : IDisposable
             UpdateSelectedCardFromForeground();
         };
         _windowGuardTimer.Start();
+        _petTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(120) };
+        _petTimer.Tick += (_, _) => RefreshPetVisual();
+        _petTimer.Start();
         _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(10);
         _ = ApplyConfigurationAsync("正在载入卡片…", "车机桌面已就绪");
     }
@@ -3097,6 +3121,8 @@ public sealed class DeskController : IDisposable
             return;
         }
         _selectedCardIndex = Math.Clamp(index, 0, _settings.Cards.Count - 1);
+        var petSelectionChanged = _selectedCardIndex != _lastPetSelectedIndex;
+        if (petSelectionChanged) TriggerPetWalkIfChanged();
         ClearNotificationStateForApp(_settings.Cards[_selectedCardIndex].AppKey);
         _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
         _selectionOverrideForeground = Native.GetForegroundWindow();
@@ -3131,6 +3157,7 @@ public sealed class DeskController : IDisposable
             // the colored border behind another overlapping window.
             _windows.Activate(managed);
         }
+        RefreshPetVisual(force: true);
         _view.InvalidateVisual();
     }
 
@@ -3285,7 +3312,7 @@ public sealed class DeskController : IDisposable
                 var missing = false;
                 for (var i = 0; i < cards.Count; i++)
                 {
-                    if (targets[i] is not null && handles[i] == IntPtr.Zero)
+                    if (targets[i] is not null && !targets[i]!.IsLocalPet && handles[i] == IntPtr.Zero)
                     {
                         missing = true;
                         break;
@@ -3300,7 +3327,7 @@ public sealed class DeskController : IDisposable
                 RefreshLaunchCandidates(candidates);
                 for (var i = 0; i < cards.Count; i++)
                 {
-                    if (targets[i] is not null && handles[i] == IntPtr.Zero)
+                    if (targets[i] is not null && !targets[i]!.IsLocalPet && handles[i] == IntPtr.Zero)
                     {
                         handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
                     }
@@ -3420,8 +3447,8 @@ public sealed class DeskController : IDisposable
             SettingsStore.Save(_settings);
             var missingLabels = cards.Select((card, index) =>
             {
-                if (targets[index] is null || handles[index] != IntPtr.Zero
-                    || (launchSlot != LaunchAllSlots && launchSlot != index))
+                if (targets[index] is null || targets[index]!.IsLocalPet || handles[index] != IntPtr.Zero
+                    || (launchSlot == LaunchAllSlots || launchSlot != index))
                 {
                     return null;
                 }
@@ -3458,6 +3485,7 @@ public sealed class DeskController : IDisposable
                 ExitToDesktop("three");
             }
             _view.InvalidateVisual();
+            RefreshPetVisual(force: true);
             if (activateSelected && !_exiting && _viewMode != "detail")
             {
                 var activeWindow = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
@@ -3491,6 +3519,12 @@ public sealed class DeskController : IDisposable
     {
         try
         {
+            if (target.IsLocalPet)
+            {
+                TriggerPetWalkIfChanged();
+                RefreshPetVisual(force: true);
+                return true;
+            }
             var isTaskManager = AppCatalog.IsTaskManagerTarget(target);
             if (isTaskManager
                 && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessAboveSelfPrivilege(process.Id)))
@@ -3729,6 +3763,15 @@ public sealed class DeskController : IDisposable
 
         _selectedCardIndex = Math.Clamp(slotIndex, 0, _settings.Cards.Count - 1);
         _state.SelectedCardIndex = _selectedCardIndex;
+        if (IsPetCardCard(_settings.Cards[slotIndex]))
+        {
+            _selectedCardIndex = slotIndex;
+            TriggerPetWalkIfChanged();
+            BuildSlots();
+            RefreshPetVisual(force: true);
+            _view.InvalidateVisual();
+            return;
+        }
         if (managed is not null)
         {
             if (_settings.Layout == "one")
@@ -3907,6 +3950,11 @@ public sealed class DeskController : IDisposable
             return;
         }
         var index = Math.Clamp(cardIndex, 0, _settings.Cards.Count - 1);
+        if (IsPetCardCard(_settings.Cards[index]))
+        {
+            SetBottomStatus("桌宠卡片固定常驻，不能移除", 4000);
+            return;
+        }
         var pageBase = index / 3 * 3;
         var local = index - pageBase;
         var removed = _settings.Cards[index];
@@ -4212,7 +4260,9 @@ public sealed class DeskController : IDisposable
         }
         _selectedCardIndex = managed.SlotIndex;
         _state.SelectedCardIndex = _selectedCardIndex;
+        TriggerPetWalkIfChanged();
         RefreshRecentApps();
+        RefreshPetVisual(force: true);
         _view.InvalidateVisual();
     }
 
@@ -4227,6 +4277,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         _state.Now = DateTime.Now;
+        RefreshPetVisual();
         TickCycleMode();
         UpdateMetrics();
         RefreshTrayItems();
@@ -4507,6 +4558,20 @@ public sealed class DeskController : IDisposable
             else if (command == "recenteditstate")
             {
                 AppLog.Write($"RecentEditState: active={_view.IsRecentEditMode} angles=[{_view.RecentWobbleAnglesForVerification()}] count={_state.RecentApps.Count}");
+            }
+            else if (command == "petstate")
+            {
+                RefreshPetVisual(force: true);
+                AppLog.Write("DesktopPetState: " + _state.PetDebugSummary + " peek=" + _state.PetPeekLabel + " pending=" + _walkInProgressForLog());
+            }
+            else if (command == "petselect")
+            {
+                var index = FindPetCardIndex();
+                if (index >= 0) SelectCard(index);
+            }
+            else if (command.StartsWith("petpoke", StringComparison.Ordinal))
+            {
+                OnPetPokeRequested();
             }
             else if (command == "tray")
             {
@@ -4950,7 +5015,23 @@ public sealed class DeskController : IDisposable
             var card = cards[i];
             var target = AppCatalog.Get(card.AppKey);
             var managed = _managed.FirstOrDefault(item => item.SlotIndex == i && _windows.IsAlive(item));
-            if (managed is not null)
+            if (target?.IsLocalPet == true)
+            {
+                slots[i] = new DeskSlot
+                {
+                    HasWindow = false,
+                    AppKey = DesktopPetService.AppKey,
+                    Title = DesktopPetService.PetTitle,
+                    Category = "DeepSeek Harness · 本地桌宠",
+                    Subtitle = "常驻本地 · 0 token · 点击陪伴",
+                    Icon = IconKind.DesktopPet,
+                    AppIcon = AppCatalog.GetAppIconSource(DesktopPetService.AppKey),
+                    Accent = Color.FromRgb(255, 166, 102),
+                    Span = card.Span,
+                    Selected = i == _selectedCardIndex,
+                };
+            }
+            else if (managed is not null)
             {
                 var visual = AppVisuals.Describe(managed.ProcessName, managed.Title);
                 slots[i] = new DeskSlot
@@ -5047,6 +5128,275 @@ public sealed class DeskController : IDisposable
         _state.BottomStatus = text;
         _bottomStatusUntil = DateTime.Now.AddMilliseconds(milliseconds);
         _view.InvalidateVisual();
+    }
+
+    private static bool IsPetCardCard(CardConfig card)
+    {
+        return card is not null && string.Equals(card.AppKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void InitializeDesktopPet()
+    {
+        _desktopPet.LoadCustomPeeks(Path.Combine(AppContext.BaseDirectory, "pet-assets", "clean"));
+        var userPeekDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "desktoppet");
+        _desktopPet.LoadCustomPeeks(userPeekDir);
+        EnsureDesktopPetBinding(persist: false);
+        _state.PetEnabled = true;
+        _state.PetSourceLabel = _desktopPet.SourceLabel;
+        _state.PetState = _desktopPet.ActiveState;
+        _state.PetStatusText = _desktopPet.IsSpeaking ? "本地陪伴中" : "本机状态 · 0 token";
+        AppLog.Write("DesktopPet: initialized source=" + _desktopPet.SourceLabel + " available=" + _desktopPet.IsAvailable);
+    }
+
+    private PetPeekSide SideForCardLayout(int columnIndex, int columnCount, bool isPetCardSelected)
+    {
+        return PetLayoutEngine.SideForCard(columnIndex, columnCount, isPetCardSelected);
+    }
+
+    /// <summary>
+    /// Keep the local pet as a non-hosted central card. Existing user cards
+    /// are retained (one central multi-app binding is mutated only if needed);
+    /// no external process or model call is launched.
+    /// </summary>
+    private void EnsureDesktopPetBinding(bool persist)
+    {
+        _settings.Normalize();
+        // If the pet already lives on the first page, use it as the central card.
+        var firstPage = Math.Min(3, _settings.Cards.Count);
+        for (var i = 0; i < firstPage; i++)
+        {
+            var card = _settings.Cards[i];
+            if (!(card is not null && string.Equals(card.AppKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            var target = i == 1 ? i : 1;
+            if (target >= _settings.Cards.Count) target = _settings.Cards.Count - 1;
+            if (target != i)
+            {
+                (_settings.Cards[i], _settings.Cards[target]) = (_settings.Cards[target], _settings.Cards[i]);
+            }
+            _petIndexCache = target;
+            if (persist) SettingsStore.Save(_settings);
+            return;
+        }
+
+        if (_settings.Cards.Count < 3)
+        {
+            while (_settings.Cards.Count < 3) _settings.Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0, BoundApps = new List<string>() });
+        }
+        var central = _settings.Cards[1];
+        // If the user's existing center card is free, bind the pet directly.
+        // Otherwise keep the existing app and use the center card's single
+        // fixed binding slot as the common central pet presentation.
+        if (string.IsNullOrWhiteSpace(central.AppKey))
+        {
+            central.SetSingleApp(DesktopPetService.AppKey);
+        }
+        else
+        {
+            var bindings = new List<string>();
+            if (!string.IsNullOrWhiteSpace(central.AppKey)) bindings.Add(central.AppKey.ToLowerInvariant());
+            foreach (var bound in central.BoundApps ?? new List<string>())
+            {
+                var value = (bound ?? "").Trim().ToLowerInvariant();
+                if (value.Length > 0 && !bindings.Contains(value, StringComparer.OrdinalIgnoreCase)) bindings.Add(value);
+            }
+            // The center card holds the resident pet as a virtual local slot.
+            // Do not discard unrelated bound apps; retain up to three entries.
+            if (!bindings.Contains(DesktopPetService.AppKey, StringComparer.OrdinalIgnoreCase))
+            {
+                if (bindings.Count >= 3) bindings.RemoveAt(bindings.Count - 1);
+                bindings.Add(DesktopPetService.AppKey);
+            }
+            central.BoundApps = bindings;
+            central.AppKey = DesktopPetService.AppKey;
+        }
+        central.Span = 4;
+        _petIndexCache = 1;
+        if (persist) SettingsStore.Save(_settings);
+    }
+
+    /// <summary>
+    /// A user can select another app stored on the center card. After that
+    /// interaction the pet is the top peek only until the user selects the
+    /// pet entry again. The migration above must not immediately steal that
+    /// active top back when all three bindings have already been saved.
+    /// </summary>
+    private void NormalizePetCardAfterUserSwitch(int slot)
+    {
+        if (slot < 0 || slot >= _settings.Cards.Count) return;
+        var card = _settings.Cards[slot];
+        if (!card.BoundApps!.Contains(DesktopPetService.AppKey, StringComparer.OrdinalIgnoreCase)) return;
+        if (string.Equals(card.AppKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase)) return;
+        _petIndexCache = -1;
+    }
+
+    private void TriggerPetWalkIfChanged()
+    {
+        var now = DateTime.UtcNow;
+        if (!_petWalkInProgress && _petPreviousColumn >= 0 && _petPreviousColumn == _lastPetSelectedIndex % 3)
+        {
+            _petPreviousColumn = Array.FindIndex(_state.VisibleCardIndices ?? Array.Empty<int>(), index => index == _petPreviousColumn);
+        }
+        if (_petPreviousColumn < 0)
+        {
+            _petPreviousColumn = FindPetCardIndex() == _selectedCardIndex ? 1 : Math.Clamp(_selectedCardIndex % 3, 0, 2);
+            _petPreviousWasSelected = FindPetCardIndex() == _selectedCardIndex;
+        }
+        _petWalkInProgress = true;
+        _petWalkStartedUtc = now;
+        _petWalkEndUtc = now.AddMilliseconds(520);
+        RefreshPetVisual(force: true);
+    }
+
+    private void OnPetPokeRequested()
+    {
+        var next = _desktopPet.IsSpeaking ? " playful" : " welcome";
+        SetBottomStatus("鲸鱼娘在等你切换卡片" + next, 1800);
+        TriggerPetWalkIfChanged();
+    }
+
+    private bool _walkInProgressForLog() => _petWalkInProgress;
+
+    private void DrawDesktopPet(DrawingContext dc)
+    {
+        if (!_state.PetEnabled || _state.PetPlacement is null || !_state.PetPlacement.Visible) return;
+        if (_state.PetPlacement.Side != PetPeekSide.Inside) return;
+        var placement = _state.PetPlacement;
+        var target = placement.Rect;
+        var center = new Point(target.Left + target.Width / 2, target.Top + target.Height / 2 - 6);
+        var glow = Math.Max(28, target.Width * 0.47);
+        var glowBrush = new RadialGradientBrush(Color.FromArgb(56, 255, 157, 89), Color.FromArgb(0, 255, 157, 89));
+        dc.DrawEllipse(glowBrush, null, new Point(target.Left + target.Width * 0.5, target.Top + target.Height * 0.57), glow, glow * 0.85);
+        var drawn = _desktopPet.DrawSprite(dc, new Rect(target.Left, target.Top, target.Width, target.Height),
+            placement.IsWalking || _petWalkInProgress);
+        if (!drawn)
+        {
+            // Always render a crisp fallback silhouette if the optional
+            // whale-girl asset directory is unavailable.
+            dc.DrawEllipse(PetFallbackBrush, null, new Point(target.Left + target.Width * 0.5, target.Top + target.Height * 0.53),
+                target.Width * 0.23, target.Height * 0.26);
+            dc.DrawEllipse(PetTextBrush, null, new Point(target.Left + target.Width * 0.43, target.Top + target.Height * 0.48), 2.4, 2.4);
+            dc.DrawEllipse(PetTextBrush, null, new Point(target.Left + target.Width * 0.57, target.Top + target.Height * 0.48), 2.4, 2.4);
+        }
+    }
+
+    private void RefreshPetVisual(bool force = false)
+    {
+        if (_disposed || _exiting) return;
+        if (_viewMode != "desktop")
+        {
+            _state.PetPlacement = new PetPlacementInfo { Visible = false };
+            if (force) _view.InvalidatePet();
+            return;
+        }
+        var now = DateTime.UtcNow;
+        var visible = _state.VisibleCardIndices ?? Array.Empty<int>();
+        var columns = DeskGeometry.ColumnRects(_view.ActualWidth, _view.ActualHeight, _state.ColumnSpans);
+        var rects = columns.Take(Math.Min(columns.Length, visible.Length)).Select(PetRect.FromRect).ToArray();
+        var highlightedColumn = Array.IndexOf(visible, _selectedCardIndex);
+        if (highlightedColumn < 0) highlightedColumn = Math.Clamp(_selectedCardIndex % 3, 0, Math.Max(0, visible.Length - 1));
+        var petCardIndex = FindPetCardIndex();
+        var petCardSelected = petCardIndex >= 0 && _selectedCardIndex == petCardIndex;
+        if (_petWalkInProgress)
+        {
+            if (now >= _petWalkEndUtc)
+            {
+                _petWalkInProgress = false;
+            }
+        }
+        else if (!petCardSelected)
+        {
+            _petWalkInProgress = false;
+        }
+        _desktopPet.Update(now, _dshSnapshot.AgentStatus, petCardSelected, _petIndexCache >= 0 && petCardSelected, highlightedColumn);
+        var placement = _petWalkInProgress
+            ? PetLayoutEngine.Compute(rects, Math.Max(0, _petPreviousColumn), _petPreviousWasSelected, animatingOut: true)
+            : PetLayoutEngine.Compute(rects, highlightedColumn, petCardSelected);
+        _state.PetPeekLabel = placement.Peek.ToString();
+        _state.PetState = _desktopPet.ActiveState;
+        _state.PetStatusText = _desktopPet.SourceLabel + (petCardSelected ? " · 正常陪伴" : " · 边缘偷看");
+        _state.PetSourceLabel = _desktopPet.SourceLabel;
+        _state.PetCardIndex = petCardIndex;
+        _state.PetDebugSummary = $"card={petCardIndex} col={highlightedColumn} side={placement.Peek} anim={_petWalkInProgress} state={_desktopPet.ActiveState} frame={_desktopPet.FrameIndex} source={_desktopPet.SourceLabel}";
+        var signature = HashCode.Combine(placement.Visible, placement.Peek, placement.Rect.Left, placement.Rect.Top, placement.Rect.Width, placement.CardIndex, _petWalkInProgress, placement.Animating);
+        _state.PetPlacement = new PetPlacementInfo
+        {
+            Visible = placement.Visible,
+            Animating = placement.Animating,
+            Column = placement.CardColumn,
+            CardIndex = _petWalkInProgress ? -1 : highlightedColumn,
+            Side = placement.Peek,
+            Rect = new Rect(placement.Rect.Left, placement.Rect.Top, placement.Rect.Width, placement.Rect.Height),
+            Card = new Rect(placement.Card.Left, placement.Card.Top, placement.Card.Width, placement.Card.Height),
+            State = _desktopPet.ActiveState,
+            Frame = _desktopPet.FrameIndex,
+            IsWalking = _petWalkInProgress,
+        };
+        if (placement.Peek != PetPeekSide.Inside)
+        {
+            try
+            {
+                _petPeekWindow ??= new DesktopPetPeekWindow(_desktopPet);
+                _petPeekWindow.ShowPeek(_state.PetPlacement, _desktopPet.ActiveState, _petWalkInProgress);
+            }
+            catch (Exception error)
+            {
+                AppLog.Write("DesktopPet: peek overlay failed " + error.Message);
+            }
+        }
+        else
+        {
+            try { _petPeekWindow?.HidePeek(); } catch { }
+        }
+        if (force || signature != _petLastPlacementSignature || _state.PetState != _petLastStatus)
+        {
+            _petLastPlacementSignature = signature;
+            _petLastStatus = _state.PetState;
+            _view.InvalidatePet();
+        }
+        if (_viewMode == "desktop" && _selectedCardIndex != _lastPetSelectedIndex)
+        {
+            _lastPetSelectedIndex = _selectedCardIndex;
+            if (!_petWalkInProgress)
+            {
+                _petPreviousColumn = highlightedColumn;
+                _petPreviousWasSelected = petCardSelected;
+            }
+        }
+    }
+
+    private int _lastPetSelectedIndex = -1;
+
+    private int FindPetCardIndex()
+    {
+        if (_petIndexCache >= 0 && _petIndexCache < _settings.Cards.Count && IsPetCardCard(_settings.Cards[_petIndexCache])) return _petIndexCache;
+        _petIndexCache = -1;
+        for (var i = 0; i < _settings.Cards.Count; i++)
+        {
+            if (IsPetCardCard(_settings.Cards[i])) { _petIndexCache = i; break; }
+        }
+        return _petIndexCache;
+    }
+
+    private static readonly SolidColorBrush CardPetBadgeBrush = FreezeBrush(178, 15, 25, 35);
+    private static readonly SolidColorBrush CardPetLabelBrush = FreezeBrush(210, 15, 25, 35);
+    private static readonly SolidColorBrush PetFallbackBrush = FreezeBrush(255, 99, 166, 222);
+    private static readonly SolidColorBrush PetTextBrush = FreezeBrush(255, 242, 246, 250);
+    private static readonly Typeface PetTypeface = new(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Pen PetBadgePen = FreezePen(FreezeBrush(210, 255, 138, 61), 1);
+
+    private static SolidColorBrush FreezeBrush(byte alpha, byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, red, green, blue));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Pen FreezePen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness);
+        pen.Freeze();
+        return pen;
     }
 
     private void RefreshTrayItems(bool force = false)
@@ -5526,6 +5876,13 @@ public sealed class DeskController : IDisposable
         _disposed = true;
         _notificationService.Dispose();
         _audioMonitor.Dispose();
+        _petTimer?.Stop();
+        _petTimer = null;
+        try { _petPeekWindow?.Dispose(); } catch { }
+        _petPeekWindow = null;
+        _view.PetDrawRequested -= DrawDesktopPet;
+        _view.PetPokeRequested -= OnPetPokeRequested;
+        _desktopPet.Dispose();
         if (!_exiting)
         {
             _exiting = true;

@@ -115,6 +115,9 @@ public sealed class DeskView : FrameworkElement
     public event Action<string>? RecentAppNewInstanceRequested;
     public event Action<string>? RecentAppDeleteRequested;
     public event Action? AppCatalogRequested;
+    public event Action? PetPokeRequested;
+    public event Action<DrawingContext>? PetDrawRequested;
+    public void InvalidatePet() => InvalidateVisual();
 
     private const double ModeButtonWidth = 94;
     private const double BottomControlHeight = 42;
@@ -408,6 +411,7 @@ public sealed class DeskView : FrameworkElement
         DrawBottomBar(dc, width, height);
         DrawCards(dc, width, height);
         DrawSplitters(dc, width, height);
+        PetDrawRequested?.Invoke(dc);
     }
 
     private void DrawTopBar(DrawingContext dc, double width)
@@ -1127,6 +1131,12 @@ public sealed class DeskView : FrameworkElement
             return null;
         }
 
+        if (State.PetEnabled && State.PetPlacement is { Visible: true } petPlacement
+            && petPlacement.Rect.Contains(point)
+            && point.Y >= petPlacement.Rect.Top + petPlacement.Rect.Height * 0.35)
+        {
+            return "pet:poke";
+        }
         var toolbar = GetCardToolbarLayout();
         foreach (var chip in toolbar.Chips)
         {
@@ -1433,6 +1443,7 @@ public sealed class DeskView : FrameworkElement
             AppLog.Write("DeskView: catalog click");
             AppCatalogRequested?.Invoke();
         }
+        else if (key == "pet:poke") PetPokeRequested?.Invoke();
         else if (key.StartsWith("layout:", StringComparison.Ordinal)) LayoutRequested?.Invoke(key.Substring("layout:".Length));
         else if (key == "reset") ResetRatiosRequested?.Invoke();
         else if (key.StartsWith("mode:", StringComparison.Ordinal)) ModeRequested?.Invoke(key.Substring("mode:".Length));
@@ -1707,6 +1718,12 @@ public sealed class DeskView : FrameworkElement
                 dc.DrawEllipse(brush, null, new Point(9, 12.5), 1.4, 1.4);
                 dc.DrawEllipse(brush, null, new Point(15, 12.5), 1.4, 1.4);
                 dc.DrawLine(pen, new Point(9, 16), new Point(15, 16));
+                break;
+            case IconKind.DesktopPet:
+                dc.DrawEllipse(brush, null, new Point(12, 12), 7.0, 7.0);
+                dc.DrawGeometry(null, pen, Geometry.Parse("M7.5,13.5 C4.5,11 4,7.5 6.5,7.5 C8,7.5 9,9 9.5,10.5 M16.5,13.5 C19.5,11 20,7.5 17.5,7.5 C16,7.5 15,9 14.5,10.5"));
+                dc.DrawEllipse(DarkInk, null, new Point(9.5, 12), 1.0, 1.0);
+                dc.DrawEllipse(DarkInk, null, new Point(14.5, 12), 1.0, 1.0);
                 break;
             case IconKind.Code:
                 dc.DrawGeometry(null, pen, CodeLeft);

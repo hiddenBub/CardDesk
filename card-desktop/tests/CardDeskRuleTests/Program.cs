@@ -188,6 +188,31 @@ Check("IDENT-05 This PC shell entry matches Explorer window by executable identi
     && ApplicationWindowResolver.IsMatch(thisPcTarget, thisPcWindow),
     $"hint={AppCatalog.ResolveExecutableHint(thisPcTarget)} score={ApplicationWindowResolver.Score(thisPcTarget, thisPcWindow)}");
 
+// Desktop pet layout and persistence rules (2026-12-30).
+var petColumns = new[]
+{
+    new PetRect(20, 68, 544, 905),
+    new PetRect(582, 68, 544, 905),
+    new PetRect(1144, 68, 544, 905),
+};
+var petCenter = PetLayoutEngine.Compute(petColumns, 1, petCardSelected: true);
+Check("PET-01 pet card highlighted renders centered inside itself", petCenter.Visible && petCenter.Peek == PetPeekSide.Inside && petCenter.Animating == false && petCenter.Card.Left == petColumns[1].Left && petCenter.Rect.Left > petCenter.Card.Left && petCenter.Rect.Right < petCenter.Card.Right && petCenter.Rect.Top > petCenter.Card.Top && petCenter.Rect.Bottom < petCenter.Card.Bottom, petCenter.ToString());
+var peekLeft = PetLayoutEngine.Compute(petColumns, 0, petCardSelected: false);
+var peekRight = PetLayoutEngine.Compute(petColumns, 2, petCardSelected: false);
+var peekTop = PetLayoutEngine.Compute(petColumns, 1, petCardSelected: false);
+Check("PET-02 left highlighted card peeks outside its right border", peekLeft.Peek == PetPeekSide.Right && peekLeft.Rect.Left >= peekLeft.Card.Right, peekLeft.ToString());
+Check("PET-03 right highlighted card peeks outside its left border", peekRight.Peek == PetPeekSide.Left && peekRight.Rect.Right <= peekRight.Card.Left, peekRight.ToString());
+Check("PET-04 center highlighted non-pet card peeks outside its top border", peekTop.Peek == PetPeekSide.Top && peekTop.Rect.Bottom <= peekTop.Card.Top, peekTop.ToString());
+var leaving = PetLayoutEngine.Compute(petColumns, 0, petCardSelected: false, animatingOut: true);
+Check("PET-05 walking out phase shifts peek further outside its edge", leaving.Animating && leaving.Rect.Left > peekLeft.Rect.Left, $"{peekLeft.Rect} -> {leaving.Rect}");
+Check("PET-06 peek size stays small relative to card", peekLeft.Rect.Width <= 88 && peekLeft.Rect.Height <= 88 && peekTop.Rect.Width <= 88, peekLeft.Rect.ToString());
+Check("PET-07 local pet is a first-class non-process app target", AppCatalog.Get("desktop-pet") is { IsLocalPet: true, Icon: IconKind.DesktopPet } && AppCatalog.GetCardPickerTargets().Any(target => target.IsLocalPet));
+Check("PET-08 local pet has no process patterns or launch path", AppCatalog.Get("desktop-pet") is { ProcessPatterns.Length: 0, LaunchPath: "" });
+Check("PET-09 peeks never enter the target card boundary",
+    peekLeft.Rect.Left >= peekLeft.Card.Right && peekRight.Rect.Right <= peekRight.Card.Left && peekTop.Rect.Bottom <= peekTop.Card.Top);
+Check("PET-10 left peek shifts outward while walking away", leaving.Rect.Left > peekLeft.Rect.Left && leaving.Animating);
+Check("PET-11 center pet remains inside C2 rather than peeking at edge", petCenter.Rect.Left >= petCenter.Card.Left && petCenter.Rect.Right <= petCenter.Card.Right && petCenter.Peek == PetPeekSide.Inside);
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

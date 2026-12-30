@@ -40,6 +40,7 @@ public enum IconKind
     Bluetooth,
     Search,
     Home,
+    DesktopPet,
 }
 
 public enum WindowAction
@@ -159,6 +160,28 @@ public sealed class DeskState
     public List<BottomQuickAction> QuickActions { get; set; } = new();
     public string BottomStatus { get; set; } = "";
     public bool IsDetail => ViewMode == "detail";
+    public string PetState { get; set; } = "idle";
+    public string PetStatusText { get; set; } = "本机状态 · 0 token";
+    public string PetPeekLabel { get; set; } = "";
+    public string PetSourceLabel { get; set; } = "内置回退";
+    public string PetDebugSummary { get; set; } = "";
+    public bool PetEnabled { get; set; }
+    public int PetCardIndex { get; set; } = -1;
+    public PetPlacementInfo? PetPlacement { get; set; }
+}
+
+public sealed class PetPlacementInfo
+{
+    public bool Visible { get; set; }
+    public bool Animating { get; set; }
+    public int Column { get; set; }
+    public int CardIndex { get; set; }
+    public PetPeekSide Side { get; set; }
+    public Rect Rect { get; set; }
+    public Rect Card { get; set; }
+    public string State { get; set; } = "idle";
+    public int Frame { get; set; }
+    public bool IsWalking { get; set; }
 }
 
 public sealed record StatusItemDefinition(
@@ -454,6 +477,7 @@ public sealed record ModeTarget(
         var process = (processName ?? "").ToLowerInvariant();
         return ProcessPatterns.Any(pattern => process.Contains(pattern.ToLowerInvariant()));
     }
+    public bool IsLocalPet => string.Equals(Key, "desktop-pet", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record ScenarioMode(
@@ -478,6 +502,15 @@ public static class ScenarioModes
         null,
         false,
         IconKind.Chat);
+
+    public static readonly ModeTarget DesktopPetTarget = new(
+        "desktop-pet",
+        "鲸鱼娘",
+        Array.Empty<string>(),
+        "",
+        null,
+        false,
+        IconKind.DesktopPet);
 
     public static readonly ModeTarget EdgeTarget = new(
         "edge",
@@ -573,6 +606,7 @@ public static class AppCatalog
     public static readonly ModeTarget[] All =
     {
         ScenarioModes.DshTarget,
+        ScenarioModes.DesktopPetTarget,
         ScenarioModes.EdgeTarget,
         ScenarioModes.ClashTarget,
         ScenarioModes.CodeTarget,
@@ -756,6 +790,10 @@ public static class AppCatalog
     public static ImageSource? GetInstalledIconSource(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
+        if (string.Equals(key, "desktop-pet", StringComparison.OrdinalIgnoreCase))
+        {
+            return AppIconCache.GetValueOrDefault("desktop-pet");
+        }
         if (!InstalledIconSources.TryGetValue(key, out var icon))
         {
             var app = InstalledAppService.GetAll().FirstOrDefault(item =>
@@ -775,6 +813,12 @@ public static class AppCatalog
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
         if (AppIconCache.TryGetValue(key, out var cached)) return cached;
+        if (string.Equals(key, "desktop-pet", StringComparison.OrdinalIgnoreCase))
+        {
+            var petIcon = DesktopPetIconCache.Icon;
+            AppIconCache[key] = petIcon;
+            return petIcon;
+        }
         ImageSource? icon = GetInstalledIconSource(key);
         if (icon is null)
         {
