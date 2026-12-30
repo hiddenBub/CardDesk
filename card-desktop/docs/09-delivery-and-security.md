@@ -2,10 +2,10 @@
 
 ## 1. 发布包
 
-`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.3.0），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
+`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.3.1），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
 
 ```
-artifacts\CardDesk-1.3.0-win-x64\
+artifacts\CardDesk-1.3.1-win-x64\
   Install-CardDesk.ps1 / .cmd
   Uninstall-CardDesk.ps1 / .cmd
   INSTALL.txt
@@ -14,7 +14,7 @@ artifacts\CardDesk-1.3.0-win-x64\
     NAudio*.dll、ZstdSharp.dll、System.Management.dll、runtimes\...
     pet-assets\clean\left|right|top|bottom.png
     VERSION.txt、SHA256SUMS.txt（19 个负载文件的 SHA-256）
-artifacts\CardDesk-1.3.0-win-x64.zip
+artifacts\CardDesk-1.3.1-win-x64.zip
 ```
 
 - 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
@@ -26,8 +26,8 @@ artifacts\CardDesk-1.3.0-win-x64.zip
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.3.0-win-x64
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.0-win-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.3.1-win-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.1-win-x64.zip
 ```
 
 ## 2. 安装器（Install-CardDesk.ps1 / .cmd）
@@ -63,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 
 ## 5. 数据、恢复与版本
 
-- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.3.0**（1.2.0 为首个带安装包的版本）），启动日志输出 `Main: CardDesk v1.3.0`，自检报告显示 `版本: 1.2.0`，卸载登记的 `DisplayVersion` 为 1.3.0。
+- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.3.1**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度）），启动日志输出 `Main: CardDesk v1.3.1`，自检报告显示 `版本: 1.2.0`，卸载登记的 `DisplayVersion` 为 1.3.1。
 - 卸载/升级时正在运行的 CardDesk 会先正常退出；实测日志依次出现 `Controller: Exit` → `Taskbar restored` → `DeskWindow: Closed` → `Main: disposed`，`recovery.json` 被删除，任务栏恢复可见。窗口样式与位置由既有的 `WindowManager.RestoreEverything` 还原。
 - 用户配置（`settings.json` 及备份、消息历史、日志）不受安装/升级/卸载影响（除非显式 `-RemoveUserData`）。
 
@@ -96,4 +96,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - `AppCatalog.GetAllTargets()` 过滤 `IsSelfTarget`；应用选择器 `GetCardPickerTargets()` 还按可执行文件名与自身进程比对去重；`AppCatalog.Get("carddesk")` 等查询返回 null。
 - `WindowManager.GetCandidates()` 排除 CardDesk 自身进程，因此最近应用/窗口接管不会把 CardDesk 自己当作候选。
 
-实测（1.2.0/1.3.0）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
+实测（1.2.0/1.3.0/1.3.1）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。

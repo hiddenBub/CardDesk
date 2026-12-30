@@ -15,7 +15,16 @@ namespace CardDesk;
 
 public sealed class AppCatalogWindow : Window
 {
+    // Logical rows scrolled per standard wheel notch (e.Delta = 120). With
+    // CanContentScroll=true the catalog offsets are measured in rows
+    // (viewport=7, extent=25). The catalog used to handle PreviewMouseWheel and
+    // MouseWheel without marking the event handled, so one notch added +10
+    // rows twice plus the default ScrollViewer step, effectively jumping to
+    // the end in a single notch. A single handled handler now moves one row.
+    private const double WheelStepPerNotch = 1.0;
     private bool _closing;
+    private ScrollViewer? _stage;
+    private int _wheelEvents;
     private static readonly Color[] Palette =
     {
         Color.FromRgb(255, 138, 61),
@@ -120,9 +129,16 @@ public sealed class AppCatalogWindow : Window
             VerticalContentAlignment = VerticalAlignment.Top,
             CanContentScroll = true,
         };
+        _stage = stage;
         stage.SetValue(ScrollViewer.PanningModeProperty, PanningMode.VerticalOnly);
-        stage.AddHandler(UIElement.PreviewMouseWheelEvent, new MouseWheelEventHandler((_, e) => ScrollSlowly(stage, -e.Delta / 12.0)), true);
-        stage.AddHandler(UIElement.MouseWheelEvent, new MouseWheelEventHandler((_, e) => ScrollSlowly(stage, -e.Delta / 12.0)), true);
+        stage.PreviewMouseWheel += (_, e) =>
+        {
+            _wheelEvents++;
+            if (ScrollSlowly(stage, -e.Delta * WheelStepPerNotch / 120.0))
+            {
+                e.Handled = true;
+            }
+        };
         var themedTrack = new Border
         {
             Width = 5,
@@ -193,15 +209,33 @@ public sealed class AppCatalogWindow : Window
         };
     }
 
-    private static void ScrollSlowly(ScrollViewer viewer, double delta)
+    /// <summary>Diagnostic snapshot used by the catalogscrollinfo test command.</summary>
+    public string ScrollDiagnostics
+    {
+        get
+        {
+            if (_stage is null) return "(no stage)";
+            var max = Math.Max(0, _stage.ExtentHeight - _stage.ViewportHeight);
+            return $"offset={_stage.VerticalOffset:0.##} viewport={_stage.ViewportHeight:0.##} extent={_stage.ExtentHeight:0.##} max={max:0.##} wheelEvents={_wheelEvents} stepPerNotch={WheelStepPerNotch}";
+        }
+    }
+
+    public void ScrollByNotchesForVerification(int notches)
+    {
+        if (_stage is null) return;
+        ScrollSlowly(_stage, notches * WheelStepPerNotch);
+    }
+
+    private static bool ScrollSlowly(ScrollViewer viewer, double delta)
     {
         var max = Math.Max(0, viewer.ExtentHeight - viewer.ViewportHeight);
         if (max <= 0)
         {
-            return;
+            return false;
         }
         viewer.ScrollToVerticalOffset(Math.Clamp(viewer.VerticalOffset + delta, 0, max));
         viewer.UpdateLayout();
+        return true;
     }
 
     private static ScrollViewer? FindScrollViewer(DependencyObject root)

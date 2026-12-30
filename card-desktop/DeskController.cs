@@ -4781,6 +4781,15 @@ public sealed class DeskController : IDisposable
             {
                 _appPicker?.ScrollToEndForVerification();
             }
+            else if (command == "catalogscrollinfo")
+            {
+                AppLog.Write("CatalogScroll: " + (_appCatalogWindow?.ScrollDiagnostics ?? "(catalog closed)"));
+            }
+            else if (command.StartsWith("catalogscrolltest:", StringComparison.Ordinal)
+                && int.TryParse(command.Substring("catalogscrolltest:".Length), out var catalogScrollNotches))
+            {
+                _appCatalogWindow?.ScrollByNotchesForVerification(catalogScrollNotches);
+            }
             else if (command == "openaddpicker")
             {
                 OpenAppPickerForCard(Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1)), adding: true);

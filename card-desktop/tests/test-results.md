@@ -842,3 +842,10 @@
 - 规则测试 94/94（新增 HOTKEY-01..06）；实机验证：11 项全部注册成功；真实按键 Ctrl+Alt+→/← 切换 C1↔C2；Ctrl+Alt+F 打开 PickerOpen；动态改绑 Ctrl+Alt+Down 生效且旧键失效、禁用生效、重绑定生效、Shift+R 与 Ctrl+Alt+Q 冲突被拒绝并保持默认；设置界面录制 Ctrl+Alt+G 保存成功并即时注册，随后恢复默认。截图确认设置区与录制状态。
 - 版本 1.3.0；发布包 artifacts/CardDesk-1.3.0-win-x64.zip（14,608,534 字节，SHA256 0A8AE8AE5F53A24B01301760E1DDCB998619E8DA5ECD7E80C0FF3CDBFDAA23FF）；ZIP 沙盒 PKG-01..10 ALL PASS；升级安装 pid 25612；dist/安装版/负载 DLL 哈希一致（7D175B2C2A656B6EB3C7D299FCD11DA15DBD52C545AE95446629968810673639）；HC-01..12 ALL PASS。
 - 文档：README.md、card-desktop/README.md、docs/09-delivery-and-security.md 更新至 1.3.0；新增 tests/hotkeys-1.3.md；tests/delivery-m5.md 增加历史版本说明。
+
+## 2026-12-30 R63：CardDesk 1.3.1 应用目录滚轮调慢
+- 根因：AppCatalogWindow 同时挂 PreviewMouseWheel 与 MouseWheel 两个处理器且均未标记 e.Handled；CanContentScroll=true 下偏移单位为行（viewport=7/extent=25/max=18），旧逻辑每格叠加 +10 行×2 加默认 ScrollViewer 处理，一格即钳制到顶/底。
+- 修复：单一 PreviewMouseWheel 处理器 + e.Handled=true，移除重复 MouseWheel 处理器；WheelStepPerNotch=1.0 行/标准滚轮格；ScrollSlowly 返回 bool 避免空滚时吞事件；新增 ScrollDiagnostics 与控制器命令 catalogscrollinfo / catalogscrolltest:<行数>。右侧自绘滚动条拖动与触摸平移不变。
+- 验证：1.3.1 实机（pid 5180）打开应用目录，初始 offset=0 viewport=7 extent=25 max=18 wheelEvents=0 stepPerNotch=1；真实滚轮向下 1 格→offset=1、再 4 格→offset=5、再 10 格→offset=15；catalogscrolltest:10→18、catalogscrolltest:-100→0；截图确认向下 5 格后首行由“360压缩”变为“写字板”，恰好 5 行。
+- 构建 0 警告；规则测试 94/94；发布包 artifacts/CardDesk-1.3.1-win-x64.zip（14,609,027 字节，SHA256 3AE31520427DF0028F85A641738CDDBB0B5D5424DA66FB7AAD337E6B2B3F24DE）；ZIP 沙盒 PKG-01..10 ALL PASS；升级安装 1.3.1 成功（11 项热键注册成功）；负载/安装版/dist DLL 哈希一致 D9BD8C8FEC9197440D480E1551DAC7F43AAD86C2020DB0216BC64F17723276E1；HC-01..12 ALL PASS；用户配置与默认热键未变。
+- 文档：新增 tests/catalog-scroll-1.3.1.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md 更新版本/链接。
