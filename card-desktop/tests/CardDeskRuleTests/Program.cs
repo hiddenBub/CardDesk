@@ -292,6 +292,23 @@ Check("OPS-01 self-check report includes version/runtime/windows/recovery/settin
     && selfCheckReport.Contains("2.0MB 归档数=1")
     && selfCheckReport.Contains("桌宠: 来源=本机 whale-girl"));
 
+// Milestone 3: configurable adoption exclusions.
+WindowManager.SetUserExcludedProcesses(new[] { "notepad", "task*", " Task* ", "" });
+Check("EXCL-01 exclusion list normalizes and supports prefix wildcard",
+    WindowManager.IsUserExcludedProcess("notepad")
+    && WindowManager.IsUserExcludedProcess("TaskMgr")
+    && !WindowManager.IsUserExcludedProcess("msedge"));
+WindowManager.SetUserExcludedProcesses(Array.Empty<string>());
+Check("EXCL-02 clearing exclusions restores normal adoption", !WindowManager.IsUserExcludedProcess("notepad"));
+var exclusionSettings = new DeskSettings { ExcludedProcesses = new List<string> { " Notepad ", "notepad", "task*", "" } };
+exclusionSettings.Normalize();
+Check("EXCL-03 settings normalize trims/dedupes exclusions",
+    exclusionSettings.ExcludedProcesses.SequenceEqual(new[] { "notepad", "task*" }),
+    string.Join("|", exclusionSettings.ExcludedProcesses));
+var exclusionClone = exclusionSettings.Clone();
+exclusionClone.ExcludedProcesses.Add("other");
+Check("EXCL-04 settings clone deep-copies exclusions", exclusionSettings.ExcludedProcesses.Count == 2);
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

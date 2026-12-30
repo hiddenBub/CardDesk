@@ -297,6 +297,8 @@ public sealed class DeskSettings
     public bool CycleModeEnabled { get; set; } = false;
     public int CycleIntervalMinutes { get; set; } = 10;
     public bool RunAsAdministrator { get; set; } = false;
+    /// <summary>Process names (case-insensitive, optional trailing *) CardDesk must never adopt or park.</summary>
+    public List<string> ExcludedProcesses { get; set; } = new();
 
     public DeskSettings Clone()
     {
@@ -325,6 +327,7 @@ public sealed class DeskSettings
             CycleModeEnabled = CycleModeEnabled,
             CycleIntervalMinutes = CycleIntervalMinutes,
             RunAsAdministrator = RunAsAdministrator,
+            ExcludedProcesses = (ExcludedProcesses ?? new()).ToList(),
         };
     }
 
@@ -364,6 +367,12 @@ public sealed class DeskSettings
             Cards = Cards.Take(12).ToList();
         }
         CycleIntervalMinutes = Math.Clamp(CycleIntervalMinutes <= 0 ? 10 : CycleIntervalMinutes, 1, 240);
+        ExcludedProcesses = (ExcludedProcesses ?? new())
+            .Select(item => (item ?? "").Trim().ToLowerInvariant())
+            .Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(64)
+            .ToList();
         while (Cards.Count < 3)
         {
             Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0 });

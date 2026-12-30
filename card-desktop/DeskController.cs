@@ -158,6 +158,7 @@ public sealed class DeskController : IDisposable
         };
         _settings = SettingsStore.Load();
         _settings.Normalize();
+        ApplyExcludedProcesses();
         _petIndexCache = -1;
         _state = new DeskState
         {
@@ -209,6 +210,7 @@ public sealed class DeskController : IDisposable
         _backdropHandle = backdropHandle;
         _started = true;
         AppLog.Write("Controller: Start");
+        AppLog.Write("Display: " + DescribeDisplay());
         AppCatalog.RefreshInstalledTargets();
         NormalizeDuplicateIdentityBindings();
         RefreshTrayItems(force: true);
@@ -4180,8 +4182,9 @@ public sealed class DeskController : IDisposable
                 if (accepted && !_exiting && result is not null)
                 {
                     var previousAdmin = _settings.RunAsAdministrator;
-                    _settings = result;
+                _settings = result;
                 _settings.Normalize();
+                ApplyExcludedProcesses();
                 _state.CurrentMode = _settings.CurrentMode;
                 _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
                 _state.CycleModeEnabled = _settings.CycleModeEnabled;
@@ -4679,6 +4682,22 @@ public sealed class DeskController : IDisposable
                 {
                     AppLog.Warn("Settings: manual backup failed " + error.Message);
                 }
+            }
+            else if (command.StartsWith("exclude:", StringComparison.Ordinal))
+            {
+                var rawExclude = rawCommand.Substring("exclude:".Length);
+                _settings.ExcludedProcesses = rawExclude
+                    .Split(new[] { ',', '，', ';', '；', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(item => item.Trim().ToLowerInvariant())
+                    .Where(item => item.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                ApplyExcludedProcesses();
+                SettingsStore.Save(_settings);
+                AppLog.Write("Exclusions: updated [" + string.Join(",", _settings.ExcludedProcesses) + "]");
+                SetBottomStatus(_settings.ExcludedProcesses.Count == 0
+                    ? "已清空排除托管进程"
+                    : "已排除托管进程：" + string.Join(", ", _settings.ExcludedProcesses), 5000);
             }
             else if (command == "petselect")
             {
@@ -5282,6 +5301,8 @@ public sealed class DeskController : IDisposable
                 PetSource = _desktopPet.SourceLabel,
                 PetState = _desktopPet.ActiveState,
                 SelectedCard = card is null ? "-" : $"C{_selectedCardIndex + 1}[{card.AppKey}]",
+                Display = DescribeDisplay(),
+                ExcludedProcesses = string.Join(", ", _settings.ExcludedProcesses),
             };
             SelfCheckService.WriteReport(input);
             AppLog.Write("SelfCheck: report written version=" + input.Version + " pid=" + input.ProcessId
@@ -5299,6 +5320,39 @@ public sealed class DeskController : IDisposable
     private static bool IsPetCardCard(CardConfig card)
     {
         return card is not null && string.Equals(card.AppKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void ApplyExcludedProcesses()
+    {
+        WindowManager.SetUserExcludedProcesses(_settings.ExcludedProcesses);
+        if (_settings.ExcludedProcesses.Count > 0)
+        {
+            AppLog.Write("Exclusions: " + string.Join(",", _settings.ExcludedProcesses));
+        }
+    }
+
+    /// <summary>Short display/DPI summary used by diagnostics and startup log.</summary>
+    private string DescribeDisplay()
+    {
+        try
+        {
+            var screens = System.Windows.Forms.Screen.AllScreens;
+            var parts = screens.Select(screen =>
+                screen.DeviceName + "=" + screen.Bounds.Width + "x" + screen.Bounds.Height
+                + (screen.Primary ? "(primary)" : "")
+                + (screen.WorkingArea.X + "," + screen.WorkingArea.Y + "," + screen.WorkingArea.Width + "x" + screen.WorkingArea.Height));
+            double scale = 1.0;
+            try
+            {
+                scale = VisualTreeHelper.GetDpi(_view).DpiScaleX;
+            }
+            catch { }
+            return screens.Length + " 屏 [" + string.Join("; ", parts) + "] DPI缩放=" + scale.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+        catch (Exception error)
+        {
+            return "unavailable: " + error.Message;
+        }
     }
 
     private void InitializeDesktopPet()

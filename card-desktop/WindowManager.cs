@@ -99,6 +99,37 @@ public sealed class WindowManager
         "LockApp",
     };
 
+    // User-configured processes CardDesk must leave completely alone. Entries
+    // are lower-case process names; a trailing * works as a prefix wildcard.
+    private static volatile string[] _userExcludedProcesses = Array.Empty<string>();
+
+    public static void SetUserExcludedProcesses(IEnumerable<string>? entries)
+    {
+        _userExcludedProcesses = (entries ?? Array.Empty<string>())
+            .Select(item => (item ?? "").Trim().ToLowerInvariant())
+            .Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public static bool IsUserExcludedProcess(string? processName)
+    {
+        var name = (processName ?? "").Trim().ToLowerInvariant();
+        if (name.Length == 0) return false;
+        foreach (var entry in _userExcludedProcesses)
+        {
+            if (entry.EndsWith("*", StringComparison.Ordinal))
+            {
+                if (name.StartsWith(entry.Substring(0, entry.Length - 1), StringComparison.Ordinal)) return true;
+            }
+            else if (string.Equals(name, entry, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static readonly HashSet<string> NativeChromeClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "CASCADIA_HOSTING_WINDOW_CLASS",
@@ -254,7 +285,8 @@ public sealed class WindowManager
                 return true;
             }
             var processName = GetProcessName(processId);
-            if (string.IsNullOrEmpty(processName) || ExcludedProcesses.Contains(processName))
+            if (string.IsNullOrEmpty(processName) || ExcludedProcesses.Contains(processName)
+                || IsUserExcludedProcess(processName))
             {
                 return true;
             }

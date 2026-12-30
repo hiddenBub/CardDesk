@@ -776,3 +776,10 @@
 - 构建 0 警告 0 错误；规则测试 59/59 通过（新增 OPS-01）。
 - 实机：Main: CardDesk v1.1.0；settings.json.bak / settings.startup-backup.json 生成；selfcheck 命令输出包含版本/进程/托管窗口/手势/恢复快照/配置摘要/日志归档；日志轮转已产生归档。
 - 部署哈希 F5A6177694EEC7706ADCF7D65CC1E306B10774371CE08F060C25E2A01F4ED7BE。
+
+## 2026-12-30 R54：里程碑 3 第一批（排除托管规则、显示器诊断、健康回归脚本）
+- DeskSettings.ExcludedProcesses + 设置窗口输入区 + WindowManager 候选跳过 + 命令 exclude:。
+- SelfCheck 增加显示器/DPI 与排除进程；启动日志输出 Display:。
+- tests/carddesk-health-check.ps1：构建/测试/安装哈希/自检刷新/恢复快照/日志等级回归；实机 HC-03..11 全部 PASS。
+- 构建 0 警告 0 错误；规则测试 63/63 通过；部署哈希 9A6E101D6313FDDE4AC383A8AA90DEBE91C5298A2C035D03D70E338E3C212195。
+- 实机 exclude:notepad 测试：记事本窗口未被接管、未离屏；exclude: 清空后设置恢复。

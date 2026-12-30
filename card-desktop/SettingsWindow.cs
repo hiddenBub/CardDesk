@@ -40,6 +40,7 @@ public sealed class SettingsWindow : Window
     private TextBlock _networkStatus = null!;
     private ComboBox _wifiProfiles = null!;
     private Button _wifiConnectButton = null!;
+    private TextBox _excludedProcessesBox = null!;
     private bool _syncingVolume;
     private bool _suppressDeactivatedClose;
     private bool _closing;
@@ -52,6 +53,7 @@ public sealed class SettingsWindow : Window
         _cycleModeCheck = new CheckBox();
         _runAsAdministratorCheck = new CheckBox();
         _cycleIntervalBox = new TextBox();
+        _excludedProcessesBox = new TextBox();
         _draft = current.Clone();
         _draft.Normalize();
 
@@ -295,6 +297,25 @@ public sealed class SettingsWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
         });
 
+        body.Children.Add(SectionTitle("排除托管的进程"));
+        _excludedProcessesBox.Background = SurfaceAltBrush;
+        _excludedProcessesBox.Foreground = TextPrimary;
+        _excludedProcessesBox.BorderBrush = StrokeBrush;
+        _excludedProcessesBox.BorderThickness = new Thickness(1);
+        _excludedProcessesBox.Padding = new Thickness(9, 6, 9, 6);
+        _excludedProcessesBox.FontSize = 12;
+        _excludedProcessesBox.Margin = new Thickness(0, 0, 0, 6);
+        _excludedProcessesBox.ToolTip = "进程名，逗号或空格分隔；末尾 * 表示前缀匹配。例：notepad, task*";
+        body.Children.Add(_excludedProcessesBox);
+        body.Children.Add(new TextBlock
+        {
+            Text = "这些进程的窗口不会被 CardDesk 自动接管、停放或隐藏（例：notepad, msedge*）。显式绑定也需先从该列表移除；保存后立即生效。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
         body.Children.Add(SectionTitle("桌面壁纸"));
         _wallpaperLabel = new TextBlock
         {
@@ -502,6 +523,7 @@ public sealed class SettingsWindow : Window
         _cycleModeCheck.IsChecked = _draft.CycleModeEnabled;
         _cycleIntervalBox.Text = _draft.CycleIntervalMinutes.ToString();
         _runAsAdministratorCheck.IsChecked = _draft.RunAsAdministrator;
+        _excludedProcessesBox.Text = string.Join(", ", _draft.ExcludedProcesses ?? new List<string>());
     }
 
     private void RestoreDefaults()
@@ -514,6 +536,7 @@ public sealed class SettingsWindow : Window
         _draft.CycleModeEnabled = false;
         _draft.CycleIntervalMinutes = 10;
         _draft.RunAsAdministrator = false;
+        _draft.ExcludedProcesses = new List<string>();
         _draft.CurrentPage = 0;
         SyncControls();
         UpdateWallpaperLabel();
@@ -672,6 +695,12 @@ public sealed class SettingsWindow : Window
         _draft.Normalize();
         _draft.CycleModeEnabled = _cycleModeCheck.IsChecked == true;
         _draft.RunAsAdministrator = _runAsAdministratorCheck.IsChecked == true;
+        _draft.ExcludedProcesses = (_excludedProcessesBox.Text ?? "")
+            .Split(new[] { ',', '，', ';', '；', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(item => item.Trim().ToLowerInvariant())
+            .Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         if (int.TryParse(_cycleIntervalBox.Text, out var cycleMinutes))
         {
             _draft.CycleIntervalMinutes = Math.Clamp(cycleMinutes, 1, 240);

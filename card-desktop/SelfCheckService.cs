@@ -32,6 +32,8 @@ public sealed class SelfCheckInput
     public string PetSource { get; set; } = "";
     public string PetState { get; set; } = "";
     public string SelectedCard { get; set; } = "";
+    public string Display { get; set; } = "";
+    public string ExcludedProcesses { get; set; } = "";
 }
 
 /// <summary>
@@ -51,6 +53,8 @@ public static class SelfCheckService
         sb.AppendLine("版本: " + (string.IsNullOrWhiteSpace(input.Version) ? "unknown" : input.Version));
         sb.AppendLine("进程: pid=" + input.ProcessId + " 管理员=" + (input.Elevated ? "是" : "否"));
         sb.AppendLine("当前高亮卡: " + (string.IsNullOrWhiteSpace(input.SelectedCard) ? "-" : input.SelectedCard));
+        sb.AppendLine("显示器: " + (string.IsNullOrWhiteSpace(input.Display) ? "-" : input.Display));
+        sb.AppendLine("排除托管的进程: " + (string.IsNullOrWhiteSpace(input.ExcludedProcesses) ? "(无)" : input.ExcludedProcesses));
         sb.AppendLine("布局: " + input.Layout + " 卡片数=" + input.CardCount + " 托管窗口=" + input.ManagedWindows
             + " 后台停放=" + input.ParkedWindows + " 视图隐藏=" + input.ViewHiddenWindows);
         sb.AppendLine("触摸板边缘手势: 已启动=" + (input.GesturesStarted ? "是" : "否")
