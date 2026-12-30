@@ -36,6 +36,7 @@ public sealed class DeskController : IDisposable
     private string _lastAudioWatchedSignature = "";
     private bool _lastAudioPollState;
     private int _lastAudioErrorCount;
+    private DateTime _nextMemoryTrimUtc = DateTime.MinValue;
     private bool _notificationBaselineReady;
     private string _lastNotificationStatus = "";
     private readonly Dictionary<IntPtr, string> _lastWindowTitles = new();
@@ -88,7 +89,8 @@ public sealed class DeskController : IDisposable
     private AppCatalogWindow? _appCatalogWindow;
     private DetailTopShieldWindow? _detailTopShield;
     private CardCornerMaskWindow? _cornerMask;
-    private Process? _edgeGlideProcess;
+    private readonly CardDesk.EdgeGestures.EmbeddedEdgeGestureService _edgeGestures;
+    private EdgeGestureHudWindow? _edgeGestureHud;
     private ManagedKeyboardGuard? _keyboardGuard;
     private ManagedMouseGuard? _mouseGuard;
     private DispatcherTimer? _windowGuardTimer;
@@ -117,6 +119,13 @@ public sealed class DeskController : IDisposable
     public DeskController(DeskView view)
     {
         _view = view;
+        _edgeGestures = new CardDesk.EdgeGestures.EmbeddedEdgeGestureService(action =>
+            _view.Dispatcher.BeginInvoke(action));
+        _edgeGestures.HudFeedbackRequested += feedback =>
+        {
+            _edgeGestureHud ??= new EdgeGestureHudWindow();
+            _edgeGestureHud.ShowFeedback(feedback);
+        };
         _settings = SettingsStore.Load();
         _settings.Normalize();
         _state = new DeskState
@@ -180,7 +189,7 @@ public sealed class DeskController : IDisposable
         BuildSlots();
         _view.InvalidateVisual();
         _timer.Start();
-        StartEdgeGlideHelper();
+        StartEmbeddedEdgeGestures();
         _keyboardGuard = new ManagedKeyboardGuard
         {
             ShouldBlockForeground = handle => _managed.Any(item => item.Handle == handle),
@@ -204,6 +213,7 @@ public sealed class DeskController : IDisposable
             UpdateSelectedCardFromForeground();
         };
         _windowGuardTimer.Start();
+        _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(8);
         _ = ApplyConfigurationAsync("正在载入卡片…", "车机桌面已就绪");
     }
 
@@ -2915,6 +2925,18 @@ public sealed class DeskController : IDisposable
         ShowWeChatCornerToast();
         RefreshRecentApps();
         _view.InvalidateVisual();
+        if (DateTime.UtcNow >= _nextMemoryTrimUtc && !_exiting && _settingsWindow is null && _appPicker is null && _appCatalogWindow is null && _messageCenterWindow is null)
+        {
+            _nextMemoryTrimUtc = DateTime.UtcNow.AddSeconds(30);
+            try
+            {
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
+            }
+            catch { }
+        }
     }
 
     private void AddOrMergeWeChatMessage(string text, bool merge)
@@ -5309,57 +5331,20 @@ public sealed class DeskController : IDisposable
         return tray;
     }
 
-    private void StartEdgeGlideHelper()
+    private void StartEmbeddedEdgeGestures()
     {
         if (_exiting)
         {
             return;
         }
-        try
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, "EdgeGlide.exe");
-            if (!File.Exists(path))
-            {
-                AppLog.Write("EdgeGlide: helper not found");
-                return;
-            }
-            var existingHelpers = Process.GetProcessesByName("EdgeGlide");
-            if (existingHelpers.Length > 0)
-            {
-                _edgeGlideProcess = existingHelpers[0];
-                AppLog.Write("EdgeGlide: adopted existing pid=" + _edgeGlideProcess.Id);
-                return;
-            }
-            var start = new ProcessStartInfo
-            {
-                FileName = path,
-                WorkingDirectory = AppContext.BaseDirectory,
-                UseShellExecute = false,
-            };
-            start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
-            _edgeGlideProcess = Process.Start(start);
-            AppLog.Write("EdgeGlide: started pid=" + (_edgeGlideProcess?.Id.ToString() ?? "null"));
-        }
-        catch (Exception error)
-        {
-            AppLog.Write("EdgeGlide start error: " + error.Message);
-        }
+        _edgeGestures.Start();
     }
 
     private void StopEdgeGlideHelper()
     {
-        try
-        {
-            if (_edgeGlideProcess is not null && !_edgeGlideProcess.HasExited)
-            {
-                _edgeGlideProcess.Kill(entireProcessTree: true);
-                AppLog.Write("EdgeGlide: stopped");
-            }
-        }
-        catch
-        {
-        }
-        _edgeGlideProcess = null;
+        _edgeGestures.Stop();
+        try { _edgeGestureHud?.Close(); } catch { }
+        _edgeGestureHud = null;
     }
 
     private void RestoreEverything()
