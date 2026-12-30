@@ -120,9 +120,10 @@
 ## 还原与卸载
 
 - **还原桌面**：按 `Ctrl+Alt+Q`，或打开顶部右侧托盘下拉 → **还原桌面并退出**。
-- **取消自启动**：运行 `%LOCALAPPDATA%\Programs\CardDesk\CardDesk.exe --remove-autostart`。
-- **重新启用自启动**：运行同目录 `CardDesk.exe --install-autostart`。
-- **卸载**：先还原桌面并退出，删除 `%LOCALAPPDATA%\Programs\CardDesk`、`%LOCALAPPDATA%\CardDesk` 和开始菜单快捷方式即可。
+- **取消/启用自启动**：运行 `CardDesk.exe --remove-autostart` / `CardDesk.exe --install-autostart`。
+- **安装/升级（1.2.0，按用户、无需管理员）**：解压 `CardDesk-1.2.0-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
+- **卸载**：在“设置 → 应用 → 已安装的应用”中选择 CardDesk 卸载，或运行安装目录的 `Uninstall-CardDesk.cmd` / `Uninstall-CardDesk.ps1`。卸载会先让 CardDesk 正常退出并还原被接管的窗口与任务栏、清理自启动/快捷方式/程序文件，默认保留 `%LOCALAPPDATA%\CardDesk` 用户数据；`-RemoveUserData` 才会删除数据。
+- 详细说明见 [docs/09-delivery-and-security.md](docs/09-delivery-and-security.md)，验证记录见 [tests/delivery-m5.md](tests/delivery-m5.md)。
 
 ## 说明与限制
 
@@ -154,6 +155,15 @@ dotnet publish .\card-desktop\CardDesk.csproj -c Release -o .\card-desktop\dist
 ```
 
 `--preview <png>` 可生成界面预览图；`--diagnostics <txt>` 可输出 DSH 指标与窗口列表诊断。
+
+发布包与 CI：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Build-Package.ps1
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.2.0-win-x64
+```
+
+`.github/workflows/ci.yml` 在 windows-latest 上执行 Release 构建（warnings as errors）、规则测试、manifest 提权检查、打包和安装器沙盒测试，并上传 ZIP 产物。
 
 
 

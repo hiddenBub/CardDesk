@@ -819,3 +819,13 @@
 - 移除强制 GC/清空工作集策略（含 90 秒压缩 GC 试验），解决 GC 抖动；NetworkOnline 按需+15s 缓存；音频监控空闲退避；托盘扫描 15s；桌宠偷看窗口去重更新并复用 PetPlacementInfo；窗口守卫 50ms→150ms。
 - 实测：CPU 8.6%→1.9%，OnTick 86.6→15.95ms/s，累计分配 45s 656MB→生命周期 33.8MB，私有内存 176–250MB→173–210MB，空闲渲染 1.0/s；记事本开关最近应用刷新回归通过。
 - 构建 0 警告 0 错误；规则测试 86/86 通过；HC-01..12 ALL PASS；部署哈希 211ACB389AA31F36CAAEA344DF1154C25EEB04214093D2945A2681D68CD5D0C1。
+
+## 2026-12-30 R60：里程碑 5（安装包、卸载还原、权限最小化与 CI）
+- 版本升级到 1.2.0；新增 packaging/（Build-Package.ps1、Install-CardDesk.ps1/.cmd、Uninstall-CardDesk.ps1/.cmd、Test-PackageInstall.ps1）与 .github/workflows/ci.yml、docs/09-delivery-and-security.md、tests/delivery-m5.md。
+- 生成 artifacts/CardDesk-1.2.0-win-x64.zip（14,600,312 字节，SHA256 68CEEE97C4D67CDE264C2EC04B1774B1C1542FEAA4B57F3278ACD23936D6FCE7）；负载 19 个文件逐一 SHA-256 校验，含桌宠素材与卸载器。
+- 沙盒测试（发布目录与 ZIP 各一次）PKG-01..10 全部 PASS；真实运行实例在测试期间不受影响。
+- 实机升级：安装器让运行中的 1.1.0 正常退出并还原任务栏，再安装 1.2.0（pid 4680，自检 管理员=否、托管窗口=2、任务栏隐藏），清理旧残留，注册 HKCU 卸载项/快捷方式/自启动，用户设置保留。
+- 实机卸载（运行中）：自动退出并还原窗口/任务栏，删除安装目录并清空恢复快照，移除 Run 值、Uninstall 键、开始菜单快捷方式，保留用户数据。
+- 实机全新安装（-Autostart）：pid 42240，自检 1.2.0；dist/安装版/包负载 DLL 哈希一致（C9326F0C...303）；warnaserror 构建 0 警告；规则测试 86/86；HC-01..12 ALL PASS。
+- 权限最小化：manifest asInvoker（CI 强制校验）；安装/卸载全程普通用户、无 UAC。
+- 未在 GitHub Actions 远端实际运行（本机逐条执行等价命令）；发布包为框架依赖；管理员实例卸载需先手动退出。

@@ -1,0 +1,67 @@
+name: CardDesk CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  build-test-package:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Verify least-privilege manifest
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -Raw card-desktop/app.manifest
+          if ($manifest -notmatch 'requestedExecutionLevel[^>]*level="asInvoker"') {
+            throw 'app.manifest must request asInvoker'
+          }
+          if ($manifest -match 'requireAdministrator|highestAvailable') {
+            throw 'app.manifest must not request elevation'
+          }
+
+      - name: Build (Release, warnings as errors)
+        shell: pwsh
+        run: dotnet build card-desktop/CardDesk.csproj -c Release --nologo -warnaserror
+
+      - name: Rule tests
+        shell: pwsh
+        run: dotnet run --project card-desktop/tests/CardDeskRuleTests/CardDeskRuleTests.csproj -c Release --no-restore
+
+      - name: Build package and record version
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop/packaging/Build-Package.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @(([xml](Get-Content -Raw card-desktop/CardDesk.csproj)).Project.PropertyGroup.Version)[0]
+          "PACKAGE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Installer smoke test
+        shell: pwsh
+        run: |
+          $package = "artifacts/CardDesk-$env:PACKAGE_VERSION-win-x64"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop/packaging/Test-PackageInstall.ps1 -PackageDir $package
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CardDesk-${{ env.PACKAGE_VERSION }}-win-x64
+          path: artifacts/CardDesk-${{ env.PACKAGE_VERSION }}-win-x64.zip
+          if-no-files-found: error

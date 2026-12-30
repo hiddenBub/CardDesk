@@ -1,0 +1,88 @@
+# 09 交付、安装卸载与权限最小化
+
+## 1. 发布包
+
+`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.2.0），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
+
+```
+artifacts\CardDesk-1.2.0-win-x64\
+  Install-CardDesk.ps1 / .cmd
+  Uninstall-CardDesk.ps1 / .cmd
+  INSTALL.txt
+  app\
+    CardDesk.exe / CardDesk.dll / CardDesk.deps.json / CardDesk.runtimeconfig.json
+    NAudio*.dll、ZstdSharp.dll、System.Management.dll、runtimes\...
+    pet-assets\clean\left|right|top|bottom.png
+    VERSION.txt、SHA256SUMS.txt（19 个负载文件的 SHA-256）
+artifacts\CardDesk-1.2.0-win-x64.zip
+```
+
+- 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
+- 打包只包含运行必需的负载，之前手工遗留的 EdgeGlide、deploy-test.txt 等旧文件会被清理掉（安装时 `robocopy /MIR` 镜像到安装目录）。
+- 安装脚本在复制前逐个校验 `SHA256SUMS.txt`，缺少校验清单或任一文件不匹配都会拒绝安装。
+
+用法：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.2.0-win-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.2.0-win-x64.zip
+```
+
+## 2. 安装器（Install-CardDesk.ps1 / .cmd）
+
+- 默认安装到 `%LOCALAPPDATA%\Programs\CardDesk`；只写当前用户目录、HKCU 注册表与当前用户开始菜单，**不需要管理员权限**。
+- 流程：
+  1. 校验安装包负载（`SHA256SUMS.txt` 全量比对 + 必需文件与 `pet-assets\clean` 检查）。
+  2. 规范化安装目录；如果目录已有文件但不像 CardDesk 安装目录（没有 CardDesk.exe/dll），拒绝覆盖。
+  3. 若检测到**该安装目录下**正在运行的 CardDesk，通过命令文件发送 `exit` 并最多等待 25 秒正常退出（还原窗口/任务栏）；超时默认报错提示，可用 `-ForceStop` 强制结束。
+  4. `robocopy /MIR` 把干净的 `app\` 镜像到安装目录（同时清掉旧版本残留文件），再复制卸载脚本并写入 `install-info.json`（版本、安装目录、时间、自启动状态）。
+  5. 注册：开始菜单 `CardDesk.lnk`；`HKCU\...\Run\CardDesk`（已存在则更新为新路径，或显式 `-Autostart` 启用，`-NoAutostart` 移除）；`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\CardDesk`（DisplayName、DisplayVersion、Publisher、InstallLocation、DisplayIcon、UninstallString、QuietUninstallString、InstallDate、EstimatedSize、NoModify/NoRepair），因此出现在“设置 → 应用 → 已安装的应用”中。
+  6. 默认启动 CardDesk（`-NoStart` 可跳过）。
+- 参数：`-InstallDir`、`-NoStart`、`-Autostart`、`-NoAutostart`、`-ForceStop`、`-NoRegistry`（测试模式：跳过注册表与快捷方式）。
+- 升级/重装不会修改 `%LOCALAPPDATA%\CardDesk` 内的设置、备份、消息历史与日志。
+
+## 3. 卸载器（Uninstall-CardDesk.ps1 / .cmd）
+
+- 由“应用和功能”的 UninstallString（`powershell.exe -NoProfile -ExecutionPolicy Bypass -File <安装目录>\Uninstall-CardDesk.ps1`）或安装目录里的 `Uninstall-CardDesk.cmd` 调用；未传 `-InstallDir` 时从脚本所在目录推断，再退回默认安装目录。
+- 卸载步骤：
+  1. 只筛选位于本安装目录下的 CardDesk 进程（`-NoRegistry` 测试模式严格按路径，不触碰其他实例）；已注册安装遇到 elevated/路径不可读实例时会回退到正在运行的 CardDesk 实例。
+  2. 写入 `exit` 命令并等待最多 25 秒：正常路径会走统一退出事务，恢复所有被接管窗口与任务栏、删除 `recovery.json`。超时后强制结束进程，并在删除程序前运行 `CardDesk.exe --restore-recovery` 还原异常退出留下的窗口与任务栏；若快照仍存在会明确警告。
+  3. 仅当 `HKCU\...\Run\CardDesk` 指向本安装目录时才移除；仅当开始菜单 `CardDesk.lnk` 指向本安装目录时才移除；删除 HKCU 卸载登记。
+  4. 默认保留 `%LOCALAPPDATA%\CardDesk`（设置、备份、消息历史、日志、自检报告），`-RemoveUserData` 才删除。
+  5. 删除安装目录中的全部文件；若运行中的脚本/包装器短暂占用文件，会由分离的隐藏 PowerShell 进程在约 1.2 秒后完成目录清理。
+- 限制：如果 CardDesk 是以管理员身份启动且当前卸载进程无权结束它，脚本会报错并提示先手动退出后再卸载；不会强行删除正在占用的文件。
+
+## 4. 权限最小化
+
+- `app.manifest` 的 `requestedExecutionLevel` 为 `asInvoker`；CI 中显式校验，禁止改成 `requireAdministrator`/`highestAvailable`。
+- 安装、升级、卸载、自启动、开始菜单与卸载登记全部是**按用户**操作（LOCALAPPDATA/HKCU），实测在不提权的普通用户 shell 中完整通过。
+- 需要管理员权限的唯一场景是用户显式开启“以管理员身份启动”（设置窗口内有明确说明，会弹 UAC），用于接管管理员权限窗口（如管理员任务管理器）；默认关闭，自检报告会显示 `管理员=否/是`。
+- 后续若要让管理员模式只覆盖“接管高权限窗口”这一能力，可再拆分高权限 helper；当前模型已确保默认权限最小、提权仅按需且可撤销。
+
+## 5. 数据、恢复与版本
+
+- 版本号来自 `CardDesk.csproj` 的 `<Version>`（本轮升级到 **1.2.0**），启动日志输出 `Main: CardDesk v1.2.0`，自检报告显示 `版本: 1.2.0`，卸载登记的 `DisplayVersion` 为 1.2.0。
+- 卸载/升级时正在运行的 CardDesk 会先正常退出；实测日志依次出现 `Controller: Exit` → `Taskbar restored` → `DeskWindow: Closed` → `Main: disposed`，`recovery.json` 被删除，任务栏恢复可见。窗口样式与位置由既有的 `WindowManager.RestoreEverything` 还原。
+- 用户配置（`settings.json` 及备份、消息历史、日志）不受安装/升级/卸载影响（除非显式 `-RemoveUserData`）。
+
+## 6. 持续集成
+
+`.github/workflows/ci.yml`（windows-latest，push 到 main / PR / 手动触发）：
+
+1. `actions/checkout@v4` + `actions/setup-dotnet@v4`（8.0.x）。
+2. 校验 `app.manifest` 必须为 `asInvoker`，不得请求提权。
+3. `dotnet build -c Release -warnaserror`（本机已验证 0 警告）。
+4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（86 项）。
+5. `packaging/Build-Package.ps1` 生成发布目录与 ZIP，并把版本写入 `GITHUB_ENV`。
+6. `packaging/Test-PackageInstall.ps1 -PackageDir ...` 安装器沙盒冒烟（不启动进程、不写注册表/快捷方式，不触碰真实用户数据）。
+7. `actions/upload-artifact@v4` 上传 `CardDesk-<version>-win-x64.zip`。
+
+说明：工作流尚未在 GitHub 托管 runner 上实际运行；本机已逐条执行了等价命令（含 `-warnaserror` 构建、规则测试、打包与 ZIP 沙盒测试）。首次推送后需在 GitHub Actions 页面确认一次实际执行结果。
+
+## 7. 已知限制与后续
+
+- 发布包为框架依赖（需要 .NET 8 Desktop Runtime）；未生成 MSI/Inno Setup 或自包含安装包。
+- CI 不运行 UI/桌面自动化（CardDesk 会隐藏任务栏并接管窗口，不适合在无交互 runner 上启动）；运行时健康回归仍由本机的 `tests\carddesk-health-check.ps1` 完成。
+- 管理员权限的 CardDesk 实例卸载需先手动退出（或在该权限级别运行卸载脚本）。
+- 非主屏容器、混合 DPI 跨屏仍待第二台显示器实机验收（M3 遗留）。
