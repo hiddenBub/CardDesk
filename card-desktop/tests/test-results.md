@@ -835,3 +835,10 @@
 - 应用目录自显示复核：Get-StartApps 会列出 CardDesk（exe 路径 AppID），InstalledAppService.GetAll/IsSelfApp 过滤；实际启动日志 AppCatalog: raw=124 filtered=123；--list-apps 123 项、自身匹配 0；--list-targets 121 项、自身匹配 0；应用目录截图显示共 123 个且可见列表无 CardDesk；新增 SELF-01/02 测试，规则测试 88/88。
 - 最终发布包：14,600,488 字节，SHA256 9814ED556AC9FC1A9D4ADD4123DDAF5ED648A76DAACB4B0349088536899BE367（ZIP 沙盒测试 PKG-01..10 ALL PASS）；最终安装版 DLL E4E227321F996D1A3DD2847BCEF9A3D0F2254CC0C0AF77F327D3008AE53C1B4C 与 dist/包负载一致；重新安装后 pid 21516、版本 1.2.0、管理员=否、HC-01..12 ALL PASS。
 - 文档：docs/09-delivery-and-security.md 增补崩溃卸载还原、旧快捷方式清理、BOM 守卫、可复现构建与“应用目录不显示自身”；tests/delivery-m5.md 增加第 10 节；修正根 README 过时表述与 tests/gesture-embedded.md 旧 GC 描述。
+
+## 2026-12-30 R62：CardDesk 1.3.0 可配置全局快捷键
+- 新增 Hotkeys.cs（11 个动作目录、HotkeyGesture 解析/规范化、NormalizeMap）；DeskSettings.Hotkeys 持久化；设置窗口“全局快捷键”区（点击录制、Esc/Delete 禁用、冲突/非法校验、恢复默认、保存即时重注册）；控制器 RequestStepCard/RequestStepPage、HotkeysChanged/HotkeySettings/HotkeysSuppressed；DeskWindow 动态 RegisterHotKey 与失败日志；命令 hotkeys / hotkey:<动作>=<组合键>。
+- 默认键位：Ctrl+Alt+1/2/3 模式；Ctrl+Alt+←/→ 上/下一张卡片；Ctrl+Alt+PageUp/PageDown 上/下一页；Ctrl+Alt+F 应用切换；Ctrl+Alt+R 重置；Ctrl+Alt+S 设置；Ctrl+Alt+Q 退出。固定 Win+←/→/数字、F11 屏蔽不变；系统 Alt+Tab 不改动。
+- 规则测试 94/94（新增 HOTKEY-01..06）；实机验证：11 项全部注册成功；真实按键 Ctrl+Alt+→/← 切换 C1↔C2；Ctrl+Alt+F 打开 PickerOpen；动态改绑 Ctrl+Alt+Down 生效且旧键失效、禁用生效、重绑定生效、Shift+R 与 Ctrl+Alt+Q 冲突被拒绝并保持默认；设置界面录制 Ctrl+Alt+G 保存成功并即时注册，随后恢复默认。截图确认设置区与录制状态。
+- 版本 1.3.0；发布包 artifacts/CardDesk-1.3.0-win-x64.zip（14,608,534 字节，SHA256 0A8AE8AE5F53A24B01301760E1DDCB998619E8DA5ECD7E80C0FF3CDBFDAA23FF）；ZIP 沙盒 PKG-01..10 ALL PASS；升级安装 pid 25612；dist/安装版/负载 DLL 哈希一致（7D175B2C2A656B6EB3C7D299FCD11DA15DBD52C545AE95446629968810673639）；HC-01..12 ALL PASS。
+- 文档：README.md、card-desktop/README.md、docs/09-delivery-and-security.md 更新至 1.3.0；新增 tests/hotkeys-1.3.md；tests/delivery-m5.md 增加历史版本说明。

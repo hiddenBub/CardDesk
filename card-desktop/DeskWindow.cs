@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -7,26 +9,11 @@ namespace CardDesk;
 
 public sealed class DeskWindow : Window
 {
-    private const uint MOD_ALT = 0x0001;
-    private const uint MOD_CONTROL = 0x0002;
-    private const uint MOD_NOREPEAT = 0x4000;
-    private const uint VK_1 = 0x31;
-    private const uint VK_2 = 0x32;
-    private const uint VK_3 = 0x33;
-    private const uint VK_R = 0x52;
-    private const uint VK_F = 0x46;
-    private const uint VK_S = 0x53;
-    private const uint VK_Q = 0x51;
-    private const int HotkeyDefault = 101;
-    private const int HotkeyProgramming = 102;
-    private const int HotkeyCopywriting = 103;
-    private const int HotkeyReset = 104;
-    private const int HotkeyAspect = 105;
-    private const int HotkeySettings = 106;
-    private const int HotkeyExit = 107;
+    private const int HotkeyIdBase = 200;
 
     private readonly DeskView _view;
     private readonly DeskController _controller;
+    private readonly Dictionary<int, string> _activeHotkeys = new();
     private IntPtr _handle;
     private HwndSource? _source;
 
@@ -34,6 +21,7 @@ public sealed class DeskWindow : Window
     {
         _view = view;
         _controller = controller;
+        _controller.HotkeysChanged += OnHotkeysChanged;
         Title = "车机桌面";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -129,33 +117,106 @@ public sealed class DeskWindow : Window
             _source.RemoveHook(WndProc);
             _source = null;
         }
-        foreach (var id in HotkeyIds())
-        {
-            Native.UnregisterHotKey(_handle, id);
-        }
+        _controller.HotkeysChanged -= OnHotkeysChanged;
+        UnregisterHotKeys();
         _controller.Dispose();
         Application.Current?.Shutdown();
     }
 
-    private void RegisterHotKeys()
+    private void UnregisterHotKeys()
     {
-        var modifiers = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-        Native.RegisterHotKey(_handle, HotkeyDefault, modifiers, VK_1);
-        Native.RegisterHotKey(_handle, HotkeyProgramming, modifiers, VK_2);
-        Native.RegisterHotKey(_handle, HotkeyCopywriting, modifiers, VK_3);
-        Native.RegisterHotKey(_handle, HotkeyReset, modifiers, VK_R);
-        Native.RegisterHotKey(_handle, HotkeyAspect, modifiers, VK_F);
-        Native.RegisterHotKey(_handle, HotkeySettings, modifiers, VK_S);
-        Native.RegisterHotKey(_handle, HotkeyExit, modifiers, VK_Q);
+        if (_handle == IntPtr.Zero)
+        {
+            _activeHotkeys.Clear();
+            return;
+        }
+        foreach (var id in _activeHotkeys.Keys.ToList())
+        {
+            Native.UnregisterHotKey(_handle, id);
+        }
+        _activeHotkeys.Clear();
     }
 
-    private static int[] HotkeyIds()
+    private void OnHotkeysChanged()
     {
-        return new[]
+        Dispatcher.BeginInvoke(new Action(RegisterHotKeys));
+    }
+
+    private void RegisterHotKeys()
+    {
+        if (_handle == IntPtr.Zero) return;
+        UnregisterHotKeys();
+        var map = _controller.HotkeySettings;
+        var registered = new List<string>();
+        var failures = new List<string>();
+        for (var i = 0; i < HotkeyCatalog.All.Length; i++)
         {
-            HotkeyDefault, HotkeyProgramming, HotkeyCopywriting, HotkeyReset,
-            HotkeyAspect, HotkeySettings, HotkeyExit,
-        };
+            var action = HotkeyCatalog.All[i];
+            var raw = map is not null && map.TryGetValue(action.Id, out var configured)
+                ? configured
+                : action.DefaultGesture;
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (!HotkeyGesture.TryParse(raw, out var gesture, out var error) || gesture is null)
+            {
+                failures.Add(action.Id + "='" + raw + "' invalid:" + error);
+                continue;
+            }
+            var id = HotkeyIdBase + i;
+            if (Native.RegisterHotKey(_handle, id, gesture.Modifiers | HotkeyGesture.ModNoRepeat, gesture.VirtualKey))
+            {
+                _activeHotkeys[id] = action.Id;
+                registered.Add(action.Id + "=" + gesture.Canonical);
+            }
+            else
+            {
+                failures.Add(action.Id + "=" + gesture.Canonical + " unavailable");
+            }
+        }
+        AppLog.Write("Hotkeys: registered [" + string.Join(", ", registered) + "]");
+        if (failures.Count > 0)
+        {
+            AppLog.Warn("Hotkeys: failed [" + string.Join(", ", failures) + "]");
+        }
+    }
+
+    private void DispatchHotkey(string actionId)
+    {
+        switch (actionId)
+        {
+            case "mode:default":
+                _controller.RequestMode("default");
+                break;
+            case "mode:programming":
+                _controller.RequestMode("programming");
+                break;
+            case "mode:copywriting":
+                _controller.RequestMode("copywriting");
+                break;
+            case "card:prev":
+                _controller.RequestStepCard(-1);
+                break;
+            case "card:next":
+                _controller.RequestStepCard(1);
+                break;
+            case "page:prev":
+                _controller.RequestStepPage(-1);
+                break;
+            case "page:next":
+                _controller.RequestStepPage(1);
+                break;
+            case "switchapp":
+                _controller.RequestSwitchApp();
+                break;
+            case "reset":
+                _controller.RequestReset();
+                break;
+            case "settings":
+                _controller.RequestOpenSettings();
+                break;
+            case "exit":
+                _controller.RequestExit();
+                break;
+        }
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -168,29 +229,10 @@ public sealed class DeskWindow : Window
         if (msg == Native.WM_HOTKEY)
         {
             handled = true;
-            switch (wParam.ToInt32())
+            if (!_controller.HotkeysSuppressed
+                && _activeHotkeys.TryGetValue(wParam.ToInt32(), out var actionId))
             {
-                case HotkeyDefault:
-                    _controller.RequestMode("default");
-                    break;
-                case HotkeyProgramming:
-                    _controller.RequestMode("programming");
-                    break;
-                case HotkeyCopywriting:
-                    _controller.RequestMode("copywriting");
-                    break;
-                case HotkeyReset:
-                    _controller.RequestReset();
-                    break;
-                case HotkeyAspect:
-                    _controller.RequestSwitchApp();
-                    break;
-                case HotkeySettings:
-                    _controller.RequestOpenSettings();
-                    break;
-                case HotkeyExit:
-                    _controller.RequestExit();
-                    break;
+                DispatchHotkey(actionId);
             }
         }
         return IntPtr.Zero;

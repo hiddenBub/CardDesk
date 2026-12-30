@@ -498,6 +498,51 @@ Check("SELF-02 target filter and app lookup refuse CardDesk aliases",
     && AppCatalog.Get("carddesk") is null
     && AppCatalog.Get("CardDesk") is null);
 
+// Configurable global hotkeys.
+Check("HOTKEY-01 catalog defaults are unique and parse to canonical gestures",
+    HotkeyCatalog.All.Length == 11
+    && HotkeyCatalog.All.Select(action => action.DefaultGesture).Distinct(StringComparer.OrdinalIgnoreCase).Count() == HotkeyCatalog.All.Length
+    && HotkeyCatalog.All.All(action => HotkeyGesture.TryParse(action.DefaultGesture, out var parsedDefault, out _)
+        && parsedDefault is not null && parsedDefault.Canonical == action.DefaultGesture));
+Check("HOTKEY-02 parsing is case/space tolerant and canonicalizes modifier order",
+    HotkeyGesture.TryParse(" alt + ctrl + left ", out var parsedLeft, out _)
+    && parsedLeft is not null
+    && parsedLeft.Canonical == "Ctrl+Alt+Left"
+    && parsedLeft.Modifiers == (HotkeyGesture.ModControl | HotkeyGesture.ModAlt)
+    && parsedLeft.VirtualKey == 0x25);
+Check("HOTKEY-03 parser rejects unsafe or unsupported combos",
+    !HotkeyGesture.TryParse("A", out _, out _)
+    && !HotkeyGesture.TryParse("Shift+A", out _, out _)
+    && !HotkeyGesture.TryParse("Ctrl+Alt+Win+Left", out _, out _)
+    && !HotkeyGesture.TryParse("Ctrl+Alt+NoSuchKey", out _, out _)
+    && !HotkeyGesture.TryParse("Ctrl+Ctrl+A", out _, out _));
+var hotkeyMap = HotkeyCatalog.NormalizeMap(new Dictionary<string, string>
+{
+    ["card:prev"] = "ctrl+alt+right",
+    ["card:next"] = " right + alt + ctrl ",
+    ["switchapp"] = "",
+    ["reset"] = "Shift+R",
+    ["settings"] = "alt+ctrl+s",
+    ["unknown:key"] = "Ctrl+Alt+K",
+});
+Check("HOTKEY-04 normalize fills defaults, canonicalizes, preserves disabled, disables invalid/duplicate and drops unknown",
+    hotkeyMap["card:prev"] == "Ctrl+Alt+Right" && hotkeyMap["card:next"] == ""
+    && hotkeyMap["switchapp"] == "" && hotkeyMap["reset"] == "" && hotkeyMap["settings"] == "Ctrl+Alt+S"
+    && hotkeyMap["exit"] == "Ctrl+Alt+Q" && hotkeyMap["mode:default"] == "Ctrl+Alt+1"
+    && !hotkeyMap.ContainsKey("unknown:key"));
+var hotkeySettings = new DeskSettings();
+hotkeySettings.Hotkeys["card:next"] = "alt+ctrl+right";
+hotkeySettings.Normalize();
+var hotkeyClone = hotkeySettings.Clone();
+hotkeyClone.Hotkeys["card:next"] = "Ctrl+Alt+Down";
+Check("HOTKEY-05 settings normalize and deep-copy hotkey bindings",
+    hotkeySettings.Hotkeys["card:next"] == "Ctrl+Alt+Right" && hotkeyClone.Hotkeys["card:next"] == "Ctrl+Alt+Down"
+    && new DeskSettings().Hotkeys["exit"] == "Ctrl+Alt+Q");
+Check("HOTKEY-06 TryFormat formats supported keys and rejects missing Ctrl/Alt or unknown keys",
+    HotkeyGesture.TryFormat(true, true, false, 0x25, out var formatted, out _) && formatted?.Canonical == "Ctrl+Alt+Left"
+    && !HotkeyGesture.TryFormat(false, false, true, 0x41, out _, out _)
+    && !HotkeyGesture.TryFormat(true, false, false, 0xFF, out _, out _));
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

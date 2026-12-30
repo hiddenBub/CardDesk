@@ -309,6 +309,8 @@ public sealed class DeskSettings
     public string PetPeekDirectory { get; set; } = "";
     /// <summary>User-defined scenario presets shown in the bottom rail after the built-in modes.</summary>
     public List<CustomScenarioMode> CustomModes { get; set; } = new();
+    /// <summary>Global hotkey bindings: action id -> canonical gesture, empty string = disabled.</summary>
+    public Dictionary<string, string> Hotkeys { get; set; } = HotkeyCatalog.CreateDefaults();
 
     public DeskSettings Clone()
     {
@@ -342,6 +344,7 @@ public sealed class DeskSettings
             PetAssetDirectory = PetAssetDirectory ?? "",
             PetPeekDirectory = PetPeekDirectory ?? "",
             CustomModes = (CustomModes ?? new()).Select(mode => mode.Clone()).ToList(),
+            Hotkeys = new Dictionary<string, string>(Hotkeys ?? HotkeyCatalog.CreateDefaults(), StringComparer.OrdinalIgnoreCase),
         };
     }
 
@@ -391,6 +394,7 @@ public sealed class DeskSettings
         PetAssetDirectory = (PetAssetDirectory ?? "").Trim();
         PetPeekDirectory = (PetPeekDirectory ?? "").Trim();
         CustomModes = CustomScenarioModes.Normalize(CustomModes);
+        Hotkeys = HotkeyCatalog.NormalizeMap(Hotkeys);
         while (Cards.Count < 3)
         {
             Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0 });

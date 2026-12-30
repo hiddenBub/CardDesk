@@ -22,14 +22,15 @@ See `card-desktop/README.md` for historical implementation notes, `card-desktop/
 
 ## Package, install and CI
 
-CardDesk 1.2.0 ships with a per-user installer/uninstaller (no administrator rights required):
+CardDesk 1.3.0 ships with a per-user installer/uninstaller (no administrator rights required):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
-powershell -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.2.0-win-x64.zip
+powershell -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.0-win-x64.zip
 ```
 
-- Output: `artifacts\CardDesk-1.2.0-win-x64\` (scripts + `app\` payload) and `artifacts\CardDesk-1.2.0-win-x64.zip` (framework-dependent; requires the .NET 8 Desktop Runtime).
+- Output: `artifacts\CardDesk-1.3.0-win-x64\` (scripts + `app\` payload) and `artifacts\CardDesk-1.3.0-win-x64.zip` (framework-dependent; requires the .NET 8 Desktop Runtime).
 - Install with `Install-CardDesk.cmd` / `Install-CardDesk.ps1`; uninstall from Windows "Apps & features", or with `Uninstall-CardDesk.cmd`. Installing/upgrading updates current-user autostart, Start Menu shortcut and uninstall registration; uninstalling first lets CardDesk exit normally so hosted windows and the taskbar are restored, then removes program files while keeping `%LOCALAPPDATA%\CardDesk` user data unless `-RemoveUserData` is passed.
-- `.github/workflows/ci.yml` builds with warnings as errors, runs the 88 rule tests, checks the `asInvoker` manifest, builds the package, runs the sandbox installer smoke test and uploads the package ZIP as an artifact.
+- `.github/workflows/ci.yml` builds with warnings as errors, runs the 94 rule tests, checks the `asInvoker` manifest, builds the package, runs the sandbox installer smoke test and uploads the package ZIP as an artifact.
 - Details: `card-desktop/docs/09-delivery-and-security.md`; verification record: `card-desktop/tests/delivery-m5.md`.
+- CardDesk 1.3.0 adds configurable global hotkeys (card/page switching, app switch, presets, settings and exit) in Settings → 全局快捷键; defaults and verification are documented in `card-desktop/tests/hotkeys-1.3.md`.

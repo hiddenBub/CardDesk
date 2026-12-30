@@ -47,6 +47,9 @@ public sealed class SettingsWindow : Window
     private TextBox _customModeNameBox = null!;
     private StackPanel _customModesPanel = null!;
     private TextBlock _customModeStatus = null!;
+    private readonly Dictionary<string, TextBox> _hotkeyBoxes = new();
+    private TextBlock _hotkeyStatus = null!;
+    private string _capturingHotkeyId = "";
     private bool _syncingVolume;
     private bool _suppressDeactivatedClose;
     private bool _closing;
@@ -311,6 +314,81 @@ public sealed class SettingsWindow : Window
         {
             Text = "开启后按间隔在常规、编程、文案及自定义情景之间轮换；在桌面/聚焦/详情状态都会先返回桌面再切换，间隔范围 1–240 分钟。",
             FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        });
+
+        body.Children.Add(SectionTitle("全局快捷键"));
+        body.Children.Add(new TextBlock
+        {
+            Text = "点击右侧输入框后按下新的组合键（必须包含 Ctrl 或 Alt）；Esc、Delete 或 Backspace 可禁用该项。保存设置后立即生效，无需重启。被系统或其他程序占用的组合会注册失败并写入日志。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+        foreach (var action in HotkeyCatalog.All)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(165) });
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock
+            {
+                Text = action.Label,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextPrimary,
+            });
+            info.Children.Add(new TextBlock
+            {
+                Text = action.Description,
+                FontSize = 10.5,
+                Foreground = TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            row.Children.Add(info);
+            var box = new TextBox
+            {
+                IsReadOnly = true,
+                Focusable = true,
+                Cursor = Cursors.Hand,
+                Background = SurfaceAltBrush,
+                Foreground = TextPrimary,
+                BorderBrush = StrokeBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 6, 8, 6),
+                FontSize = 11.5,
+                TextAlignment = TextAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "点击后按下新的组合键；Esc/Delete 禁用；需包含 Ctrl 或 Alt",
+            };
+            box.GotKeyboardFocus += (_, _) => BeginHotkeyCapture(box, action.Id);
+            box.LostKeyboardFocus += (_, _) => EndHotkeyCapture(action.Id);
+            box.PreviewKeyDown += (_, e) => HandleHotkeyCaptureKey(action.Id, e);
+            _hotkeyBoxes[action.Id] = box;
+            Grid.SetColumn(box, 1);
+            row.Children.Add(box);
+            body.Children.Add(row);
+        }
+        var resetHotkeys = BuildButton("恢复默认快捷键", ResetHotkeysToDefaults, false);
+        resetHotkeys.HorizontalAlignment = HorizontalAlignment.Left;
+        resetHotkeys.Margin = new Thickness(0, 2, 0, 6);
+        body.Children.Add(resetHotkeys);
+        _hotkeyStatus = new TextBlock
+        {
+            Text = "",
+            FontSize = 10.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        body.Children.Add(_hotkeyStatus);
+        body.Children.Add(new TextBlock
+        {
+            Text = "补充：在 CardDesk 或被托管窗口处于前台时，Win+←/→ 仍为固定的上一页/下一页，Win+1…9 为跳到指定页，F11 在托管窗口内被屏蔽。",
+            FontSize = 10.5,
             Foreground = TextSecondary,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12),
@@ -607,6 +685,12 @@ public sealed class SettingsWindow : Window
         _petPeekDirectoryBox.Text = _draft.PetPeekDirectory ?? "";
         _customModeNameBox.Text = "";
         RefreshCustomModesPanel();
+        _capturingHotkeyId = "";
+        foreach (var action in HotkeyCatalog.All)
+        {
+            RefreshHotkeyBox(action.Id);
+        }
+        _hotkeyStatus.Text = "";
     }
 
     private void RestoreDefaults()
@@ -624,10 +708,107 @@ public sealed class SettingsWindow : Window
         _draft.PetAssetDirectory = "";
         _draft.PetPeekDirectory = "";
         _draft.CustomModes = new List<CustomScenarioMode>();
+        _draft.Hotkeys = HotkeyCatalog.CreateDefaults();
         _draft.CurrentPage = 0;
         SyncControls();
         _customModeStatus.Text = "";
+        _hotkeyStatus.Text = "";
         UpdateWallpaperLabel();
+    }
+
+    private string DraftHotkey(string actionId)
+    {
+        if (_draft.Hotkeys is not null && _draft.Hotkeys.TryGetValue(actionId, out var value))
+        {
+            return (value ?? "").Trim();
+        }
+        return HotkeyCatalog.Find(actionId)?.DefaultGesture ?? "";
+    }
+
+    private void RefreshHotkeyBox(string actionId)
+    {
+        if (!_hotkeyBoxes.TryGetValue(actionId, out var box)) return;
+        var capturing = string.Equals(_capturingHotkeyId, actionId, StringComparison.OrdinalIgnoreCase);
+        var value = DraftHotkey(actionId);
+        if (capturing)
+        {
+            box.Text = value.Length == 0 ? "请按下组合键…" : value;
+            box.Foreground = value.Length == 0 ? Accent : TextPrimary;
+            box.BorderBrush = Accent;
+            return;
+        }
+        box.Text = value.Length == 0 ? "未设置（点击后按键）" : value;
+        box.Foreground = value.Length == 0 ? TextSecondary : TextPrimary;
+        box.BorderBrush = StrokeBrush;
+    }
+
+    private void BeginHotkeyCapture(TextBox box, string actionId)
+    {
+        _capturingHotkeyId = actionId;
+        RefreshHotkeyBox(actionId);
+        var label = HotkeyCatalog.Find(actionId)?.Label ?? actionId;
+        _hotkeyStatus.Text = "正在录制「" + label + "」：按下 Ctrl/Alt 组合键；Esc/Delete 禁用；不支持 Win 键。";
+    }
+
+    private void EndHotkeyCapture(string actionId)
+    {
+        if (!string.Equals(_capturingHotkeyId, actionId, StringComparison.OrdinalIgnoreCase)) return;
+        _capturingHotkeyId = "";
+        RefreshHotkeyBox(actionId);
+    }
+
+    private void HandleHotkeyCaptureKey(string actionId, KeyEventArgs e)
+    {
+        if (!string.Equals(_capturingHotkeyId, actionId, StringComparison.OrdinalIgnoreCase)) return;
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var label = HotkeyCatalog.Find(actionId)?.Label ?? actionId;
+        var modifiers = Keyboard.Modifiers;
+        if (key == Key.Escape || ((key == Key.Delete || key == Key.Back) && modifiers == ModifierKeys.None))
+        {
+            _draft.Hotkeys[actionId] = "";
+            RefreshHotkeyBox(actionId);
+            _hotkeyStatus.Text = "已禁用「" + label + "」，保存设置后生效";
+            return;
+        }
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift
+            or Key.LWin or Key.RWin or Key.System or Key.ImeProcessed or Key.None)
+        {
+            return;
+        }
+        var virtualKey = (uint)KeyInterop.VirtualKeyFromKey(key);
+        var ctrl = (modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        var alt = (modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
+        var shift = (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
+        if (!HotkeyGesture.TryFormat(ctrl, alt, shift, virtualKey, out var gesture, out var error) || gesture is null)
+        {
+            _hotkeyStatus.Text = error;
+            return;
+        }
+        var canonical = gesture.Canonical;
+        foreach (var other in HotkeyCatalog.All)
+        {
+            if (string.Equals(other.Id, actionId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(DraftHotkey(other.Id), canonical, StringComparison.OrdinalIgnoreCase))
+            {
+                _hotkeyStatus.Text = canonical + " 已被「" + other.Label + "」使用，未修改本次录制";
+                return;
+            }
+        }
+        _draft.Hotkeys[actionId] = canonical;
+        RefreshHotkeyBox(actionId);
+        _hotkeyStatus.Text = "已将「" + label + "」设置为 " + canonical + "（保存设置后生效）";
+    }
+
+    private void ResetHotkeysToDefaults()
+    {
+        _draft.Hotkeys = HotkeyCatalog.CreateDefaults();
+        _capturingHotkeyId = "";
+        foreach (var action in HotkeyCatalog.All)
+        {
+            RefreshHotkeyBox(action.Id);
+        }
+        _hotkeyStatus.Text = "已恢复默认快捷键，保存设置后生效";
     }
 
     private void RefreshCustomModesPanel()

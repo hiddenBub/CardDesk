@@ -290,6 +290,66 @@ public sealed class DeskController : IDisposable
         OpenSwitchAppPicker();
     }
 
+    /// <summary>Raised after hotkey settings changed and must be re-registered by the window.</summary>
+    public event Action? HotkeysChanged;
+
+    public IReadOnlyDictionary<string, string> HotkeySettings => _settings.Hotkeys;
+
+    /// <summary>Global hotkeys are ignored while modal-style UI is open (also protects key capture in settings).</summary>
+    public bool HotkeysSuppressed =>
+        _settingsWindow is not null || _appPicker is not null || _appCatalogWindow is not null;
+
+    public void RequestStepCard(int delta)
+    {
+        StepCard(delta);
+    }
+
+    public void RequestStepPage(int delta)
+    {
+        HandlePageStepShortcut(delta);
+    }
+
+    private void StepCard(int delta)
+    {
+        if (_exiting || _modeSwitching || _settings.Cards.Count == 0) return;
+        if (_appPicker is not null || _settingsWindow is not null || _appCatalogWindow is not null
+            || _messageCenterWindow is not null || !string.IsNullOrEmpty(_removingRecentKey) || _recentDeleteDialog is not null)
+        {
+            return;
+        }
+        if (!string.Equals(_viewMode, "desktop", StringComparison.Ordinal))
+        {
+            ExitToDesktop(_settings.Layout);
+        }
+        var count = _settings.Cards.Count;
+        var current = Math.Clamp(_selectedCardIndex, 0, count - 1);
+        var direction = delta >= 0 ? 1 : -1;
+        var target = current;
+        for (var steps = 0; steps < count; steps++)
+        {
+            target = ((target + direction) % count + count) % count;
+            var card = _settings.Cards[target];
+            if ((card.BoundApps?.Count ?? 0) > 0 || !string.IsNullOrWhiteSpace(card.AppKey)) break;
+        }
+        if (target == current) return;
+        SelectCard(target);
+        AppLog.Write($"Hotkey: step-card delta={delta} selected={target}");
+    }
+
+    private string FindHotkeyConflict(string actionId, string canonical)
+    {
+        foreach (var other in HotkeyCatalog.All)
+        {
+            if (string.Equals(other.Id, actionId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (_settings.Hotkeys.TryGetValue(other.Id, out var configured)
+                && string.Equals(configured, canonical, StringComparison.OrdinalIgnoreCase))
+            {
+                return other.Label;
+            }
+        }
+        return "";
+    }
+
     public void RequestExit()
     {
         Exit();
@@ -4417,6 +4477,8 @@ public sealed class DeskController : IDisposable
                     BuildSlots();
                     RepositionAll();
                     ApplyPetProviderSettings();
+                    HotkeysChanged?.Invoke();
+                    AppLog.Write("Hotkeys: settings applied");
                     var adminChanged = previousAdmin != _settings.RunAsAdministrator;
                     SetBottomStatus(adminChanged
                         ? (_settings.RunAsAdministrator
@@ -4996,6 +5058,68 @@ public sealed class DeskController : IDisposable
                 AppLog.Write(RenderStats.Snapshot());
                 RenderStats.Reset();
                 SetBottomStatus("性能统计已写入日志", 4000);
+            }
+            else if (command == "hotkeys")
+            {
+                AppLog.Write("Hotkeys: configured [" + string.Join(", ", HotkeyCatalog.All.Select(action =>
+                    action.Id + "=" + (_settings.Hotkeys.TryGetValue(action.Id, out var configuredHotkey) && configuredHotkey.Length > 0
+                        ? configuredHotkey
+                        : "(disabled)"))) + "] suppressed=" + HotkeysSuppressed);
+            }
+            else if (command.StartsWith("hotkey:", StringComparison.Ordinal))
+            {
+                var hotkeyArg = rawCommand.Substring("hotkey:".Length);
+                var equals = hotkeyArg.IndexOf('=');
+                if (equals <= 0)
+                {
+                    SetBottomStatus("用法：hotkey:<动作>=<组合键>");
+                }
+                else
+                {
+                    var actionId = hotkeyArg.Substring(0, equals).Trim().ToLowerInvariant();
+                    var rawGesture = hotkeyArg.Substring(equals + 1).Trim();
+                    var action = HotkeyCatalog.Find(actionId);
+                    if (action is null)
+                    {
+                        SetBottomStatus("未知快捷键动作：" + actionId);
+                    }
+                    else
+                    {
+                        var canonical = "";
+                        var valid = true;
+                        if (rawGesture.Length > 0)
+                        {
+                            if (!HotkeyGesture.TryParse(rawGesture, out var parsedGesture, out var gestureError) || parsedGesture is null)
+                            {
+                                valid = false;
+                                SetBottomStatus("快捷键无效：" + gestureError);
+                                AppLog.Warn("Hotkeys: invalid action=" + actionId + " raw=" + rawGesture + " error=" + gestureError);
+                            }
+                            else
+                            {
+                                canonical = parsedGesture.Canonical;
+                                var conflict = FindHotkeyConflict(actionId, canonical);
+                                if (conflict.Length > 0)
+                                {
+                                    valid = false;
+                                    SetBottomStatus(canonical + " 已被「" + conflict + "」使用");
+                                    AppLog.Warn("Hotkeys: conflict action=" + actionId + " gesture=" + canonical + " with=" + conflict);
+                                }
+                            }
+                        }
+                        if (valid)
+                        {
+                            _settings.Hotkeys[actionId] = canonical;
+                            _settings.Normalize();
+                            SettingsStore.Save(_settings);
+                            HotkeysChanged?.Invoke();
+                            AppLog.Write("Hotkeys: updated " + actionId + "=" + (canonical.Length == 0 ? "(disabled)" : canonical));
+                            SetBottomStatus(canonical.Length == 0
+                                ? "已禁用快捷键：" + action.Label
+                                : "已设置快捷键 " + action.Label + "：" + canonical, 5000);
+                        }
+                    }
+                }
             }
             else if (command.StartsWith("selectcard:", StringComparison.Ordinal) && int.TryParse(command.Substring("selectcard:".Length), out var cardIndex))
             {
