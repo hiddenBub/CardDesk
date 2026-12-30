@@ -72,3 +72,40 @@
 ### 说明与限制
 - 状态图沿用内置 whale-girl 素材约定（PNG 状态表按宽度/256 计算帧数，至少需要 idle.png），自定义素材需提供同规格文件。
 - 文件夹选择对话框未做自动化点击，但其保存路径与命令入口共用同一 `ApplyPetProviderSettings` 重载逻辑并已实机验证。
+
+## 第三批：可自定义情景模式（并修复桌宠多帧绘制）
+
+### 数据与校验
+- 新增 `CustomScenarioMode { Id, Label, AppKeys }`，`DeskSettings.CustomModes` 随设置保存/备份；Clone 深拷贝。
+- `CustomScenarioModes.Normalize`：最多 2 个；名称 trim 后 1–6 个字（超出截断）；应用 key 去空白、小写、去重且需 3 个不同可解析应用；`default/programming/copywriting/custom` 为保留 id，非法或重复 id 重新生成 `custom-xxxxxxxx`。
+- `DeskSettings.Normalize` 的当前情景校验同时覆盖内置情景与自定义情景：要求三张卡各自只绑定一个应用且顺序/应用与情景一致，否则回退为 `custom`；删除正在使用的自定义情景后同样回退 `custom`。
+- `ScenarioModes` 保留内置 `BuiltIn`；`All` 变为“内置 + 已注册自定义”，提供 `SetCustomModes` 与 `GetBuiltIn`；`CustomScenarioModes.Resolve` 通过 `AppCatalog` 解析出真实 `ModeTarget`（网格图标、应用标签说明）。
+
+### 控制器与命令
+- 控制器构造加载设置后、设置保存后都会 `SyncScenarioModes`，把自定义情景注册到底栏与长期循环。
+- `ApplyMode`、长期循环、`GetModeLabel` 统一从 `ScenarioModes.All` 读取，因此自定义情景可像内置情景一样点击切换和参与循环。
+- 自动化命令：`addmode:<名称>`（捕获当前前三张卡片的活动应用创建情景）、`delmode:<id|名称>`、`modes`（日志列出全部情景与 active）；日志记录 `ScenarioModes: added/removed/custom`。
+
+### 设置界面与底栏
+- 设置窗口新增“自定义情景模式”区：名称输入框、“添加当前桌面”按钮（校验三张卡片都已绑定不同应用、重名、最多 2 个）、已保存情景列表（名称 + 应用标签 + 删除按钮）和状态提示；“恢复默认”会清空草稿里的自定义情景；保存后立即生效。
+- 底栏情景按钮宽度自适应：`max(94, 40 + 标签宽度 + 14)`，快捷启动/最近应用 dock 的起点与按钮列表使用同一套宽度计算，5 个按钮时仍能正常排版；标签被截断时使用省略号。
+
+### 桌宠多帧绘制修复（测试中发现）
+- `DesktopPetService.DrawSprite` 原先计算了当前帧的 `source` 矩形却调用 `DrawImage(sheet.Bitmap, target)` 绘制整张精灵表，导致多帧状态（如 idle/walk）在桌宠卡内显示为并排多个小人。
+- 现在加载时为每个状态预裁剪并冻结 `CroppedBitmap[] FrameImages`，`DrawSprite` 与 `FrameImage` 都绘制/返回当前帧，动画按既有帧循环切换；素材重载时一并重建。
+
+### 验证
+- 构建 0 警告 0 错误；规则测试 82/82 通过（新增 CUSTMODE-01..08：归一化、当前模式匹配/回退、深拷贝、保留 id 重生成、标签截断与数量上限、解析目标与注册表复位）。
+- 实机新增 6 字情景 `addmode:我的六字情景`：日志 `ScenarioModes: added id=custom-24c9936e ... apps=dsh,desktop-pet,microsoft.windows.explorer`；底栏出现加宽的“我的六字情景”按钮（截图确认）。
+- 鼠标点击该按钮：日志 `ApplyConfig: begin cards=3 mode=custom-24c9936e` → `completed 已切换到我的六字情景模式`，按钮橙色高亮、底部状态提示正确，settings.json `CurrentMode=custom-24c9936e`。
+- 设置窗口界面实测：截图确认“自定义情景模式”区域与已保存条目；在名称框键入 `studio` 并点击“添加当前桌面”，列表新增条目及状态提示；点击“保存并应用”后 `Settings: dialog closed accepted=True`，settings.json 含两个自定义情景，底栏显示 5 个情景按钮且快捷 dock 排版正常。
+- 通过设置界面删除当前激活的自定义情景并保存：`accepted=True`，settings.json 只保留另一个情景且 `CurrentMode` 回退为 `custom`。
+- 上限测试：已有 2 个自定义情景时执行 `addmode:第三个`，数量仍为 2、无新增日志。
+- 重启 CardDesk：启动日志出现 `ScenarioModes: custom=...`（两个情景恢复），底栏保留自定义按钮；重启后自定义情景仍处于激活高亮状态。
+- 桌宠帧修复：执行 `selectcard:1` 选中桌宠卡后截图为单个鲸鱼娘当前帧（修复前同状态为 3 个并排小人）；偷看浮窗仍正常。
+- 测试全程先备份 settings.json，结束后退出 CardDesk、恢复备份并重启：底栏回到 3 个内置情景、卡片绑定堆栈（C1=dsh+C2/C3 原始多应用）恢复、`CurrentMode=custom`、`CustomModes` 为空、非管理员与其它自定义项均为原值。
+- 完整健康回归 `HC-01..12` 全部 PASS；部署哈希 `7CE53E6DCE4825FFABE0297A84E316818D2A5B2B88108BE24D7D7E7E7EED36DF`。
+
+### 说明与限制
+- 与内置情景一致，切换情景会把三张卡片各自设为单一应用（不保留原卡片应用堆栈）；自定义情景保存的是当前前三张卡片的活动应用，不保存应用堆栈与分页信息。
+- 长期循环通过 `ScenarioModes.All` 已包含自定义情景，但本轮未实际等待一个轮换周期触发；建议后续在自动化回归中覆盖。

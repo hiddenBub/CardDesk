@@ -44,6 +44,9 @@ public sealed class SettingsWindow : Window
     private TextBox _mutedSourcesBox = null!;
     private TextBox _petAssetDirectoryBox = null!;
     private TextBox _petPeekDirectoryBox = null!;
+    private TextBox _customModeNameBox = null!;
+    private StackPanel _customModesPanel = null!;
+    private TextBlock _customModeStatus = null!;
     private bool _syncingVolume;
     private bool _suppressDeactivatedClose;
     private bool _closing;
@@ -60,6 +63,7 @@ public sealed class SettingsWindow : Window
         _mutedSourcesBox = new TextBox();
         _petAssetDirectoryBox = new TextBox();
         _petPeekDirectoryBox = new TextBox();
+        _customModeNameBox = new TextBox();
         _draft = current.Clone();
         _draft.Normalize();
 
@@ -242,13 +246,50 @@ public sealed class SettingsWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
         });
 
+        body.Children.Add(SectionTitle("自定义情景模式"));
+        body.Children.Add(new TextBlock
+        {
+            Text = "把当前桌面前三张卡片的应用保存为情景（最多 2 个，名称最多 6 个字）。保存设置后出现在底部情景栏，也参与长期循环轮换；切换情景会把每张卡片设为单个应用。",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+        var customModeRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        customModeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        customModeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _customModeNameBox.Background = SurfaceAltBrush;
+        _customModeNameBox.Foreground = TextPrimary;
+        _customModeNameBox.BorderBrush = StrokeBrush;
+        _customModeNameBox.BorderThickness = new Thickness(1);
+        _customModeNameBox.Padding = new Thickness(9, 6, 9, 6);
+        _customModeNameBox.FontSize = 12;
+        _customModeNameBox.ToolTip = "情景名称，例如：直播、剪辑、晚间";
+        customModeRow.Children.Add(_customModeNameBox);
+        var addCustomMode = BuildButton("添加当前桌面", AddCustomModeFromDraft, false);
+        addCustomMode.Margin = new Thickness(8, 0, 0, 0);
+        Grid.SetColumn(addCustomMode, 1);
+        customModeRow.Children.Add(addCustomMode);
+        body.Children.Add(customModeRow);
+        _customModesPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        body.Children.Add(_customModesPanel);
+        _customModeStatus = new TextBlock
+        {
+            Text = "",
+            FontSize = 10.5,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10),
+        };
+        body.Children.Add(_customModeStatus);
+
         body.Children.Add(SectionTitle("长期循环模式"));
         var cycleRow = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Margin = new Thickness(0, 0, 0, 8),
         };
-        _cycleModeCheck.Content = "启用自动循环（常规 → 编程 → 文案）";
+        _cycleModeCheck.Content = "启用自动循环（按情景栏顺序轮换）";
         _cycleModeCheck.Foreground = TextPrimary;
         _cycleModeCheck.VerticalAlignment = VerticalAlignment.Center;
         _cycleModeCheck.Margin = new Thickness(0, 0, 16, 0);
@@ -268,7 +309,7 @@ public sealed class SettingsWindow : Window
         body.Children.Add(cycleRow);
         body.Children.Add(new TextBlock
         {
-            Text = "开启后按间隔在常规、编程、文案三个情景模式之间轮转；在桌面/聚焦/详情状态都会先返回桌面再切换，间隔范围 1–240 分钟。",
+            Text = "开启后按间隔在常规、编程、文案及自定义情景之间轮换；在桌面/聚焦/详情状态都会先返回桌面再切换，间隔范围 1–240 分钟。",
             FontSize = 11,
             Foreground = TextSecondary,
             TextWrapping = TextWrapping.Wrap,
@@ -564,6 +605,8 @@ public sealed class SettingsWindow : Window
         _mutedSourcesBox.Text = string.Join(", ", _draft.MutedMessageSources ?? new List<string>());
         _petAssetDirectoryBox.Text = _draft.PetAssetDirectory ?? "";
         _petPeekDirectoryBox.Text = _draft.PetPeekDirectory ?? "";
+        _customModeNameBox.Text = "";
+        RefreshCustomModesPanel();
     }
 
     private void RestoreDefaults()
@@ -580,9 +623,110 @@ public sealed class SettingsWindow : Window
         _draft.MutedMessageSources = new List<string>();
         _draft.PetAssetDirectory = "";
         _draft.PetPeekDirectory = "";
+        _draft.CustomModes = new List<CustomScenarioMode>();
         _draft.CurrentPage = 0;
         SyncControls();
+        _customModeStatus.Text = "";
         UpdateWallpaperLabel();
+    }
+
+    private void RefreshCustomModesPanel()
+    {
+        _customModesPanel.Children.Clear();
+        var modes = _draft.CustomModes ?? new List<CustomScenarioMode>();
+        if (modes.Count == 0)
+        {
+            _customModesPanel.Children.Add(new TextBlock
+            {
+                Text = "暂无自定义情景。当前桌面三张卡片都绑定不同应用后即可添加。",
+                FontSize = 11,
+                Foreground = TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 6),
+            });
+            return;
+        }
+        foreach (var mode in modes)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var info = new StackPanel();
+            info.Children.Add(new TextBlock
+            {
+                Text = mode.Label,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextPrimary,
+            });
+            var apps = string.Join(" / ", (mode.AppKeys ?? new List<string>())
+                .Select(key => AppCatalog.Get(key)?.Label ?? key));
+            info.Children.Add(new TextBlock
+            {
+                Text = apps,
+                FontSize = 10.5,
+                Foreground = TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            row.Children.Add(info);
+            var id = mode.Id;
+            var remove = BuildButton("删除", () => RemoveCustomMode(id), false);
+            remove.Padding = new Thickness(10, 4, 10, 4);
+            remove.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(remove, 1);
+            row.Children.Add(remove);
+            _customModesPanel.Children.Add(row);
+        }
+    }
+
+    private void AddCustomModeFromDraft()
+    {
+        var name = (_customModeNameBox.Text ?? "").Trim();
+        if (name.Length == 0)
+        {
+            _customModeStatus.Text = "请先输入情景名称";
+            return;
+        }
+        if (name.Length > CustomScenarioModes.MaxLabelLength) name = name[..CustomScenarioModes.MaxLabelLength];
+        var modes = _draft.CustomModes ?? new List<CustomScenarioMode>();
+        _draft.CustomModes = modes;
+        if (modes.Count >= CustomScenarioModes.MaxCount)
+        {
+            _customModeStatus.Text = "最多保存 " + CustomScenarioModes.MaxCount + " 个自定义情景，请先删除不用的情景";
+            return;
+        }
+        if (modes.Any(mode => string.Equals(mode.Label, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            _customModeStatus.Text = "已有同名情景：" + name;
+            return;
+        }
+        var keys = _draft.Cards.Take(3)
+            .Select(card => (card.AppKey ?? "").Trim().ToLowerInvariant())
+            .ToList();
+        if (keys.Count < 3 || keys.Any(key => key.Length == 0)
+            || keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
+        {
+            _customModeStatus.Text = "当前桌面的三张卡片需要都已绑定不同应用";
+            return;
+        }
+        modes.Add(new CustomScenarioMode
+        {
+            Id = "custom-" + Guid.NewGuid().ToString("N")[..8],
+            Label = name,
+            AppKeys = keys,
+        });
+        _customModeNameBox.Text = "";
+        RefreshCustomModesPanel();
+        _customModeStatus.Text = "已添加「" + name + "」：保存设置后出现在底部情景栏";
+    }
+
+    private void RemoveCustomMode(string id)
+    {
+        if (_draft.CustomModes is null) return;
+        var removed = _draft.CustomModes.RemoveAll(mode => string.Equals(mode.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0) return;
+        RefreshCustomModesPanel();
+        _customModeStatus.Text = "已删除情景：保存设置后生效";
     }
 
     private void ChooseWallpaper()

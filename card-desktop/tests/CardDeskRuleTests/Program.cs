@@ -388,6 +388,67 @@ Check("PETPROV-05 settings trim and deep-copy pet provider directories",
     && petProviderClone.PetAssetDirectory == "changed");
 try { Directory.Delete(providerTempRoot, recursive: true); } catch { }
 
+// Milestone 4: custom scenario modes.
+var customSettings = new DeskSettings
+{
+    CurrentMode = "custom-abc",
+    Cards = new List<CardConfig>
+    {
+        new() { Id = "a", AppKey = "dsh", BoundApps = new List<string> { "dsh" } },
+        new() { Id = "b", AppKey = "edge", BoundApps = new List<string> { "edge" } },
+        new() { Id = "c", AppKey = "notepad", BoundApps = new List<string> { "notepad" } },
+    },
+    CustomModes = new List<CustomScenarioMode>
+    {
+        new() { Id = "custom-abc", Label = " 直播 ", AppKeys = new List<string> { "DSH", "edge", "notepad" } },
+    },
+};
+customSettings.Normalize();
+Check("CUSTMODE-01 settings normalize custom mode and keep matching CurrentMode",
+    customSettings.CustomModes.Count == 1
+    && customSettings.CustomModes[0].Id == "custom-abc"
+    && customSettings.CustomModes[0].Label == "直播"
+    && customSettings.CustomModes[0].AppKeys.SequenceEqual(new[] { "dsh", "edge", "notepad" })
+    && customSettings.CurrentMode == "custom-abc");
+customSettings.Cards[2].SetSingleApp("code");
+customSettings.Normalize();
+Check("CUSTMODE-02 CurrentMode falls back to custom when cards no longer match", customSettings.CurrentMode == "custom");
+customSettings.Cards[2].SetSingleApp("notepad");
+customSettings.CurrentMode = "custom-abc";
+customSettings.Normalize();
+Check("CUSTMODE-03 matching custom mode is recognized again", customSettings.CurrentMode == "custom-abc");
+var clonedCustom = customSettings.Clone();
+clonedCustom.CustomModes[0].Label = "changed";
+clonedCustom.CustomModes[0].AppKeys.Add("other");
+Check("CUSTMODE-04 settings clone deep-copies custom modes",
+    customSettings.CustomModes[0].Label == "直播" && customSettings.CustomModes[0].AppKeys.Count == 3);
+var normalizedModes = CustomScenarioModes.Normalize(new[]
+{
+    new CustomScenarioMode { Id = "default", Label = "保留字", AppKeys = new List<string> { "DSH", "code", "terminal" } },
+    new CustomScenarioMode { Id = "bad-id!", Label = "重复应用", AppKeys = new List<string> { "dsh", "dsh", "edge" } },
+    new CustomScenarioMode { Id = "custom-y", Label = "一二三四五六七八", AppKeys = new List<string> { "dsh", "edge", "notepad" } },
+    new CustomScenarioMode { Id = "custom-z", Label = "第三个", AppKeys = new List<string> { "dsh", "edge", "clash" } },
+});
+Check("CUSTMODE-05 normalization regenerates reserved ids, drops invalid modes, truncates labels and caps count",
+    normalizedModes.Count == 2
+    && normalizedModes[0].Id != "default" && normalizedModes[0].Id.StartsWith("custom-", StringComparison.Ordinal)
+    && normalizedModes[0].Label == "保留字"
+    && normalizedModes[0].AppKeys.SequenceEqual(new[] { "dsh", "code", "terminal" })
+    && normalizedModes[1].Id == "custom-y" && normalizedModes[1].Label == "一二三四五六",
+    string.Join(" | ", normalizedModes.Select(mode => mode.Id + ":" + mode.Label + ":" + string.Join("/", mode.AppKeys))));
+var resolvedModes = CustomScenarioModes.Resolve(normalizedModes);
+Check("CUSTMODE-06 resolved modes expose three targets and register after built-ins",
+    resolvedModes.Count == 2 && resolvedModes.All(mode => mode.Targets.Length == 3));
+ScenarioModes.SetCustomModes(resolvedModes);
+Check("CUSTMODE-07 registry exposes three built-ins plus customs and resets cleanly",
+    ScenarioModes.All.Length == 5
+    && ScenarioModes.Get("default").Label == "常规"
+    && ScenarioModes.Get(normalizedModes[0].Id).Label == "保留字"
+    && ScenarioModes.Get(normalizedModes[1].Id).Targets.Select(target => target.Key)
+        .SequenceEqual(new[] { "dsh", "edge", "notepad" }));
+ScenarioModes.SetCustomModes(Array.Empty<ScenarioMode>());
+Check("CUSTMODE-08 clearing customs restores the built-in rail", ScenarioModes.All.Length == 3);
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

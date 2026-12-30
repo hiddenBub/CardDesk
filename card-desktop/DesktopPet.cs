@@ -80,7 +80,16 @@ public sealed class DesktopPetService : IDisposable
                     bitmap.EndInit();
                     bitmap.Freeze();
                     var frames = Math.Max(1, bitmap.PixelWidth / 256);
-                    loaded[name.ToLowerInvariant()] = new StateSheet(bitmap, frames);
+                    var frameWidth = Math.Max(1, Math.Min(256, bitmap.PixelWidth));
+                    var frameHeight = Math.Max(1, Math.Min(256, bitmap.PixelHeight));
+                    var frameImages = new ImageSource[frames];
+                    for (var frameIndex = 0; frameIndex < frames; frameIndex++)
+                    {
+                        var cropped = new CroppedBitmap(bitmap, new Int32Rect(frameIndex * 256, 0, frameWidth, frameHeight));
+                        cropped.Freeze();
+                        frameImages[frameIndex] = cropped;
+                    }
+                    loaded[name.ToLowerInvariant()] = new StateSheet(bitmap, frames, frameImages);
                 }
                 catch { }
             }
@@ -156,8 +165,8 @@ public sealed class DesktopPetService : IDisposable
         if (_disposed) return false;
         var name = forceWalk && _states.ContainsKey("walk") ? "walk" : _activeState;
         if (!_states.TryGetValue(name, out var sheet)) return false;
-        var source = new Int32Rect(256 * Math.Clamp(FrameIndex, 0, sheet.Frames - 1), 0, 256, 256);
-        dc.DrawImage(sheet.Bitmap, new Rect(target.Left, target.Top, target.Width, target.Height));
+        var frame = Math.Clamp(FrameIndex, 0, Math.Max(0, sheet.Frames - 1));
+        dc.DrawImage(sheet.FrameImages[frame], new Rect(target.Left, target.Top, target.Width, target.Height));
         return true;
     }
 
@@ -232,7 +241,7 @@ public sealed class DesktopPetService : IDisposable
         if (!_states.TryGetValue(state, out var sheet)) return null;
         frames = sheet.Frames;
         var frame = Math.Clamp(FrameIndex, 0, Math.Max(0, sheet.Frames - 1));
-        return new CroppedBitmap(sheet.Bitmap, new Int32Rect(frame * 256, 0, 256, 256));
+        return sheet.FrameImages[frame];
     }
 
     private static string DeriveState(string status, bool petCardSelected, DateTime nowUtc, out bool speaking)
@@ -251,7 +260,7 @@ public sealed class DesktopPetService : IDisposable
         return speaking ? "welcome" : "idle";
     }
 
-    private sealed record StateSheet(BitmapImage Bitmap, int Frames);
+    private sealed record StateSheet(BitmapImage Bitmap, int Frames, ImageSource[] FrameImages);
     public void Dispose() { _disposed = true; _states.Clear(); _peekImages.Clear(); }
 }
 

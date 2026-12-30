@@ -804,3 +804,11 @@
 - 构建 0 警告 0 错误；规则测试 74/74 通过（新增 PETPROV-01..05）。
 - 实机：自定义素材/偷看图目录加载成功（source=自定义素材 + 自定义偷看图），无效目录 WARN 回退，清空恢复自动；品红色偷看图截图确认实际渲染；HC-01..12 ALL PASS。
 - 部署哈希 414E339FC96E862EEBFEA5A93DE2EE04AAF6E9CAD10A05F1AAA8C4610A15563F。
+
+## 2026-12-30 R58：里程碑 4 第三批（可自定义情景模式 + 桌宠多帧绘制修复）
+- CustomScenarioMode / CustomScenarioModes（校验、上限 2、名称 6 字、保留 id、解析 Target）；DeskSettings.CustomModes + 当前情景匹配；ScenarioModes 动态注册表；底栏按钮宽度自适应。
+- 设置窗口“自定义情景模式”（添加当前桌面 / 删除 / 保存）；命令 addmode:/delmode:/modes；控制器构造与保存后注册，ApplyMode/循环/标签支持自定义。
+- 修复 DesktopPetService.DrawSprite 绘制整张精灵表导致多帧状态出现多个并排小人的问题（预裁剪 FrameImages，当前帧绘制；FrameImage 复用）。
+- 构建 0 警告 0 错误；规则测试 82/82 通过（新增 CUSTMODE-01..08）。
+- 实机：新增与点击切换自定义情景（ApplyConfig mode=custom-24c9936e）、底栏 5 按钮布局、设置界面添加/保存（accepted=True）、界面删除后 CurrentMode 回退 custom、上限校验、重启恢复；桌宠卡选中截图确认为单帧；恢复原 settings 后底栏与卡片堆栈还原；HC-01..12 ALL PASS。
+- 部署哈希 7CE53E6DCE4825FFABE0297A84E316818D2A5B2B88108BE24D7D7E7E7EED36DF。

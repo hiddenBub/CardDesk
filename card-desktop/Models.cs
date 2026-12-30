@@ -307,6 +307,8 @@ public sealed class DeskSettings
     public string PetAssetDirectory { get; set; } = "";
     /// <summary>Optional directory with custom peek images (left/right/top/bottom.png). Empty = bundled + user defaults.</summary>
     public string PetPeekDirectory { get; set; } = "";
+    /// <summary>User-defined scenario presets shown in the bottom rail after the built-in modes.</summary>
+    public List<CustomScenarioMode> CustomModes { get; set; } = new();
 
     public DeskSettings Clone()
     {
@@ -339,6 +341,7 @@ public sealed class DeskSettings
             MutedMessageSources = (MutedMessageSources ?? new()).ToList(),
             PetAssetDirectory = PetAssetDirectory ?? "",
             PetPeekDirectory = PetPeekDirectory ?? "",
+            CustomModes = (CustomModes ?? new()).Select(mode => mode.Clone()).ToList(),
         };
     }
 
@@ -387,6 +390,7 @@ public sealed class DeskSettings
         MutedMessageSources = MessageStore.NormalizeSources(MutedMessageSources);
         PetAssetDirectory = (PetAssetDirectory ?? "").Trim();
         PetPeekDirectory = (PetPeekDirectory ?? "").Trim();
+        CustomModes = CustomScenarioModes.Normalize(CustomModes);
         while (Cards.Count < 3)
         {
             Cards.Add(new CardConfig { Id = Guid.NewGuid().ToString("N"), AppKey = "", Span = 0 });
@@ -468,11 +472,16 @@ public sealed class DeskSettings
 
         if (CurrentMode != "custom")
         {
-            var preset = ScenarioModes.All.FirstOrDefault(mode => mode.Id == CurrentMode);
-            if (preset is null
-                || Cards.Count != preset.Targets.Length
+            var preset = ScenarioModes.GetBuiltIn(CurrentMode);
+            var custom = preset is null
+                ? CustomModes.FirstOrDefault(mode => string.Equals(mode.Id, CurrentMode, StringComparison.OrdinalIgnoreCase))
+                : null;
+            var expectedKeys = preset?.Targets.Select(target => target.Key).ToArray()
+                ?? custom?.AppKeys.ToArray();
+            if (expectedKeys is null
+                || Cards.Count != expectedKeys.Length
                 || Cards.Any(card => card.BoundCount() != 1)
-                || !Cards.Select(card => card.AppKey).SequenceEqual(preset.Targets.Select(target => target.Key)))
+                || !Cards.Select(card => card.AppKey).SequenceEqual(expectedKeys, StringComparer.OrdinalIgnoreCase))
             {
                 CurrentMode = "custom";
             }
@@ -610,12 +619,30 @@ public static class ScenarioModes
         IconKind.Pen,
         new[] { DshTarget, EdgeTarget with { Label = "资料" }, NotepadTarget });
 
-    public static readonly ScenarioMode[] All =
+    public static readonly ScenarioMode[] BuiltIn =
     {
         DefaultMode,
         ProgrammingMode,
         CopywritingMode,
     };
+
+    private static ScenarioMode[] _all = BuiltIn;
+
+    /// <summary>Built-in presets followed by the currently registered custom presets.</summary>
+    public static ScenarioMode[] All => _all;
+
+    public static void SetCustomModes(IEnumerable<ScenarioMode>? customModes)
+    {
+        var customs = (customModes ?? Array.Empty<ScenarioMode>())
+            .Where(mode => mode is not null)
+            .ToArray();
+        _all = BuiltIn.Concat(customs).ToArray();
+    }
+
+    public static ScenarioMode? GetBuiltIn(string? id)
+    {
+        return BuiltIn.FirstOrDefault(mode => mode.Id == id);
+    }
 
     public static ScenarioMode Get(string? id)
     {

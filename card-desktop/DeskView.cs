@@ -943,7 +943,23 @@ public sealed class DeskView : FrameworkElement
 
     private double GetQuickStartX()
     {
-        return GetBottomRailStart() + ModeButtonWidth * ScenarioModes.All.Length + 8 * (ScenarioModes.All.Length - 1) + 28;
+        return GetBottomRailStart() + GetModeButtonsTotalWidth() + 28;
+    }
+
+    private double GetModeButtonWidth(ScenarioMode mode)
+    {
+        var textWidth = MeasureWidth(mode.Label ?? "", 13, SemiBoldTypeface);
+        return Math.Max(ModeButtonWidth, 40 + textWidth + 14);
+    }
+
+    private double GetModeButtonsTotalWidth()
+    {
+        var total = 0.0;
+        foreach (var mode in ScenarioModes.All)
+        {
+            total += GetModeButtonWidth(mode) + 8;
+        }
+        return Math.Max(0, total - 8);
     }
 
     private List<(ScenarioMode Mode, Rect Rect)> GetModeButtons()
@@ -953,8 +969,9 @@ public sealed class DeskView : FrameworkElement
         var x = GetBottomRailStart();
         foreach (var mode in ScenarioModes.All)
         {
-            result.Add((mode, new Rect(x, y, ModeButtonWidth, BottomControlHeight)));
-            x += ModeButtonWidth + 8;
+            var width = GetModeButtonWidth(mode);
+            result.Add((mode, new Rect(x, y, width, BottomControlHeight)));
+            x += width + 8;
         }
         return result;
     }

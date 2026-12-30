@@ -159,6 +159,7 @@ public sealed class DeskController : IDisposable
         _settings = SettingsStore.Load();
         _settings.Normalize();
         ApplyExcludedProcesses();
+        SyncScenarioModes();
         _petIndexCache = -1;
         _state = new DeskState
         {
@@ -4299,6 +4300,7 @@ public sealed class DeskController : IDisposable
                 _settings = result;
                 _settings.Normalize();
                 ApplyExcludedProcesses();
+                SyncScenarioModes();
                 _state.CurrentMode = _settings.CurrentMode;
                 _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
                 _state.CycleModeEnabled = _settings.CycleModeEnabled;
@@ -4884,6 +4886,19 @@ public sealed class DeskController : IDisposable
             else if (command.StartsWith("mode:", StringComparison.Ordinal))
             {
                 ApplyMode(command.Substring("mode:".Length));
+            }
+            else if (command.StartsWith("addmode:", StringComparison.Ordinal))
+            {
+                AddCustomScenarioModeFromCurrent(rawCommand.Substring("addmode:".Length).Trim());
+            }
+            else if (command.StartsWith("delmode:", StringComparison.Ordinal))
+            {
+                RemoveCustomScenarioMode(rawCommand.Substring("delmode:".Length).Trim());
+            }
+            else if (command == "modes")
+            {
+                AppLog.Write("ScenarioModes: active=" + _settings.CurrentMode + " all=[" + string.Join("; ",
+                    ScenarioModes.All.Select(mode => mode.Id + ":" + mode.Label + ":" + string.Join("/", mode.Targets.Select(target => target.Key)))) + "]");
             }
             else if (command.StartsWith("selectcard:", StringComparison.Ordinal) && int.TryParse(command.Substring("selectcard:".Length), out var cardIndex))
             {
@@ -5541,6 +5556,83 @@ public sealed class DeskController : IDisposable
         {
             AppLog.Warn("PetProvider: reload failed " + error.Message);
         }
+    }
+
+    /// <summary>Publishes the custom presets in settings to the shared mode rail.</summary>
+    private void SyncScenarioModes()
+    {
+        ScenarioModes.SetCustomModes(CustomScenarioModes.Resolve(_settings.CustomModes));
+        if (_settings.CustomModes.Count > 0)
+        {
+            AppLog.Write("ScenarioModes: custom=" + string.Join(",", _settings.CustomModes.Select(mode => mode.Id + "=" + mode.Label)));
+        }
+    }
+
+    /// <summary>Saves the first three cards' active apps as a named custom preset.</summary>
+    private void AddCustomScenarioModeFromCurrent(string label)
+    {
+        label = (label ?? "").Trim();
+        if (label.Length == 0)
+        {
+            SetBottomStatus("请提供情景名称");
+            return;
+        }
+        if (label.Length > CustomScenarioModes.MaxLabelLength) label = label[..CustomScenarioModes.MaxLabelLength];
+        if (_settings.CustomModes.Count >= CustomScenarioModes.MaxCount)
+        {
+            SetBottomStatus("最多保存 " + CustomScenarioModes.MaxCount + " 个自定义情景");
+            return;
+        }
+        if (_settings.CustomModes.Any(mode => string.Equals(mode.Label, label, StringComparison.OrdinalIgnoreCase)))
+        {
+            SetBottomStatus("已有同名情景：" + label);
+            return;
+        }
+        var keys = _settings.Cards.Take(3)
+            .Select(card => (card.AppKey ?? "").Trim().ToLowerInvariant())
+            .ToList();
+        if (keys.Count < 3 || keys.Any(key => key.Length == 0)
+            || keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
+        {
+            SetBottomStatus("需要三张已绑定不同应用的卡片才能保存情景");
+            return;
+        }
+        var mode = new CustomScenarioMode
+        {
+            Id = "custom-" + Guid.NewGuid().ToString("N")[..8],
+            Label = label,
+            AppKeys = keys,
+        };
+        _settings.CustomModes.Add(mode);
+        _settings.Normalize();
+        SyncScenarioModes();
+        SettingsStore.Save(_settings);
+        AppLog.Write("ScenarioModes: added id=" + mode.Id + " label=" + mode.Label + " apps=" + string.Join(",", mode.AppKeys));
+        SetBottomStatus("已添加情景「" + label + "」", 5000);
+        _view.InvalidateVisual();
+    }
+
+    /// <summary>Removes a custom preset by id or label and re-validates the active mode.</summary>
+    private void RemoveCustomScenarioMode(string keyOrLabel)
+    {
+        var target = (keyOrLabel ?? "").Trim();
+        if (target.Length == 0) return;
+        var removed = _settings.CustomModes.RemoveAll(mode =>
+            string.Equals(mode.Id, target, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mode.Label, target, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+        {
+            SetBottomStatus("未找到自定义情景：" + target);
+            return;
+        }
+        _settings.Normalize();
+        SyncScenarioModes();
+        SettingsStore.Save(_settings);
+        _state.CurrentMode = _settings.CurrentMode;
+        _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
+        AppLog.Write("ScenarioModes: removed " + target + " active=" + _settings.CurrentMode);
+        SetBottomStatus("已移除情景「" + target + "」", 5000);
+        _view.InvalidateVisual();
     }
 
     private PetPeekSide SideForCardLayout(int columnIndex, int columnCount, bool isPetCardSelected)
