@@ -58,10 +58,13 @@ public sealed class WindowManager
 {
     private sealed class OriginalWindowState
     {
+        public uint ProcessId { get; set; }
         public long Style { get; set; }
         public long ExStyle { get; set; }
         public Native.WINDOWPLACEMENT Placement { get; set; }
         public bool CustomChrome { get; set; }
+        public string ProcessName { get; set; } = "";
+        public string Title { get; set; } = "";
     }
 
     private static readonly HashSet<string> ExcludedClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -170,6 +173,26 @@ public sealed class WindowManager
     private readonly Dictionary<IntPtr, OriginalWindowState> _originalStates = new();
     private HashSet<IntPtr>? _backgroundHidden;
 
+    /// <summary>True when the recovery snapshot on disk should be refreshed.</summary>
+    public bool OriginalStatesDirty { get; private set; }
+
+    public void MarkSnapshotPersisted() => OriginalStatesDirty = false;
+
+    /// <summary>Serializable view of every window's unmodified state for crash recovery.</summary>
+    public List<RecoveryWindow> ExportOriginalStates()
+    {
+        return _originalStates.Select(pair => new RecoveryWindow
+        {
+            Handle = pair.Key.ToInt64(),
+            ProcessId = pair.Value.ProcessId,
+            Style = pair.Value.Style,
+            ExStyle = pair.Value.ExStyle,
+            Placement = RecoveryPlacement.From(pair.Value.Placement),
+            ProcessName = pair.Value.ProcessName,
+            Title = pair.Value.Title,
+        }).ToList();
+    }
+
     public void TrackHiddenBackground(HashSet<IntPtr> handles)
     {
         _backgroundHidden = handles;
@@ -265,20 +288,24 @@ public sealed class WindowManager
             var originalStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_STYLE).ToInt64();
             original = new OriginalWindowState
             {
+                ProcessId = candidate.ProcessId,
                 Style = originalStyle,
                 ExStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_EXSTYLE).ToInt64(),
                 Placement = GetPlacement(hWnd),
-                CustomChrome = !IsNativeFramedWindow(candidate.ClassName, originalStyle),
+                CustomChrome = !IsNativeFramedWindow(candidate.ClassName ?? "", originalStyle),
+                ProcessName = candidate.ProcessName ?? "",
+                Title = candidate.Title ?? "",
             };
             _originalStates[hWnd] = original;
+            OriginalStatesDirty = true;
         }
         var managed = new ManagedWindow
         {
             Handle = hWnd,
             ProcessId = candidate.ProcessId,
-            Title = candidate.Title,
-            ClassName = candidate.ClassName,
-            ProcessName = candidate.ProcessName,
+            Title = candidate.Title ?? "",
+            ClassName = candidate.ClassName ?? "",
+            ProcessName = candidate.ProcessName ?? "",
             SlotIndex = 0,
             OriginalPlacement = original.Placement,
             OriginalStyle = original.Style,
@@ -327,12 +354,16 @@ public sealed class WindowManager
             var originalStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_STYLE).ToInt64();
             original = new OriginalWindowState
             {
+                ProcessId = candidate.ProcessId,
                 Style = originalStyle,
                 ExStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_EXSTYLE).ToInt64(),
                 Placement = GetPlacement(hWnd),
-                CustomChrome = !IsNativeFramedWindow(candidate.ClassName, originalStyle),
+                CustomChrome = !IsNativeFramedWindow(candidate.ClassName ?? "", originalStyle),
+                ProcessName = candidate.ProcessName ?? "",
+                Title = candidate.Title ?? "",
             };
             _originalStates[hWnd] = original;
+            OriginalStatesDirty = true;
         }
         if (Native.IsIconic(hWnd))
         {
@@ -342,17 +373,17 @@ public sealed class WindowManager
         {
             Handle = hWnd,
             ProcessId = candidate.ProcessId,
-            Title = candidate.Title,
-            ClassName = candidate.ClassName,
-            ProcessName = candidate.ProcessName,
+            Title = candidate.Title ?? "",
+            ClassName = candidate.ClassName ?? "",
+            ProcessName = candidate.ProcessName ?? "",
             SlotIndex = slotIndex,
             OriginalPlacement = original.Placement,
             OriginalStyle = original.Style,
             OriginalExStyle = original.ExStyle,
             CustomChrome = original.CustomChrome,
-            FitClientToTarget = IsSelfDrawnChromeShell(candidate.ClassName, original.Style),
+            FitClientToTarget = IsSelfDrawnChromeShell(candidate.ClassName ?? "", original.Style),
         };
-        if (IsApplicationFrameHostClass(candidate.ClassName))
+        if (IsApplicationFrameHostClass(candidate.ClassName ?? ""))
         {
             managed.CropTitlebarDip = MeasureApplicationFrameTitlebarDip(hWnd);
         }
@@ -414,7 +445,7 @@ public sealed class WindowManager
 
     public void Forget(IntPtr handle)
     {
-        _originalStates.Remove(handle);
+        if (_originalStates.Remove(handle)) OriginalStatesDirty = true;
     }
 
     private static bool IsSelfDrawnChromeShell(string className, long originalStyle)

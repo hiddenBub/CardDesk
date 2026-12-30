@@ -201,6 +201,8 @@ public static class Native
     public const int SW_SHOWNOACTIVATE = 4;
     public const int SW_MINIMIZE = 6;
     public const int SW_MAXIMIZE = 3;
+    public const int SW_SHOWMINIMIZED = 2;
+    public const int SW_SHOWMINNOACTIVE = 7;
     public const int SW_HIDE = 0;
     public const int SW_SHOW = 5;
     public const uint WM_CLOSE = 0x0010;

@@ -47,6 +47,20 @@ public static class Program
             WriteCommand("exit");
             return 0;
         }
+        if (args.Length >= 1 && args[0] == "--restore-recovery")
+        {
+            try
+            {
+                var recovery = RecoveryService.RecoverIfNeeded();
+                AppLog.Write("Main: restore-recovery " + recovery.Summary);
+            }
+            catch (Exception error)
+            {
+                AppLog.Write("Main: restore-recovery failed " + error.Message);
+                return 1;
+            }
+            return 0;
+        }
 
         var elevatedTakeover = args.Length > 0 && Array.IndexOf(args, "--elevated-takeover") >= 0;
         var runAsAdministrator = SettingsStore.LoadRunAsAdministratorFlag();
@@ -105,6 +119,21 @@ public static class Program
         }
         catch
         {
+        }
+
+        // Repair windows/taskbar left behind by a previous crash or hard kill
+        // before this instance starts modifying any windows again.
+        try
+        {
+            var recovery = RecoveryService.RecoverIfNeeded();
+            if (recovery.SnapshotFound && !recovery.PreviousInstanceAlive)
+            {
+                AppLog.Write("Main: startup recovery " + recovery.Summary);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("Main: startup recovery failed " + error.Message);
         }
 
         DeskController? controller = null;

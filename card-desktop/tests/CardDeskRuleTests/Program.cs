@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using CardDesk;
 
@@ -212,6 +213,53 @@ Check("PET-09 peeks never enter the target card boundary",
     peekLeft.Rect.Left >= peekLeft.Card.Right && peekRight.Rect.Right <= peekRight.Card.Left && peekTop.Rect.Bottom <= peekTop.Card.Top);
 Check("PET-10 left peek shifts outward while walking away", leaving.Rect.Left > peekLeft.Rect.Left && leaving.Animating);
 Check("PET-11 center pet remains inside C2 rather than peeking at edge", petCenter.Rect.Left >= petCenter.Card.Left && petCenter.Rect.Right <= petCenter.Card.Right && petCenter.Peek == PetPeekSide.Inside);
+
+// Milestone 1 reliability: crash-recovery snapshot DTOs and placement round-trip.
+var recoveryPlacement = new Native.WINDOWPLACEMENT
+{
+    length = Marshal.SizeOf<Native.WINDOWPLACEMENT>(),
+    flags = 0,
+    showCmd = 3,
+    ptMinPosition = new Native.POINT { X = 11, Y = 12 },
+    ptMaxPosition = new Native.POINT { X = -1, Y = -1 },
+    rcNormalPosition = new Native.RECT { Left = 10, Top = 20, Right = 910, Bottom = 720 },
+};
+var recoveryPlacementDto = RecoveryPlacement.From(recoveryPlacement);
+var recoveryPlacementBack = recoveryPlacementDto.ToNative();
+Check("REC-01 placement round-trip preserves showCmd/points/rect/length",
+    recoveryPlacementBack.showCmd == 3
+    && recoveryPlacementBack.ptMinPosition.X == 11 && recoveryPlacementBack.ptMinPosition.Y == 12
+    && recoveryPlacementBack.rcNormalPosition.Left == 10 && recoveryPlacementBack.rcNormalPosition.Top == 20
+    && recoveryPlacementBack.rcNormalPosition.Right == 910 && recoveryPlacementBack.rcNormalPosition.Bottom == 720
+    && recoveryPlacementBack.length == Marshal.SizeOf<Native.WINDOWPLACEMENT>());
+var recoverySnapshot = new RecoverySnapshot
+{
+    OwnerProcessId = 4242,
+    SavedAtUtc = "2026-12-30T00:00:00Z",
+    TaskbarHidden = true,
+    Windows = new List<RecoveryWindow>
+    {
+        new()
+        {
+            Handle = 0x1234,
+            ProcessId = 56,
+            Style = 0x14CF0000,
+            ExStyle = 0,
+            Placement = recoveryPlacementDto,
+            ProcessName = "explorer",
+            Title = "test",
+        },
+    },
+};
+var recoveryJson = JsonSerializer.Serialize(recoverySnapshot);
+var recoveryRestored = JsonSerializer.Deserialize<RecoverySnapshot>(recoveryJson)!;
+Check("REC-02 crash-recovery snapshot JSON round-trip",
+    recoveryRestored.OwnerProcessId == 4242 && recoveryRestored.TaskbarHidden
+    && recoveryRestored.Windows.Count == 1
+    && recoveryRestored.Windows[0].Handle == 0x1234
+    && recoveryRestored.Windows[0].ProcessId == 56
+    && recoveryRestored.Windows[0].Style == 0x14CF0000
+    && recoveryRestored.Windows[0].Placement is { ShowCmd: 3, Left: 10, Top: 20, Right: 910, Bottom: 720 });
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

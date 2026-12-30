@@ -763,3 +763,10 @@
 - 渲染热路径消除高频 SolidColorBrush/Pen 临时分配，改为冻结静态缓存。
 - Release 构建 0 警告 0 错误，CardDeskRuleTests 45 passed, 0 failed；最终部署哈希 E8EBB55D8EB504F43D50D34A4ACE203017BA1442DEC98F40A164EE3679747025。
 - 20 秒空闲采样：Working Set 约 14–106MB（周期波动），Private Bytes 约 113–180MB；测试时 PID 30652 当前 WS 65.6MB、Private 148.4MB，进程响应正常，EdgeGlide 进程数 0。
+
+## 2026-12-30 R52：里程碑 1 可靠性生命周期与崩溃恢复
+- 统一关闭/退出事务（AttemptCloseAppInstancesAsync、RemoveCardTransactionAsync）；日志分级与 4MB×3 滚动；桌宠逐帧日志降为 DEBUG。
+- 构建 0 警告 0 错误；规则测试 58 passed, 0 failed（新增 REC-01/02 恢复快照断言）。
+- 正常退出：recovery.json 清除，任务栏恢复可见。
+- 受控强制结束 CardDesk 再启动：Recover 恢复 7 个窗口（失败 0、跳过 0）并恢复任务栏，随后重新接管，新实例重建 recovery.json。
+- 部署哈希 BB726A1E135BF7C9B5F73090F85E1299A677659333ABEC39296F3A6A09D8E2CD。

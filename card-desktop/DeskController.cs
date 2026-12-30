@@ -28,6 +28,7 @@ public sealed class DeskController : IDisposable
     private int _petPreviousColumn = -1;
     private bool _petPreviousWasSelected;
     private string _petLastStatus = "";
+    private string _petLastLoggedState = "";
     private readonly CpuSampler _cpu = new();
     private readonly TrayService _trayService = new();
     private readonly DispatcherTimer _timer;
@@ -134,7 +135,18 @@ public sealed class DeskController : IDisposable
         _view.PetPokeRequested += OnPetPokeRequested;
         _desktopPet.Changed += () =>
         {
-            if (!_exiting) AppLog.Write("DesktopPet: state=" + _desktopPet.ActiveState + " frame=" + _desktopPet.FrameIndex + " source=" + _desktopPet.SourceLabel);
+            if (!_exiting)
+            {
+                if (!string.Equals(_petLastLoggedState, _desktopPet.ActiveState, StringComparison.Ordinal))
+                {
+                    _petLastLoggedState = _desktopPet.ActiveState;
+                    AppLog.Write("DesktopPet: state=" + _desktopPet.ActiveState + " source=" + _desktopPet.SourceLabel);
+                }
+                else
+                {
+                    AppLog.Debug("DesktopPet: frame=" + _desktopPet.FrameIndex);
+                }
+            }
             RefreshPetVisual(force: true);
         };
         _edgeGestures = new CardDesk.EdgeGestures.EmbeddedEdgeGestureService(action =>
@@ -201,6 +213,7 @@ public sealed class DeskController : IDisposable
         NormalizeDuplicateIdentityBindings();
         RefreshTrayItems(force: true);
         HideTaskbar();
+        PersistRecoverySnapshotIfDirty(force: true);
         UpdateMetrics();
         RefreshManagedMetadata();
         EnsureLayoutSpans();
@@ -1482,22 +1495,24 @@ public sealed class DeskController : IDisposable
         _recentAppKeys.RemoveAll(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task RemoveRecentAppCloseAllAsync(string key, bool removeIdentityAliases = false)
+    private sealed record CloseAttemptResult(bool Success, string Failure, HashSet<IntPtr> Requested, int PostedOk, int PostFailed);
+
+    /// <summary>
+    /// Closes every live instance of one application identity using the common
+    /// transaction: request WM_CLOSE, wait for exit, allow tray-hidden apps to be
+    /// force-ended after the grace period, and never touch visible save dialogs.
+    /// It does not modify card bindings; callers decide how to commit success.
+    /// </summary>
+    private async Task<CloseAttemptResult> AttemptCloseAppInstancesAsync(string key, string label)
     {
-        if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)) return;
-        var target = AppCatalog.Get(key);
-        if (target is null) return;
-        _removingRecentKey = key;
         var requested = new HashSet<IntPtr>();
         var postedOk = 0;
         var postFailed = 0;
         var success = false;
-        var needApply = false;
         var failure = "";
         var forceAttempted = false;
         var forceDeadline = DateTime.MaxValue;
         var deadline = DateTime.UtcNow.AddMilliseconds(RecentRemovalTimeoutMs);
-        AppLog.Write($"RecentDelete: begin key={key} label={target.Label}");
         try
         {
             while (true)
@@ -1530,9 +1545,8 @@ public sealed class DeskController : IDisposable
                             && Native.IsWindowVisible(handle) && !Native.IsIconic(handle)
                             && !_viewHidden.Contains(handle) && !_backgroundMinimized.Contains(handle));
                         // A hidden/minimized-only remainder means the app intercepted
-                        // WM_CLOSE by going to tray. Explicit recent deletion must
-                        // finish in that case; visible save/confirm dialogs are never
-                        // force-killed here and remain a reported failure.
+                        // WM_CLOSE by going to tray. Explicit close must finish in that
+                        // case; visible save/confirm dialogs are never force-killed here.
                         if (IsSharedSystemHostOnly(handles))
                         {
                             forceDeadline = DateTime.UtcNow.AddMilliseconds(SharedHostCloseGraceMs);
@@ -1564,13 +1578,25 @@ public sealed class DeskController : IDisposable
         catch (Exception ex)
         {
             failure = "exception: " + ex.Message;
-            AppLog.Write("RecentDelete: exception " + ex);
+            AppLog.Write($"RecentDelete: exception key={key} " + ex);
         }
-        finally
+        return new CloseAttemptResult(success, failure, requested, postedOk, postFailed);
+    }
+
+    private async Task RemoveRecentAppCloseAllAsync(string key, bool removeIdentityAliases = false)
+    {
+        if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)) return;
+        var target = AppCatalog.Get(key);
+        if (target is null) return;
+        _removingRecentKey = key;
+        AppLog.Write($"RecentDelete: begin key={key} label={target.Label}");
+        var result = await AttemptCloseAppInstancesAsync(key, target.Label);
+        var needApply = false;
+        try
         {
-            if (success)
+            if (result.Success)
             {
-                foreach (var handle in requested)
+                foreach (var handle in result.Requested)
                 {
                     if (!Native.IsWindow(handle)) _windows.Forget(handle);
                 }
@@ -1582,25 +1608,26 @@ public sealed class DeskController : IDisposable
                 BuildSlots();
                 RepositionAll();
                 SetBottomStatus($"{target.Label} 的全部实例已关闭，已从工作台移除");
-                AppLog.Write($"RecentDelete: completed key={key} requested={requested.Count} posted={postedOk} postFailed={postFailed} cardBindingsUpdated={cardResult.Changed} activeSwitchNeeded={cardResult.NeedsApply}");
+                AppLog.Write($"RecentDelete: completed key={key} requested={result.Requested.Count} posted={result.PostedOk} postFailed={result.PostFailed} cardBindingsUpdated={cardResult.Changed} activeSwitchNeeded={cardResult.NeedsApply}");
             }
             else
             {
                 var remaining = GetAppInstanceHandles(key).Count;
-                RefreshRecentApps();
-                SetBottomStatus($"未能关闭 {target.Label}：仍有 {remaining} 个实例在运行，工作台保留", 7000);
-                AppLog.Write($"RecentDelete: failed key={key} reason={failure} requested={requested.Count} remaining={remaining} posted={postedOk} postFailed={postFailed}");
+                SetBottomStatus($"未能关闭 {target.Label}：仍有 {remaining} 个实例在运行，工作台与卡片保留", 7000);
+                AppLog.Write($"RecentDelete: failed key={key} reason={result.Failure} requested={result.Requested.Count} remaining={remaining} posted={result.PostedOk} postFailed={result.PostFailed}");
             }
+        }
+        finally
+        {
             _removingRecentKey = null;
             RefreshRecentApps();
             _view.InvalidateVisual();
-        if (success && needApply && !_exiting)
+        }
+        if (result.Success && needApply && !_exiting)
         {
             _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", launchSlot: LaunchNoSlots);
-            }
         }
     }
-
     private static bool IsSharedSystemHostName(string? name)
     {
         var value = (name ?? "").Trim();
@@ -3486,6 +3513,7 @@ public sealed class DeskController : IDisposable
             }
             _view.InvalidateVisual();
             RefreshPetVisual(force: true);
+            PersistRecoverySnapshotIfDirty();
             if (activateSelected && !_exiting && _viewMode != "detail")
             {
                 var activeWindow = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
@@ -3925,17 +3953,19 @@ public sealed class DeskController : IDisposable
             return;
         }
         var index = Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1);
-        var managed = _managed.FirstOrDefault(item => item.SlotIndex == index);
-        if (managed is null)
+        var card = _settings.Cards[index];
+        var key = card.AppKey;
+        if (string.IsNullOrWhiteSpace(key) || IsPetCardCard(card))
         {
             return;
         }
-        _windows.Close(managed);
-        SetBottomStatus("正在关闭应用…");
-        RefreshManagedMetadata();
-        BuildSlots();
-        RepositionAll();
-        _view.InvalidateVisual();
+        var target = AppCatalog.Get(key);
+        AppLog.Write($"CardClose: slot={index} app={key} label={target?.Label ?? key} boundCount={card.BoundCount()} entry=closeapp");
+        SetBottomStatus($"正在关闭 {target?.Label ?? key}…");
+        // Route the command/legacy close entry through the same transaction as
+        // the card header: wait for exit, then commit binding removal; on
+        // timeout keep the card binding so the app can be reopened.
+        _ = RemoveRecentAppCloseAllAsync(key);
     }
 
     private void RemoveSelectedCard()
@@ -3950,25 +3980,111 @@ public sealed class DeskController : IDisposable
             return;
         }
         var index = Math.Clamp(cardIndex, 0, _settings.Cards.Count - 1);
-        if (IsPetCardCard(_settings.Cards[index]))
+        var card = _settings.Cards[index];
+        if (IsPetCardCard(card))
         {
             SetBottomStatus("桌宠卡片固定常驻，不能移除", 4000);
             return;
         }
+        var boundKeys = (card.BoundApps ?? new List<string>())
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (string.IsNullOrWhiteSpace(card.AppKey) && boundKeys.Count == 0)
+        {
+            RemoveEmptyCardSlotAt(index);
+            return;
+        }
+        _ = RemoveCardTransactionAsync(card.Id, index, card.AppKey, boundKeys);
+    }
+
+    /// <summary>
+    /// Whole-card close transaction. Every bound application is closed through
+    /// AttemptCloseAppInstancesAsync first; the card is shifted out only after
+    /// all of them confirm exit. Any timeout keeps the card and its remaining
+    /// bindings untouched (already-closed apps stay as restartable bindings).
+    /// </summary>
+    private async Task RemoveCardTransactionAsync(string cardId, int expectedIndex, string topKey, List<string> boundKeys)
+    {
+        if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)) return;
+        _removingRecentKey = "card:" + cardId;
+        AppLog.Write($"CardRemove: begin slot={expectedIndex} top={topKey} bound=[{string.Join(",", boundKeys)}]");
+        SetBottomStatus("正在关闭卡片内应用…");
+        var ordered = new List<string>();
+        if (!string.IsNullOrWhiteSpace(topKey)) ordered.Add(topKey);
+        foreach (var key in boundKeys)
+        {
+            if (!ordered.Contains(key, StringComparer.OrdinalIgnoreCase)) ordered.Add(key);
+        }
+        var failedKey = "";
+        var failure = "";
+        try
+        {
+            foreach (var key in ordered)
+            {
+                var target = AppCatalog.Get(key);
+                if (target is null) continue;
+                var result = await AttemptCloseAppInstancesAsync(key, target.Label);
+                if (!result.Success)
+                {
+                    failedKey = key;
+                    failure = result.Failure;
+                    break;
+                }
+                foreach (var handle in result.Requested)
+                {
+                    if (!Native.IsWindow(handle)) _windows.Forget(handle);
+                }
+                RemoveRecentHistoryKey(key);
+                RefreshManagedMetadata();
+                RefreshRecentApps();
+                _view.InvalidateVisual();
+            }
+        }
+        catch (Exception ex)
+        {
+            failure = "exception: " + ex.Message;
+            AppLog.Write("CardRemove: exception " + ex);
+        }
+        if (failedKey.Length > 0)
+        {
+            var label = AppCatalog.Get(failedKey)?.Label ?? failedKey;
+            SetBottomStatus($"未能关闭卡片：{label} 仍在运行（{failure}），卡片已保留", 8000);
+            AppLog.Write($"CardRemove: failed slot={expectedIndex} key={failedKey} reason={failure} action=keep-card");
+            _removingRecentKey = null;
+            RefreshRecentApps();
+            RefreshManagedMetadata();
+            BuildSlots();
+            RepositionAll();
+            _view.InvalidateVisual();
+            return;
+        }
+        _removingRecentKey = null;
+        var index = _settings.Cards.FindIndex(c => string.Equals(c.Id, cardId, StringComparison.OrdinalIgnoreCase));
+        if (index >= 0)
+        {
+            RemoveEmptyCardSlotAt(index);
+        }
+        AppLog.Write($"CardRemove: completed cardId={cardId} closed=[{string.Join(",", ordered)}]");
+    }
+
+    /// <summary>Shifts a card out of its page. No process or window operations.</summary>
+    private void RemoveEmptyCardSlotAt(int cardIndex)
+    {
+        if (cardIndex < 0 || cardIndex >= _settings.Cards.Count) return;
+        var index = cardIndex;
         var pageBase = index / 3 * 3;
         var local = index - pageBase;
         var removed = _settings.Cards[index];
         var managed = _managed.FirstOrDefault(item => item.SlotIndex == index);
         if (managed is not null)
         {
-            _windows.Close(managed);
             _managed.Remove(managed);
             _viewHidden.Remove(managed.Handle);
             _backgroundMinimized.Remove(managed.Handle);
             _backgroundParked.Remove(managed.Handle);
             _windows.Forget(managed.Handle);
         }
-        CloseOtherBoundApps(removed, index);
         foreach (var item in _managed)
         {
             if (item.SlotIndex > index && item.SlotIndex <= pageBase + 2)
@@ -4022,29 +4138,6 @@ public sealed class DeskController : IDisposable
         var closedCount = Math.Max(1, removed.BoundApps?.Count ?? 0);
         SetBottomStatus(activeTarget is null ? "已关闭" : $"已关闭：{activeTarget.Label}" + (closedCount > 1 ? $" 等 {closedCount} 个应用" : ""), 8000);
         _view.InvalidateVisual();
-    }
-
-    private void CloseOtherBoundApps(CardConfig removed, int removedSlot)
-    {
-        var others = (removed.BoundApps ?? new List<string>())
-            .Where(key => !string.Equals(key, removed.AppKey, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        if (others.Count == 0) return;
-        var candidates = _windows.GetCandidates(includeMinimized: true);
-        foreach (var key in others)
-        {
-            var target = AppCatalog.Get(key);
-            if (target is null) continue;
-            foreach (var candidate in candidates.Where(item =>
-                         _backgroundMinimized.Contains(item.Handle) && ApplicationWindowResolver.IsMatch(target, item)))
-            {
-            Native.PostMessage(candidate.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-            _backgroundMinimized.Remove(candidate.Handle);
-            _backgroundParked.Remove(candidate.Handle);
-            _windows.Forget(candidate.Handle);
-                AppLog.Write($"RemoveCard: closing stored background key={key} hwnd=0x{candidate.Handle.ToInt64():X} from slot={removedSlot}");
-            }
-        }
     }
 
     private void MarkCustom()
@@ -4278,6 +4371,7 @@ public sealed class DeskController : IDisposable
         }
         _state.Now = DateTime.Now;
         RefreshPetVisual();
+        PersistRecoverySnapshotIfDirty();
         TickCycleMode();
         UpdateMetrics();
         RefreshTrayItems();
@@ -5711,6 +5805,33 @@ public sealed class DeskController : IDisposable
         _edgeGestureHud = null;
     }
 
+    /// <summary>
+    /// Writes the original state of every window CardDesk has touched plus the
+    /// taskbar flag. On a crash/hard kill the next start (or --restore-recovery)
+    /// repairs those windows instead of leaving borderless frames behind.
+    /// </summary>
+    private void PersistRecoverySnapshotIfDirty(bool force = false)
+    {
+        if (_exiting || !_started) return;
+        if (!force && !_windows.OriginalStatesDirty) return;
+        try
+        {
+            RecoveryService.Save(new RecoverySnapshot
+            {
+                OwnerProcessId = Environment.ProcessId,
+                SavedAtUtc = DateTime.UtcNow.ToString("O"),
+                TaskbarHidden = _taskbarHidden
+                    || (_taskbarHandle != IntPtr.Zero && !Native.IsWindowVisible(_taskbarHandle)),
+                Windows = _windows.ExportOriginalStates(),
+            });
+            _windows.MarkSnapshotPersisted();
+        }
+        catch (Exception error)
+        {
+            AppLog.Warn("Recovery: snapshot failed " + error.Message);
+        }
+    }
+
     private void RestoreEverything()
     {
         _windowGuardTimer?.Stop();
@@ -5776,6 +5897,8 @@ public sealed class DeskController : IDisposable
         }
         _backgroundMinimized.Clear();
         RestoreTaskbar();
+        RecoveryService.Clear();
+        _windows.MarkSnapshotPersisted();
     }
 
     public void EmergencyRestore()
