@@ -121,7 +121,7 @@
 
 - **还原桌面**：按 `Ctrl+Alt+Q`，或打开顶部右侧托盘下拉 → **还原桌面并退出**。
 - **取消/启用自启动**：运行 `CardDesk.exe --remove-autostart` / `CardDesk.exe --install-autostart`。
-- **安装/升级（1.3.1，按用户、无需管理员）**：解压 `CardDesk-1.3.1-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
+- **安装/升级（1.3.2，按用户、无需管理员）**：解压 `CardDesk-1.3.2-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
 - **卸载**：在“设置 → 应用 → 已安装的应用”中选择 CardDesk 卸载，或运行安装目录的 `Uninstall-CardDesk.cmd` / `Uninstall-CardDesk.ps1`。卸载会先让 CardDesk 正常退出并还原被接管的窗口与任务栏、清理自启动/快捷方式/程序文件，默认保留 `%LOCALAPPDATA%\CardDesk` 用户数据；`-RemoveUserData` 才会删除数据。
 - 详细说明见 [docs/09-delivery-and-security.md](docs/09-delivery-and-security.md)，验证记录见 [tests/delivery-m5.md](tests/delivery-m5.md)。
 
@@ -137,6 +137,7 @@
 
 固定行为：`Win+←/→` 翻页、`Win+1…9` 跳页（仅 CardDesk 或被托管窗口在前台时）、`F11` 在托管窗口内屏蔽；系统 `Alt+Tab` 仍由 Windows 管理。配置保存在 `settings.json` 的 `Hotkeys` 中，也支持命令 `hotkeys` / `hotkey:<动作>=<组合键>`。详见 [tests/hotkeys-1.3.md](tests/hotkeys-1.3.md)。
 应用目录滚轮（1.3.1 起）：每格标准滚轮精确滚动 1 行（约 1/7 屏；旧版会叠加多次处理导致一格跳页）。右侧自绘滚动条拖动保持不变。详见 [tests/catalog-scroll-1.3.1.md](tests/catalog-scroll-1.3.1.md)。
+应用切换性能（1.3.2）：配置应用时只等待本次真正启动且尚未出现窗口的卡片（最长 15 秒），其他卡片缺少窗口（含无法嵌入的管理员窗口）不再拖满超时；实测切换已在运行的 Edge 由 15.16 秒降到 39 毫秒。启动时若中央卡已绑定桌宠且你已选其他应用置顶，会保留该置顶。详见 [tests/app-switch-latency-1.3.2.md](tests/app-switch-latency-1.3.2.md)。
 ## 说明与限制
 
 - 主画布使用非分层 WPF 窗口；详情模式通过窗口区域裁剪，只显示顶部/底部按钮，其他区域露出应用。设置关闭后无论保存还是取消都会强制重绘。
@@ -172,7 +173,7 @@ dotnet publish .\card-desktop\CardDesk.csproj -c Release -o .\card-desktop\dist
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Build-Package.ps1
-powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.1-win-x64
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.2-win-x64
 ```
 
 `.github/workflows/ci.yml` 在 windows-latest 上执行 Release 构建（warnings as errors）、规则测试、manifest 提权检查、打包和安装器沙盒测试，并上传 ZIP 产物。

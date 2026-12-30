@@ -3524,6 +3524,7 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
+        var applyWatch = Stopwatch.StartNew();
         _modeSwitching = true;
         AppLog.Write($"ApplyConfig: begin cards={_settings.Cards.Count} mode={_settings.CurrentMode}");
         _state.BottomStatus = workingStatus;
@@ -3593,6 +3594,7 @@ public sealed class DeskController : IDisposable
             _launchCandidates.Clear();
             var launchToken = Guid.NewGuid();
             var launchIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var launchedSlots = new HashSet<int>();
             for (var i = 0; i < cards.Count; i++)
             {
                 if (targets[i] is not null && handles[i] == IntPtr.Zero
@@ -3604,38 +3606,42 @@ public sealed class DeskController : IDisposable
                         AppLog.Write($"Launch: skip duplicate-in-flight identity={identity} key={targets[i]!.Key}");
                         continue;
                     }
-                    TryLaunch(targets[i]!, launchToken);
+                    // Local pet cards have no window to wait for; TryLaunch still
+                    // performs the pet trigger, but must not enter the launch wait.
+                    if (TryLaunch(targets[i]!, launchToken) && !targets[i]!.IsLocalPet)
+                    {
+                        launchedSlots.Add(i);
+                    }
                 }
             }
 
-            // Chromium/UWP launchers may take more than 8 seconds to publish their first
-            // top-level window (cold Windows Security, Electron shells, browser first-run).
-            // Keep waiting long enough for slow system sandboxed apps, but poll often
-            // enough to bind ordinary Win32 windows immediately.
-            var deadline = DateTime.UtcNow.AddSeconds(15);
-            while (DateTime.UtcNow < deadline)
+            // Wait only for windows this pass actually launched. Previously the
+            // loop waited for every missing card, so a single unembeddable app
+            // (or a missing card this call was never asked to launch) made every
+            // switch and removal wait the full 15 second deadline.
+            var waitSlots = LaunchWaitPolicy.PendingLaunches(launchedSlots, handles);
+            if (waitSlots.Length > 0)
             {
-                var missing = false;
-                for (var i = 0; i < cards.Count; i++)
+                // Chromium/UWP launchers may take more than 8 seconds to publish their first
+                // top-level window (cold Windows Security, Electron shells, browser first-run).
+                // Keep waiting long enough for slow system sandboxed apps, but poll often
+                // enough to bind ordinary Win32 windows immediately.
+                var deadline = DateTime.UtcNow.AddSeconds(15);
+                while (DateTime.UtcNow < deadline)
                 {
-                    if (targets[i] is not null && !targets[i]!.IsLocalPet && handles[i] == IntPtr.Zero)
+                    await Task.Delay(200);
+                    candidates = _windows.GetCandidates(includeMinimized: true);
+                    RefreshLaunchCandidates(candidates);
+                    for (var i = 0; i < cards.Count; i++)
                     {
-                        missing = true;
-                        break;
+                        if (targets[i] is not null && !targets[i]!.IsLocalPet && handles[i] == IntPtr.Zero)
+                        {
+                            handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
+                        }
                     }
-                }
-                if (!missing)
-                {
-                    break;
-                }
-                await Task.Delay(200);
-                candidates = _windows.GetCandidates(includeMinimized: true);
-                RefreshLaunchCandidates(candidates);
-                for (var i = 0; i < cards.Count; i++)
-                {
-                    if (targets[i] is not null && !targets[i]!.IsLocalPet && handles[i] == IntPtr.Zero)
+                    if (LaunchWaitPolicy.PendingLaunches(waitSlots, handles).Length == 0)
                     {
-                        handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
+                        break;
                     }
                 }
             }
@@ -3767,7 +3773,7 @@ public sealed class DeskController : IDisposable
                 return missingTarget.Label;
             }).Where(label => label is not null).ToArray();
             SetBottomStatus(missingLabels.Length == 0 ? doneStatus : $"{doneStatus}，未找到：{string.Join("、", missingLabels)}", 8000);
-            AppLog.Write("ApplyConfig: completed " + doneStatus);
+            AppLog.Write($"ApplyConfig: completed {doneStatus} elapsedMs={applyWatch.ElapsedMilliseconds} launched=[{string.Join(",", launchedSlots)}] waited=[{string.Join(",", waitSlots)}]");
         }
         catch (Exception error)
         {
@@ -5951,9 +5957,18 @@ public sealed class DeskController : IDisposable
         // If the user's existing center card is free, bind the pet directly.
         // Otherwise keep the existing app and use the center card's single
         // fixed binding slot as the common central pet presentation.
-        if (string.IsNullOrWhiteSpace(central.AppKey))
+        if (PetCardMigrationPolicy.ShouldPreserveUserTop(central))
+        {
+            // The centre card already carries the pet AND the user picked
+            // another bound app as its active top. Startup must not steal that
+            // saved selection back to the pet; the pet remains available from
+            // the same card's app list and keeps its edge-peek presentation.
+            _petIndexCache = -1;
+        }
+        else if (string.IsNullOrWhiteSpace(central.AppKey))
         {
             central.SetSingleApp(DesktopPetService.AppKey);
+            _petIndexCache = 1;
         }
         else
         {
@@ -5973,9 +5988,9 @@ public sealed class DeskController : IDisposable
             }
             central.BoundApps = bindings;
             central.AppKey = DesktopPetService.AppKey;
+            _petIndexCache = 1;
         }
         central.Span = 4;
-        _petIndexCache = 1;
         if (persist) SettingsStore.Save(_settings);
     }
 

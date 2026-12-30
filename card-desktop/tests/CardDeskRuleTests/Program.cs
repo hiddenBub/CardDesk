@@ -217,6 +217,27 @@ Check("PET-05 walking out phase shifts peek further outside its edge", leaving.A
 Check("PET-06 peek size stays small relative to card", peekLeft.Rect.Width <= 88 && peekLeft.Rect.Height <= 88 && peekTop.Rect.Width <= 88, peekLeft.Rect.ToString());
 Check("PET-07 local pet is a first-class non-process app target", AppCatalog.Get("desktop-pet") is { IsLocalPet: true, Icon: IconKind.DesktopPet } && AppCatalog.GetCardPickerTargets().Any(target => target.IsLocalPet));
 Check("PET-08 local pet has no process patterns or launch path", AppCatalog.Get("desktop-pet") is { ProcessPatterns.Length: 0, LaunchPath: "" });
+Check("PET-11 startup migration preserves a user-selected top app on the pet centre card",
+    PetCardMigrationPolicy.ShouldPreserveUserTop(new CardConfig
+    {
+        AppKey = "weixin",
+        BoundApps = new List<string> { "msedge", "weixin", "desktop-pet" },
+    })
+    && !PetCardMigrationPolicy.ShouldPreserveUserTop(new CardConfig
+    {
+        AppKey = "desktop-pet",
+        BoundApps = new List<string> { "msedge", "weixin", "desktop-pet" },
+    })
+    && !PetCardMigrationPolicy.ShouldPreserveUserTop(new CardConfig
+    {
+        AppKey = "weixin",
+        BoundApps = new List<string> { "msedge", "weixin" },
+    })
+    && !PetCardMigrationPolicy.ShouldPreserveUserTop(new CardConfig
+    {
+        AppKey = "weixin",
+        BoundApps = new List<string> { "desktop-pet" },
+    }));
 Check("PET-09 peeks never enter the target card boundary",
     peekLeft.Rect.Left >= peekLeft.Card.Right && peekRight.Rect.Right <= peekRight.Card.Left && peekTop.Rect.Bottom <= peekTop.Card.Top);
 Check("PET-10 left peek shifts outward while walking away", leaving.Rect.Left > peekLeft.Rect.Left && leaving.Animating);
@@ -542,6 +563,18 @@ Check("HOTKEY-06 TryFormat formats supported keys and rejects missing Ctrl/Alt o
     HotkeyGesture.TryFormat(true, true, false, 0x25, out var formatted, out _) && formatted?.Canonical == "Ctrl+Alt+Left"
     && !HotkeyGesture.TryFormat(false, false, true, 0x41, out _, out _)
     && !HotkeyGesture.TryFormat(true, false, false, 0xFF, out _, out _));
+
+// App-switch wait policy: only apps launched by the current pass may delay it.
+Check("APPLY-01 no launches means no wait even when other cards have missing windows",
+    LaunchWaitPolicy.PendingLaunches(Array.Empty<int>(), new[] { IntPtr.Zero, IntPtr.Zero }).Length == 0);
+Check("APPLY-02 only unresolved launched slots are waited for",
+    LaunchWaitPolicy.PendingLaunches(new[] { 4 }, new[] { IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero })
+        .SequenceEqual(new[] { 4 }));
+Check("APPLY-03 a resolved launch clears the wait while unrelated cards stay missing",
+    LaunchWaitPolicy.PendingLaunches(new[] { 1 }, new[] { IntPtr.Zero, new IntPtr(0x1234), IntPtr.Zero }).Length == 0);
+Check("APPLY-04 invalid and duplicate slots are ignored and pending slots are ordered",
+    LaunchWaitPolicy.PendingLaunches(new[] { 3, -1, 9, 1, 3 }, new[] { IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero })
+        .SequenceEqual(new[] { 1, 3 }));
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

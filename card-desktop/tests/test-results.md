@@ -849,3 +849,11 @@
 - 验证：1.3.1 实机（pid 5180）打开应用目录，初始 offset=0 viewport=7 extent=25 max=18 wheelEvents=0 stepPerNotch=1；真实滚轮向下 1 格→offset=1、再 4 格→offset=5、再 10 格→offset=15；catalogscrolltest:10→18、catalogscrolltest:-100→0；截图确认向下 5 格后首行由“360压缩”变为“写字板”，恰好 5 行。
 - 构建 0 警告；规则测试 94/94；发布包 artifacts/CardDesk-1.3.1-win-x64.zip（14,609,027 字节，SHA256 3AE31520427DF0028F85A641738CDDBB0B5D5424DA66FB7AAD337E6B2B3F24DE）；ZIP 沙盒 PKG-01..10 ALL PASS；升级安装 1.3.1 成功（11 项热键注册成功）；负载/安装版/dist DLL 哈希一致 D9BD8C8FEC9197440D480E1551DAC7F43AAD86C2020DB0216BC64F17723276E1；HC-01..12 ALL PASS；用户配置与默认热键未变。
 - 文档：新增 tests/catalog-scroll-1.3.1.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md 更新版本/链接。
+
+## 2026-12-30 R64：CardDesk 1.3.2 应用切换等待与启动置顶修复
+- 根因：`ApplyConfigurationAsync` 的启动等待循环只判断“任意卡片缺窗口”，不区分本次是否发起启动、该卡是否可嵌入。一个已绑定但无可嵌入窗口的目标（如管理员权限的 Task Scheduler）会让每次切换/移除卡满 15 秒；修复前临时在 C5 绑定 Task Scheduler 后，切到已运行 Edge 耗时 15.16 秒（18:35:00.458→18:35:15.647）。
+- 修复：新增 `LaunchWaitPolicy.PendingLaunches`（仅持有本次 `TryLaunch` 成功且窗口仍未解析的卡片下标；桌宠/未启动/启动失败/其他卡片不等待）；`ApplyConfigurationAsync` 只在 `waitSlots` 非空时轮询（仍最长 15 秒）；`completed` 日志加入 `elapsedMs / launched / waited`；新增规则测试 `APPLY-01..04`。
+- 复测：同一临时状态（C5 缺窗口）下修复后 18:36:26.023→18:36:26.063 切换已运行微信 `elapsedMs=39`（修复前同类 15+ 秒）；最终安装版 1.3.2 自然切换 C2 微信→停放中的 Edge `elapsedMs=72`、切回微信 `elapsedMs=51`。
+- 附带修复：启动 `EnsureDesktopPetBinding` 每次强制把中央卡 `AppKey` 改为 `desktop-pet`，导致用户选择的置顶应用重启后丢失；新增 `PetCardMigrationPolicy.ShouldPreserveUserTop`，中央卡已绑定桌宠且当前置顶是其他已绑定应用时保留置顶（桌宠仍以边缘陪伴显示），新增 `PET-11`。最终安装重启后 C2 保持 weixin，C5/C6 仍为空。
+- 测试：构建 0 警告；规则测试 99/99；ZIP 沙盒 `PKG-01..10 ALL PASS`；发布包 `artifacts/CardDesk-1.3.2-win-x64.zip`（14,609,719 字节，SHA256 F31AAA83E741DE749051DF30DEB2123132C5487F58A0390B12BC14DBD97E427C）；升级安装 1.3.2（pid 23896，普通权限，11 项热键注册成功）；负载/安装版/dist DLL 哈希一致 629AC9C592DD64CCE100389BE7169F502D6DC05BAD2622AD5FE85EA53997D5EF；HC-01..12 ALL PASS。
+- 文档：新增 tests/app-switch-latency-1.3.2.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md 更新版本/链接。
