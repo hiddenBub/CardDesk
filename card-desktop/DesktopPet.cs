@@ -162,13 +162,13 @@ public sealed class DesktopPetService : IDisposable
 
     public ImageSource? PeekImage(PetPeekSide side)
     {
-        // The user-provided artwork is authored as the pose visible on that
-        // side of the frame. Side=Right is the pet peeking past C1's right
-        // border; Side=Left is the pet peeking past C3's left border.
+        // The user swaps the file labels: C1 uses its right-border-left.png and
+        // C3 uses its left-border-right.png. Keep the geometry semantic and
+        // cross-map the filenames here.
         var key = side switch
         {
-            PetPeekSide.Left => "left",
-            PetPeekSide.Right => "right",
+            PetPeekSide.Left => "right",
+            PetPeekSide.Right => "left",
             PetPeekSide.Top => "top",
             PetPeekSide.Bottom => "bottom",
             _ => "",

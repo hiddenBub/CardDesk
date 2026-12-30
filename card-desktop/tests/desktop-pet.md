@@ -6,7 +6,7 @@ CardDesk 中央卡片提供本地宠物“鲸鱼娘”，不启动独立宠物�
 - 中央 C2 卡高亮桌宠本体时，宠物居中显示在 C2 卡里，其他卡不显示偷看副本。
 - C1 高亮时（宠物不在选中的 C1），偷看图贴在 **C1 框线右侧外**；C3 高亮时贴在 **C3 框线左侧外**；C2 高亮的是非桌宠应用时，偷看图贴在 **C2 框线顶部外**。
 - 切换高亮卡时先显示旧位置的 walk-out 过渡，再在目标卡边缘显示偷看/Normal，避免把宠物本体搬到别的卡。偷看层是一个独立置顶、透明、点击穿透的窄窗口，不遮挡应用输入。
-- 用户提供四张 `Downloads/desktoppet/{left,right,top,bottom}.png` 偷看姿态；原图是不透明白底棋盘格，CardDesk 使用处理为 RGBA 的副本（外轮廓以外透明）并放到安装目录 `pet-assets/clean`。缺自定义图时回退到本机 whale-girl 精灵帧。
+- 用户提供四张 `Downloads/desktoppet/{left,right,top,bottom}.png` 偷看姿态；原图是不透明白底棋盘格，CardDesk 使用处理为 RGBA 的副本（外轮廓以外透明）并放到安装目录 `pet-assets/clean`。缺自定义图时回退到本机 whale-girl 精灵帧。文件映射按用户要求：**C1 右边框使用 `left.png`，C3 左边框使用 `right.png`，C2 顶部使用 `top.png`**。
 
 ## 本地资源与配置
 - 桌宠是 CardDesk 的虚拟本地目标 `desktop-pet`，没有 exe、没有 ProcessPatterns、不进入普通进程托管。C2 固定保留微信/浏览器绑定并优先显示桌宠条目；从中央卡的应用菜单选择其他绑定时，宠物切换为 C2 顶部偷看，仍可通过同一中心的桌宠条目切回。
