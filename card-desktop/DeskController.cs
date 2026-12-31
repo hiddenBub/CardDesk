@@ -43,6 +43,8 @@ public sealed class DeskController : IDisposable
     private readonly Dictionary<NotificationAppKind, int> _notificationCounts = new();
     private readonly AudioActivityMonitor _audioMonitor = new();
     private readonly WeChatAudioDetector _wechatAudioDetector = new();
+    private readonly WeChatAudioCaptureService _wechatAudioCapture = new();
+    private string _lastWeChatAnalysisMode = "";
     private bool _wechatVoiceAlertActive;
     private readonly Dictionary<NotificationAppKind, int> _audioAlertCounts = new();
     private readonly Dictionary<NotificationAppKind, DateTime> _audioLastAlertUtc = new();
@@ -3212,6 +3214,7 @@ public sealed class DeskController : IDisposable
                 _lastAudioPollState = false;
                 _nextAudioPollUtc = now.AddSeconds(3);
                 _wechatAudioDetector.Reset();
+                _wechatAudioCapture.Reset();
                 EndWeChatVoiceAlert();
                 return;
             }
@@ -3222,11 +3225,64 @@ public sealed class DeskController : IDisposable
                 // 微信窗口在前台时用户正在查看对话，不应累计底部提醒次数。
                 _audioMonitor.Poll(discard: true);
                 _wechatAudioDetector.Reset();
+                _wechatAudioCapture.Poll(gateActive: false);
+                _wechatAudioCapture.Reset();
                 EndWeChatVoiceAlert();
                 return;
             }
             _audioMonitor.Poll(discard: true);
-            var audioEvent = _wechatAudioDetector.Advance(now, _audioMonitor.AnyActive);
+            if (_wechatAudioDetector.IsVoiceActive)
+            {
+                _wechatAudioCapture.Poll(gateActive: true);
+            }
+            var frame = _wechatAudioDetector.IsVoiceActive
+                ? null
+                : _wechatAudioCapture.Poll(gateActive: _audioMonitor.AnyActive);
+            if (frame is not null)
+            {
+                var analysis = _wechatAudioCapture.LatestAnalysis!;
+                var decisionFrame = new WeChatAudioFrame(
+                    analysis.LowEnergy,
+                    analysis.MidEnergy,
+                    analysis.HighEnergy,
+                    analysis.TotalEnergy,
+                    analysis.SpectralCentroidHz,
+                    analysis.SpectralBandwidthHz,
+                    analysis.Fingerprint);
+                var analysisMode = _wechatAudioCapture.CaptureMode;
+                if (!string.Equals(analysisMode, _lastWeChatAnalysisMode, StringComparison.Ordinal))
+                {
+                    _lastWeChatAnalysisMode = analysisMode;
+                    AppLog.Write("Audio: spectrum capture mode=" + analysisMode
+                        + " error=" + _wechatAudioCapture.LastError);
+                }
+                var notificationFingerprint = WeChatFingerprintStore.Load();
+                var spectrumEvent = notificationFingerprint is { } known
+                    ? _wechatAudioDetector.Advance(now, _audioMonitor.AnyActive, decisionFrame, new[] { known })
+                    : _wechatAudioDetector.Advance(now, _audioMonitor.AnyActive, decisionFrame);
+                if (spectrumEvent == WeChatAudioEvent.ShortAlert)
+                {
+                    RegisterWeChatAudioAlert();
+                }
+                else if (spectrumEvent == WeChatAudioEvent.VoiceStarted)
+                {
+                    RegisterWeChatVoiceAlert();
+                }
+                else if (spectrumEvent == WeChatAudioEvent.VoiceEnded)
+                {
+                    EndWeChatVoiceAlert();
+                }
+            }
+            var audioEvent = WeChatAudioEvent.None;
+            if (frame is null && !_wechatAudioCapture.IsRunning)
+            {
+                audioEvent = _wechatAudioDetector.Advance(now, _audioMonitor.AnyActive);
+            }
+            if (!_audioMonitor.AnyActive && _wechatAudioDetector.IsVoiceActive)
+            {
+                _wechatAudioDetector.EndSession(now);
+                EndWeChatVoiceAlert();
+            }
             if (audioEvent == WeChatAudioEvent.ShortAlert)
             {
                 RegisterWeChatAudioAlert();
@@ -3323,6 +3379,8 @@ public sealed class DeskController : IDisposable
     {
         if (_wechatVoiceAlertActive) return;
         _wechatVoiceAlertActive = true;
+        var decision = _wechatAudioDetector.LastDecision;
+        AppLog.Write($"Audio: WeChat voice evidence low={decision.LowEnergy:F5} mid={decision.MidEnergy:F5} high={decision.HighEnergy:F5} broadband={decision.Broadband} rhythm={decision.Rhythm} fingerprint={decision.FingerprintScore:F3} capture={_wechatAudioCapture.CaptureMode}");
         var muted = IsMessageSourceMuted("微信");
         AddOrMergeWeChatMessage("微信语音提示", merge: true);
         if (!muted)
@@ -5060,6 +5118,40 @@ public sealed class DeskController : IDisposable
             {
                 var toast = _messageToastWindow;
                 AppLog.Write($"ToastInfo: present={toast is not null} visible={(toast?.IsVisible ?? false)} persistent={(toast?.IsPersistent ?? false)} voice={(toast?.IsVoiceAlert ?? false)} voiceAlertActive={_wechatVoiceAlertActive} queued={_messageQueue.Count}");
+            }
+            else if (command == "spectruminfo")
+            {
+                var decision = _wechatAudioDetector.LastDecision;
+                AppLog.Write($"SpectrumInfo: mode={_wechatAudioCapture.CaptureMode} error={_wechatAudioCapture.LastError} running={_wechatAudioCapture.IsRunning} frames={_wechatAudioCapture.FramesReceived} bytes={_wechatAudioCapture.BytesCaptured} active={decision.Active} low={decision.LowEnergy:F5} mid={decision.MidEnergy:F5} high={decision.HighEnergy:F5} broadband={decision.Broadband} rhythm={decision.Rhythm} fingerprint={decision.FingerprintScore:F3} fixed={decision.FixedNotification} candidate={decision.CallCandidate} voice={_wechatAudioDetector.IsVoiceActive}");
+            }
+            else if (command == "wechataudio:remove")
+            {
+                try { if (System.IO.File.Exists(WeChatFingerprintStore.FilePath)) System.IO.File.Delete(WeChatFingerprintStore.FilePath); } catch { }
+                AppLog.Write("Test: WeChat notification fingerprint removed");
+            }
+            else if (command == "wechataudio:selftest")
+            {
+                var samples = new float[16000 * 3];
+                for (var i = 0; i < samples.Length; i++)
+                {
+                    var t = i / 16000.0;
+                    samples[i] = (float)(0.25 * Math.Sin(2 * Math.PI * 120 * t)
+                        + 0.25 * Math.Sin(2 * Math.PI * 1000 * t)
+                        + 0.25 * Math.Sin(2 * Math.PI * 6000 * t));
+                }
+                var analysis = _wechatAudioCapture.AnalyzeInjected(samples, 16000);
+                var fingerprint = WeChatFingerprintStore.Load();
+                var frame = new WeChatAudioFrame(analysis.LowEnergy, analysis.MidEnergy, analysis.HighEnergy,
+                    analysis.TotalEnergy, analysis.SpectralCentroidHz, analysis.SpectralBandwidthHz, analysis.Fingerprint);
+                var evt = _wechatAudioDetector.Advance(DateTime.UtcNow, true, frame,
+                    fingerprint is { } known ? new[] { known } : default);
+                AppLog.Write($"SelfTest: WeChat spectrum event={evt} broadband={analysis.BroadbandRatio:F3} low={analysis.LowEnergy:F5} mid={analysis.MidEnergy:F5} high={analysis.HighEnergy:F5} voice={_wechatAudioDetector.IsVoiceActive} capture={_wechatAudioCapture.CaptureMode}");
+            }
+            else if (command.StartsWith("wechataudio:", StringComparison.Ordinal))
+            {
+                var path = rawCommand.Substring("wechataudio:".Length).Trim();
+                var imported = WeChatFingerprintStore.Import(path);
+                AppLog.Write(imported is null ? "Test: WeChat notification fingerprint import failed" : "Test: WeChat notification fingerprint imported");
             }
             else if (command == "messages")
             {
@@ -6836,6 +6928,7 @@ public sealed class DeskController : IDisposable
         AppLog.Write("Controller: Exit");
         _timer.Stop();
         _audioMonitor.Dispose();
+        _wechatAudioCapture.Dispose();
         try
         {
             _settingsWindow?.Close();
@@ -6907,6 +7000,7 @@ public sealed class DeskController : IDisposable
         _disposed = true;
         _notificationService.Dispose();
         _audioMonitor.Dispose();
+        _wechatAudioCapture.Dispose();
         _petTimer?.Stop();
         _petTimer = null;
         try { _petPeekWindow?.Dispose(); } catch { }

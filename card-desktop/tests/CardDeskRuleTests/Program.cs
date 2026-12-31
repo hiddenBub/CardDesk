@@ -646,6 +646,8 @@ var shortResult = shortDetector.Advance(audioStart.AddMilliseconds(950), false);
 Check("VOICE-01 a short WeChat sound is a message alert, not a voice call",
     shortEarly == WeChatAudioEvent.None && shortResult == WeChatAudioEvent.ShortAlert && !shortDetector.IsVoiceActive);
 var voiceDetector = new WeChatAudioDetector();
+voiceDetector.LegacyDurationOnly = true;
+voiceDetector.VoiceThresholdMs = 2500;
 var voiceStarted = WeChatAudioEvent.None;
 var shortDuringVoice = WeChatAudioEvent.None;
 for (var i = 0; i <= 25; i++)
@@ -663,6 +665,8 @@ Check("VOICE-02 sustained WeChat audio becomes voice and ends after the long idl
     && voiceBeforeGrace == WeChatAudioEvent.None && voiceEnded == WeChatAudioEvent.VoiceEnded
     && !voiceDetector.IsVoiceActive);
 var gapDetector = new WeChatAudioDetector();
+gapDetector.LegacyDurationOnly = true;
+gapDetector.VoiceThresholdMs = 2500;
 var gapEvents = new List<WeChatAudioEvent>();
 foreach (var ms in new[] { 0, 100, 250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2250, 2500 })
 {
@@ -677,6 +681,87 @@ resetDetector.Reset();
 Check("VOICE-04 reset clears an active voice episode without a stale end event",
     !resetDetector.IsVoiceActive && !resetDetector.HasEpisode
     && resetDetector.Advance(audioStart.AddMilliseconds(6000), false) == WeChatAudioEvent.None);
+
+// 频谱分析：合成 16 kHz 单声道帧，验证三分频、指纹与动态门限。
+float[] MakeTone(double hz, double amplitude = 0.5)
+{
+    var buffer = new float[4096];
+    for (var i = 0; i < buffer.Length; i++)
+    {
+        buffer[i] = (float)(amplitude * Math.Sin(2.0 * Math.PI * hz * i / 16000.0));
+    }
+    return buffer;
+}
+float[] Mix(params float[][] parts)
+{
+    var buffer = new float[4096];
+    foreach (var part in parts)
+    {
+        for (var i = 0; i < buffer.Length; i++) buffer[i] += part[i];
+    }
+    return buffer;
+}
+var lowOnly = WeChatAudioSpectrum.AnalyzeFrame(MakeTone(180), 16000);
+var midOnly = WeChatAudioSpectrum.AnalyzeFrame(MakeTone(1000), 16000);
+var highOnly = WeChatAudioSpectrum.AnalyzeFrame(MakeTone(6000), 16000);
+Check("SPECTRUM-01 三分频把 180 Hz / 1000 Hz / 6000 Hz 分别归到低 / 中 / 高频",
+    lowOnly.LowEnergy > lowOnly.MidEnergy * 5 && lowOnly.LowEnergy > lowOnly.HighEnergy * 20
+    && midOnly.MidEnergy > midOnly.LowEnergy * 5 && midOnly.MidEnergy > midOnly.HighEnergy * 5
+    && highOnly.HighEnergy > highOnly.LowEnergy * 20 && highOnly.HighEnergy > highOnly.MidEnergy * 5);
+var broadbandFrame = WeChatAudioSpectrum.AnalyzeFrame(Mix(MakeTone(120), MakeTone(1000), MakeTone(6000)), 16000);
+var broadbandRatio = (broadbandFrame.LowEnergy + broadbandFrame.HighEnergy) / broadbandFrame.TotalEnergy;
+Check("SPECTRUM-02 低+中+高混合信号表现为宽带候选", broadbandRatio >= 0.35f
+    && broadbandFrame.LowEnergy > 1e-4f && broadbandFrame.HighEnergy > 1e-4f);
+var sameFingerprintScore = new WeChatFingerprint(lowOnly.Fingerprint).Score(midOnly.Fingerprint);
+Check("SPECTRUM-03 不同频率的提示音指纹余弦相似度低于同音", sameFingerprintScore < 0.75);
+var sameTone = new WeChatFingerprint(lowOnly.Fingerprint).Score(MakeTone(180).Length > 0
+    ? WeChatAudioSpectrum.AnalyzeFrame(MakeTone(180), 16000).Fingerprint : Array.Empty<int>());
+Check("SPECTRUM-04 相同频率/幅度提示音指纹稳定匹配", sameTone > 0.95);
+
+var fixedFingerprint = new WeChatFingerprint(WeChatAudioSpectrum.AnalyzeFrame(MakeTone(180), 16000).Fingerprint);
+var fixedDetector = new WeChatAudioDetector();
+var fixedFrame = WeChatAudioSpectrum.AnalyzeFrame(MakeTone(180), 16000);
+var fixedEvent = fixedDetector.Advance(audioStart, true, fixedFrame, new[] { fixedFingerprint });
+Check("VOICE-05 固定新消息提示音声纹命中后立即判为新消息，不进入通话",
+    fixedEvent == WeChatAudioEvent.ShortAlert && fixedDetector.FixedNotificationAudio
+    && !fixedDetector.IsVoiceActive);
+
+var broadbandDetector = new WeChatAudioDetector();
+var broadbandStarted = false;
+var broadbandActiveAtStart = false;
+var broadbandAtStill = false;
+for (var ms = 0; ms <= 4600; ms += 100)
+{
+    var evt = broadbandDetector.Advance(audioStart.AddMilliseconds(ms), true, broadbandFrame);
+    if (evt == WeChatAudioEvent.VoiceStarted) broadbandStarted = true;
+    if (ms == 4500) broadbandActiveAtStart = broadbandDetector.IsVoiceActive;
+}
+Check("VOICE-06 持续宽带且有节奏候选超过宽带阈值后升级为语音提示",
+    broadbandStarted && broadbandDetector.IsVoiceActive && broadbandDetector.LastDecision.Broadband);
+var phonePanic = broadbandDetector.Advance(audioStart.AddMilliseconds(4700), false, broadbandFrame);
+var phoneStillOpen = broadbandDetector.Advance(audioStart.AddMilliseconds(7400), false, broadbandFrame);
+var phoneActiveAfterStill = broadbandDetector.IsVoiceActive;
+var phoneEnded = broadbandDetector.Advance(audioStart.AddMilliseconds(8200), false, broadbandFrame);
+Check("VOICE-07 语音中短静音不关闭，较长静音后才结束",
+    broadbandActiveAtStart && phonePanic == WeChatAudioEvent.None && phoneActiveAfterStill
+    && phoneStillOpen == WeChatAudioEvent.None
+    && phoneEnded == WeChatAudioEvent.VoiceEnded && !broadbandDetector.IsVoiceActive);
+var voiceOnlyFrame = WeChatAudioSpectrum.AnalyzeFrame(MakeTone(1000), 16000);
+var voiceOnlyDetector = new WeChatAudioDetector();
+var voiceOnlyStarted = false;
+for (var ms = 0; ms <= 7000; ms += 100)
+{
+    if (voiceOnlyDetector.Advance(audioStart.AddMilliseconds(ms), true, voiceOnlyFrame) == WeChatAudioEvent.VoiceStarted)
+    {
+        voiceOnlyStarted = true;
+    }
+}
+Check("VOICE-08 纯中频人声持续活跃但不符合宽带/节奏/指纹时不升级为通话", !voiceOnlyStarted
+    && !voiceOnlyDetector.IsVoiceActive);
+var silenceEnd = new WeChatAudioDetector();
+for (var ms = 0; ms <= 4600; ms += 100) silenceEnd.Advance(audioStart.AddMilliseconds(ms), true, broadbandFrame);
+Check("VOICE-09 主动会话结束可立即清除活动状态", silenceEnd.EndSession(audioStart.AddMilliseconds(4700))
+    && !silenceEnd.IsVoiceActive && !silenceEnd.HasEpisode);
 
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }

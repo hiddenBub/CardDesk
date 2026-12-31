@@ -890,3 +890,11 @@
 - 稳定性修复：`TrayFlyoutWindow.OnDeactivated` 在关闭过程中再次 `Close()` 会抛未处理异常；加入 `_closing/IsVisible` 守卫后 `closetray` 复测进程存活、无异常日志。
 - 最终验证：Release 0 警告、规则测试 112/112、ZIP 沙盒 PKG-01..10 ALL PASS、HC-01..12 ALL PASS；发布包 `artifacts/CardDesk-1.4.0-win-x64.zip`（14,631,424 字节，SHA256 `CBBC0E5D3CCA1A652B42DDD49298E36F2236DDF4BBBCEADAEF7D836FA0904EF1`）；安装版/dist/负载 DLL 哈希一致 `9100D1D4F0AA37CC826BACA629AB1D15522FA48321D1560F16A086EAB8C7784B`；最终安装 pid 36716（普通权限，1.4.0.0），自启动项指向安装目录，用户原 6 卡配置与空消息集恢复，`theme=dark`、`language=zh-CN`。
 - 文档：新增 `tests/wechat-voice-and-i18n-1.4.0.md`；更新根 README、`card-desktop/README.md`、`docs/09-delivery-and-security.md` 与历史验证文档的当前版本指针。
+
+## 2026-12-30 R69：CardDesk 1.4.1 微信音频频谱融合识别
+- 新增 `WeChatAudioSpectrum.cs`：Hanning 窗 + FFT，三分频（低 <300 Hz、中 300–3400 Hz、高 >3400 Hz）能量、谱质心/带宽、节奏/瞬态密度与 33 维频谱指纹；`WeChatFingerprint.Score` 用余弦相似度。
+- 新增 `WeChatAudioCaptureService.cs`：默认设备 WASAPI 回环采集，只在微信会话 Active 门控时把短时帧送分析器；本机 Windows 10 19045 实测回环收到 343 帧/6,692,864 字节，Inactive 时 `active=False` 且三分频均为 0；不保存原始音频。
+- 新增 `WeChatFingerprintStore.cs`：WAV 固定新消息提示音提取 33 维指纹到 `wechat-notification-fingerprint.json`；`wechataudio:<path>` 导入成功，`wechataudio:remove` 删除成功；`wechataudio:selftest` 单帧宽带 0.667、三分频各 0.26354，未触发语音。
+- `WeChatAudioDetector`：固定新消息提示音指纹优先判短消息；持续 4.5 秒宽带/节奏/提示音候选才升级语音；纯中频人声不升级；语音保留短静音宽限，`EndSession` 可立即清除；保留 LegacyDurationOnly 兼容旧 VOICE-01..04。
+- 规则测试 121/121 PASS（新增 SPECTRUM-01..04、VOICE-05..09）；Release 构建 0 警告。未实际拨打/接听微信语音通话，未校准真实微信提示音/自定义铃声样本。
+- 测试过程中发现 settings 状态曾为 light 且 C2 顶部变成 msedge；已退出测试，恢复用户原备份为 6 卡（C1 dsh/任务管理器/微信、C2 桌宠/msedge、C3 资源管理器、C4 豆包、C5/C6 空，page=0，custom），重启验证 theme=dark/language=zh-CN。\n- 最终 1.4.1 发布包：rtifacts/CardDesk-1.4.1-win-x64.zip（14,646,178 字节，SHA-256 $packageSha）；PKG-01..10 ALL PASS、HC-01..12 ALL PASS；DLL 哈希 $dllSha 三处一致；正式安装文件版本 1.4.1.0，pid 22316（普通权限），用户 6 卡配置/空消息集/深色中文/任务栏隐藏均保持。

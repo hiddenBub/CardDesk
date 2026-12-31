@@ -2,10 +2,10 @@
 
 ## 1. 发布包
 
-`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.4.0），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
+`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.4.1），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
 
 ```
-artifacts\CardDesk-1.4.0-win-x64\
+artifacts\CardDesk-1.4.1-win-x64\
   Install-CardDesk.ps1 / .cmd
   Uninstall-CardDesk.ps1 / .cmd
   INSTALL.txt
@@ -14,7 +14,7 @@ artifacts\CardDesk-1.4.0-win-x64\
     NAudio*.dll、ZstdSharp.dll、System.Management.dll、runtimes\...
     pet-assets\clean\left|right|top|bottom.png
     VERSION.txt、SHA256SUMS.txt（19 个负载文件的 SHA-256）
-artifacts\CardDesk-1.4.0-win-x64.zip
+artifacts\CardDesk-1.4.1-win-x64.zip
 ```
 
 - 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
@@ -26,8 +26,8 @@ artifacts\CardDesk-1.4.0-win-x64.zip
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.4.0-win-x64
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.4.0-win-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.4.1-win-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.4.1-win-x64.zip
 ```
 
 ## 2. 安装器（Install-CardDesk.ps1 / .cmd）
@@ -63,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 
 ## 5. 数据、恢复与版本
 
-- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.4.0**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用，1.3.4 增加拖拽移动并精简重复的卡片顶部按钮，1.3.5 修复聚焦展开时 C1/C3 的桌宠顶部偷看位置，1.4.0 增加微信语音提示/持续 Toast 与全界面明暗色/中英文）），启动日志输出 `Main: CardDesk v1.4.0`，自检报告显示 `版本: 1.4.0`，卸载登记的 `DisplayVersion` 为 1.4.0。
+- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.4.1**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用，1.3.4 增加拖拽移动并精简重复的卡片顶部按钮，1.3.5 修复聚焦展开时 C1/C3 的桌宠顶部偷看位置，1.4.1 增加微信语音提示/持续 Toast 与全界面明暗色/中英文）），启动日志输出 `Main: CardDesk v1.4.1`，自检报告显示 `版本: 1.4.1`，卸载登记的 `DisplayVersion` 为 1.4.1。
 - 卸载/升级时正在运行的 CardDesk 会先正常退出；实测日志依次出现 `Controller: Exit` → `Taskbar restored` → `DeskWindow: Closed` → `Main: disposed`，`recovery.json` 被删除，任务栏恢复可见。窗口样式与位置由既有的 `WindowManager.RestoreEverything` 还原。
 - 用户配置（`settings.json` 及备份、消息历史、日志）不受安装/升级/卸载影响（除非显式 `-RemoveUserData`）。
 - 应用切换等待（1.3.2）：`ApplyConfigurationAsync` 只等待本次真正发起启动且尚未出现窗口的卡片（`LaunchWaitPolicy`，最长 15 秒），未启动/启动失败/桌宠/其他卡片的缺失窗口不再阻塞；同时修复启动时中央桌宠卡强制覆盖用户已选置顶应用（`PetCardMigrationPolicy`）。实测同一临时场景下切换已运行 Edge 从 15.16 秒降到约 39 毫秒，规则测试见 `APPLY-01..04`、`PET-12`，详细记录见 `tests/app-switch-latency-1.3.2.md`。
@@ -75,7 +75,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 1. `actions/checkout@v4` + `actions/setup-dotnet@v4`（8.0.x）。
 2. 校验 `app.manifest` 必须为 `asInvoker`，不得请求提权。
 3. `dotnet build -c Release -warnaserror`（本机已验证 0 警告）。
-4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（112 项）。
+4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（121 项）。
 5. `packaging/Build-Package.ps1` 生成发布目录与 ZIP，并把版本写入 `GITHUB_ENV`。
 6. `packaging/Test-PackageInstall.ps1 -PackageDir ...` 安装器沙盒冒烟（不启动进程、不写注册表/快捷方式，不触碰真实用户数据）。
 7. `actions/upload-artifact@v4` 上传 `CardDesk-<version>-win-x64.zip`。
@@ -97,7 +97,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - `AppCatalog.GetAllTargets()` 过滤 `IsSelfTarget`；应用选择器 `GetCardPickerTargets()` 还按可执行文件名与自身进程比对去重；`AppCatalog.Get("carddesk")` 等查询返回 null。
 - `WindowManager.GetCandidates()` 排除 CardDesk 自身进程，因此最近应用/窗口接管不会把 CardDesk 自己当作候选。
 
-实测（1.2.0/1.3.0/1.3.1/1.3.2/1.3.3/1.3.4/1.3.5/1.4.0）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
+实测（1.2.0/1.3.0/1.3.1/1.3.2/1.3.3/1.3.4/1.3.5/1.4.1）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
 
 ## 9. 应用在卡片之间移动（1.3.3–1.3.4）
 
@@ -116,8 +116,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - 测试：消除重复编号（启动迁移测试重命名为 `PET-12`），新增 `PET-13`（展开非桌宠卡→Top 顶部居中）、`PET-14`（展开桌宠卡→Inside 居中）；规则测试 108/108。
 - 验证（1.3.5）：测试构建聚焦 C1 与 C3 后 `petstate` 均记录 `card=1 col=0 side=Top anim=False ... peek=Top`，截图确认桌宠显示在展开卡片顶部居中并使用顶部偷看图；最终安装 1.3.5（pid 17028，普通权限）通过 HC-01..12、PKG-01..10。详细记录见 `tests/pet-focus-peek-1.3.5.md`。
 
-## 11. 微信语音提示与全界面主题/本地化（1.4.0）
+## 11. 微信语音提示与全界面主题/本地化（1.4.1）
 
-- 语音提醒：`WeChatAudioDetector` 把微信不在前台时的音频会话活动按持续时间分流：连续活跃约 2500 ms（允许短暂轮询间隙）识别为语音，安静约 3000 ms 结束；短于语音阈值的声音在安静约 700 ms 后仍作为普通短提示音。语音开始写入/合并“微信语音提示”并显示持久 Toast（不再 5.35 秒自动消失），语音结束或微信回到前台后关闭；普通消息仍是短 Toast。该识别是音频会话时长启发式，不使用微信私有接口，未实际拨打/接听微信语音通话验证，持续播放较长语音消息/视频可能误判；详细记录见 `tests/wechat-voice-and-i18n-1.4.0.md`。
+- 语音提醒（1.4.1 频谱融合）：`WeChatAudioSpectrum` 对微信音频帧计算低/中/高频带能量、谱质心/带宽、节奏和 33 维频谱指纹；`WeChatAudioDetector` 优先匹配固定新消息提示音指纹（命中即普通短消息），其余必须有持续宽带/节奏或通话提示音候选才升级为语音提示，纯中频人声不再按时长误判。`WeChatAudioCaptureService` 默认设备回环采集仅在微信会话 Active 时送入分析（Windows 10 20348+ 计划使用进程树回采），音频只在内存分析不落盘。语音开始显示持久 Toast，会话结束或微信回到前台关闭；短音仍走原短暂“微信有新消息”Toast。该识别仍是音频启发式，不连接微信私有接口，未实际拨打/接听微信通话校准；详细记录见 `tests/wechat-audio-spectrum-1.4.1.md`。
 - 主题/语言：`SettingsWindow` 的“外观与语言”保存 `Theme=dark|light` 与 `Language=zh-CN|en-US`，`Program.Main` 在窗口创建前加载，重启 CardDesk 生效。`UiTheme` 统一映射自绘界面、对话框、Toast、托盘、遮罩、HUD 和托管窗口标题栏颜色；`Localization` 覆盖 CardDesk 自有文案、动态计数、状态提示与错误文本。开始菜单应用名、系统托盘项文本等 Windows/第三方应用提供的名称保留原文。
-- 验证：Release 0 警告、规则测试 112/112、HC-01..12 ALL PASS、ZIP 沙盒 PKG-01..10 ALL PASS；浅色/English 和深色/中文均截图检查，设置保存后重启验证 `dark/zh-CN`；修复托盘弹层关闭时 `OnDeactivated` 二次 `Close()` 的未处理异常。最终发布包 `artifacts/CardDesk-1.4.0-win-x64.zip` 为 14,631,424 字节，SHA-256 `CBBC0E5D3CCA1A652B42DDD49298E36F2236DDF4BBBCEADAEF7D836FA0904EF1`；安装版/dist/负载 DLL 哈希一致 `9100D1D4F0AA37CC826BACA629AB1D15522FA48321D1560F16A086EAB8C7784B`，最终 pid 36716（普通权限），用户原配置与消息已恢复。
+- 验证：Release 0 警告、规则测试 121/121、HC-01..12 ALL PASS、ZIP 沙盒 PKG-01..10 ALL PASS；浅色/English 和深色/中文均截图检查，设置保存后重启验证 `dark/zh-CN`；修复托盘弹层关闭时 `OnDeactivated` 二次 `Close()` 的未处理异常。最终 1.4.1 发布包 `artifacts/CardDesk-1.4.1-win-x64.zip` 为 14,646,178 字节，SHA-256 `ECEF2F79A833E5ADCAC195BFB6D6E50B275824C73E21A9CBD3E21F15B5C87C22`；安装版/dist/负载 DLL 哈希一致 `FE33D5D759A1FF181098D49414FF24A76162F003356F42D21DDC55FB0B4DF25E`，最终 pid 22316（普通权限，1.4.1.0），用户原配置与消息已恢复。
