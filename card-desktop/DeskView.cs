@@ -34,6 +34,12 @@ public sealed class DeskView : FrameworkElement
     private double _marqueeOffset;
     private bool _overlayInputBlocked;
     private double _pageSlideOffset;
+    private bool _selectionAnimActive;
+    private Rect _selectionFrom;
+    private Rect _selectionTo;
+    private readonly Stopwatch _selectionClock = new();
+    private DispatcherTimer? _selectionTimer;
+    private const double SelectionAnimDurationMs = 320;
 
     public DeskView()
     {
@@ -77,6 +83,8 @@ public sealed class DeskView : FrameworkElement
             HideTooltip();
             _recentPressTimer.Stop();
             _recentWobbleTimer.Stop();
+            _selectionTimer?.Stop();
+            _selectionAnimActive = false;
             _recentPressClock.Reset();
             _recentPressKey = null;
             _recentEditMode = false;
@@ -150,6 +158,49 @@ public sealed class DeskView : FrameworkElement
 
     public double PageSlideOffsetForVerification => _pageSlideOffset;
 
+    /// <summary>Moves the orange selected-card frame from the previous card to the new one.</summary>
+    public void AnimateSelectionFrame(Rect from, Rect to)
+    {
+        if (from.IsEmpty || to.IsEmpty)
+        {
+            return;
+        }
+        _selectionFrom = from;
+        _selectionTo = to;
+        AppLog.Write($"SelectionFrame: start from={from.Left:0},{from.Top:0} to={to.Left:0},{to.Top:0}");
+        if (_selectionTimer is null)
+        {
+            _selectionTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(15),
+            };
+            _selectionTimer.Tick += (_, _) =>
+            {
+                if (_selectionClock.Elapsed.TotalMilliseconds >= SelectionAnimDurationMs)
+                {
+                    _selectionAnimActive = false;
+                    _selectionTimer?.Stop();
+                    AppLog.Write("SelectionFrame: complete");
+                }
+                InvalidateVisual();
+            };
+        }
+        _selectionClock.Restart();
+        _selectionAnimActive = true;
+        if (!_selectionTimer.IsEnabled)
+        {
+            _selectionTimer.Start();
+        }
+        InvalidateVisual();
+    }
+
+    public void CancelSelectionAnimation()
+    {
+        _selectionAnimActive = false;
+        _selectionTimer?.Stop();
+        InvalidateVisual();
+    }
+
     public string ThemeBrushSummary => $"primary={TextPrimary.Color} pill={PillFill.Color} card={CardFill.Color} root={RootBrush.GradientStops[0].Color}";
 
     private const double ModeButtonWidth = 94;
@@ -197,6 +248,7 @@ public sealed class DeskView : FrameworkElement
     private static readonly Pen DividerPen = MakePen(DividerBrush, 1);
     private static readonly Pen CardStrokePen = MakePen(CardStroke, 1);
     private static readonly Pen AccentPen = MakePen(Accent, 1.4);
+    private static readonly Pen SelectionPen = MakePen(Accent, 2.0);
     private static readonly Pen WhitePen = MakePen(White, 2.2);
     private static readonly Pen DarkPen = MakePen(DarkInk, 2.2);
     private static readonly Pen SecondaryPen = MakePen(TextSecondary, 1.8);
@@ -812,7 +864,7 @@ public sealed class DeskView : FrameworkElement
             var hovered = _hoverKey is not null && (_hoverKey.StartsWith($"close:{cardIndex}") || _hoverKey.StartsWith($"cardapps:{cardIndex}") || _hoverKey.StartsWith($"add:{cardIndex}") || _hoverKey.StartsWith($"carddrag:{cardIndex}") || _hoverKey == $"card:{cardIndex}");
             dc.DrawRoundedRectangle(ShadowSoftBrush, null, new Rect(card.Left + 2, card.Top + 8, card.Width, card.Height), DeskGeometry.CardRadius + 4, DeskGeometry.CardRadius + 4);
             dc.DrawRoundedRectangle(ShadowBrush, null, new Rect(card.Left + 1, card.Top + 4, card.Width, card.Height), DeskGeometry.CardRadius + 2, DeskGeometry.CardRadius + 2);
-            var borderPen = cardIndex == State.SelectedCardIndex ? AccentPen : (hovered ? AccentPen : CardStrokePen);
+            var borderPen = cardIndex == State.SelectedCardIndex && !_selectionAnimActive ? SelectionPen : (hovered ? AccentPen : CardStrokePen);
             dc.DrawRoundedRectangle(CardGradientBrush, borderPen, card, DeskGeometry.CardRadius, DeskGeometry.CardRadius);
 
             var showHeader = !slot.HasWindow || slot.Minimized || !slot.NativeChrome;
@@ -827,6 +879,24 @@ public sealed class DeskView : FrameworkElement
                 DrawPlaceholder(dc, card, slot, accentBrush);
             }
         }
+        DrawSelectionFrame(dc);
+    }
+
+    private void DrawSelectionFrame(DrawingContext dc)
+    {
+        if (!_selectionAnimActive)
+        {
+            return;
+        }
+        var progress = Math.Clamp(_selectionClock.Elapsed.TotalMilliseconds / SelectionAnimDurationMs, 0, 1);
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        double Lerp(double a, double b) => a + (b - a) * eased;
+        var rect = new Rect(
+            Lerp(_selectionFrom.Left, _selectionTo.Left),
+            Lerp(_selectionFrom.Top, _selectionTo.Top),
+            Lerp(_selectionFrom.Width, _selectionTo.Width),
+            Lerp(_selectionFrom.Height, _selectionTo.Height));
+        dc.DrawRoundedRectangle(null, SelectionPen, rect, DeskGeometry.CardRadius, DeskGeometry.CardRadius);
     }
 
     private void DrawCardHeader(DrawingContext dc, Rect card, DeskSlot slot, int index, Brush accentBrush)

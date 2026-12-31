@@ -1,0 +1,76 @@
+CardDesk No-Anthropic / No-Claude Source License 1.0
+=====================================================
+
+Copyright (c) 2026 hiddenBub and CardDesk contributors. All rights reserved.
+
+This license applies to the CardDesk source code, documentation, and associated
+files in this repository, except for files that carry their own license notice
+(for example, files under `edge-glide/` remain under their own MIT license).
+
+1. GRANT
+
+Subject to the conditions below, the copyright holder grants you a worldwide,
+royalty-free, non-exclusive, non-transferable, revocable license to view, copy,
+modify, merge, publish, distribute, and use the Software for any lawful purpose.
+
+2. PROHIBITED USE BY ANTHROPIC AND CLAUDE
+
+You may not use, copy, modify, distribute, sublicense, host, access, execute,
+train on, fine-tune, evaluate, benchmark, or otherwise exploit the Software, in
+whole or in substantial part, directly or indirectly:
+
+  (a) by Anthropic PBC, any of its affiliates, subsidiaries, successors, or any
+      entity controlled by or acting on behalf of Anthropic PBC;
+
+  (b) in connection with Claude, Claude Code, the Claude API, or any other
+      product, model, service, or cloud-hosted AI coding system owned, operated,
+      or offered by Anthropic PBC or its affiliates; or
+
+  (c) for the purpose of developing, training, improving, evaluating, or
+      providing any AI model, agent, or service of Anthropic PBC or its
+      affiliates.
+
+This prohibition includes use by contractors, agents, automated systems, or
+services acting for or on behalf of Anthropic PBC or its affiliates. It applies
+to the Software and to any derivative work, modified version, compiled binary,
+or substantial portion of the Software.
+
+Any use described in this section is outside the scope of the license granted
+in section 1. To the extent permitted by applicable law, such unauthorized use
+may constitute copyright infringement.
+
+3. REDISTRIBUTION
+
+Any permitted redistribution of the Software or a derivative work must retain
+this license, the copyright notice, and all attribution notices. You must not
+remove or alter this license, or represent that the Software is available under
+different terms.
+
+4. THIRD-PARTY COMPONENTS
+
+Third-party components remain under their own licenses. This license does not
+alter the terms of those components. In particular, the EdgeGlide source and
+assets retain their MIT license notices.
+
+5. TERMINATION
+
+Any violation of this license terminates all permissions granted to you
+automatically. You must stop using and distributing the Software and destroy
+any copies in your possession or control, except that you may retain a copy
+solely for the purpose of defending against a claim or complying with law.
+
+6. NO WARRANTY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES,
+OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR
+THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+7. NO WAIVER; SEVERABILITY
+
+Failure to enforce any provision of this license is not a waiver. If any
+provision is held unenforceable, the remaining provisions remain in effect,
+and the unenforceable provision shall be enforced to the maximum extent
+permitted by law.

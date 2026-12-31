@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>CardDesk</AssemblyName>
     <RootNamespace>CardDesk</RootNamespace>
-    <Version>1.4.3</Version>
+    <Version>1.4.4</Version>
     <StartupObject>CardDesk.Program</StartupObject>
     <DebugType>embedded</DebugType>
     <!-- Keep package builds reproducible: only change the binary when source/version changes, not on docs/script commits. -->

@@ -97,14 +97,64 @@ public static class SystemMetrics
     }
 }
 
-public sealed class CpuSampler
+public sealed class CpuSampler : IDisposable
 {
+    private const string ProcessorUtilityCounter = @"\Processor Information(_Total)\% Processor Utility";
+    private const uint PdhFmtDouble = 0x00000200;
+
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    private struct PdhFmtCounterValue
+    {
+        [FieldOffset(0)]
+        public uint Status;
+
+        [FieldOffset(8)]
+        public double DoubleValue;
+    }
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PdhOpenQueryW(string? dataSource, IntPtr userData, out IntPtr query);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PdhAddEnglishCounterW(IntPtr query, string fullCounterName, IntPtr userData, out IntPtr counter);
+
+    [DllImport("pdh.dll")]
+    private static extern uint PdhCollectQueryData(IntPtr query);
+
+    [DllImport("pdh.dll")]
+    private static extern uint PdhGetFormattedCounterValue(IntPtr counter, uint formatType, out uint counterType, out PdhFmtCounterValue value);
+
+    [DllImport("pdh.dll")]
+    private static extern uint PdhCloseQuery(IntPtr query);
+
     private bool _hasPrevious;
     private ulong _previousIdle;
     private ulong _previousKernel;
     private ulong _previousUser;
+    private IntPtr _pdhQuery;
+    private IntPtr _pdhCounter;
+    private bool _pdhInitialized;
+    private bool _pdhUnavailable;
 
+    /// <summary>
+    /// Matches Task Manager on Windows 8+: task-manager utilization is
+    /// "% Processor Utility" (time busy relative to current processor
+    /// performance), not raw idle-time percentage. On this AMD laptop the CPU
+    /// often scales to ~15% of nominal frequency; raw GetSystemTimes can read
+    /// 50% while Task Manager reads ~5%.
+    /// </summary>
     public int? Sample()
+    {
+        int? fallback = ReadSystemTimesFallback();
+        var utility = ReadProcessorUtility();
+        if (utility.HasValue)
+        {
+            return utility;
+        }
+        return fallback;
+    }
+
+    private int? ReadSystemTimesFallback()
     {
         if (!SystemMetrics.TryReadCpu(out var idle, out var kernel, out var user))
         {
@@ -125,5 +175,67 @@ public sealed class CpuSampler
         _previousUser = user;
         _hasPrevious = true;
         return usage;
+    }
+
+    private int? ReadProcessorUtility()
+    {
+        if (_pdhUnavailable)
+        {
+            return null;
+        }
+        if (!_pdhInitialized)
+        {
+            _pdhInitialized = true;
+            if (PdhOpenQueryW(null, IntPtr.Zero, out var query) != 0)
+            {
+                _pdhUnavailable = true;
+                return null;
+            }
+            _pdhQuery = query;
+            if (PdhAddEnglishCounterW(_pdhQuery, ProcessorUtilityCounter, IntPtr.Zero, out var counter) != 0)
+            {
+                ClosePdhQuery();
+                _pdhUnavailable = true;
+                return null;
+            }
+            _pdhCounter = counter;
+            if (PdhCollectQueryData(_pdhQuery) != 0)
+            {
+                ClosePdhQuery();
+                _pdhUnavailable = true;
+            }
+            // First collect primes the rate counter; value becomes valid on the
+            // next call one second later.
+            return null;
+        }
+        if (PdhCollectQueryData(_pdhQuery) != 0)
+        {
+            ClosePdhQuery();
+            _pdhUnavailable = true;
+            return null;
+        }
+        if (PdhGetFormattedCounterValue(_pdhCounter, PdhFmtDouble, out _, out var value) != 0
+            || value.Status != 0
+            || double.IsNaN(value.DoubleValue)
+            || double.IsInfinity(value.DoubleValue))
+        {
+            return null;
+        }
+        return (int)Math.Round(Math.Clamp(value.DoubleValue, 0.0, 100.0));
+    }
+
+    private void ClosePdhQuery()
+    {
+        if (_pdhQuery != IntPtr.Zero)
+        {
+            PdhCloseQuery(_pdhQuery);
+            _pdhQuery = IntPtr.Zero;
+        }
+        _pdhCounter = IntPtr.Zero;
+    }
+
+    public void Dispose()
+    {
+        ClosePdhQuery();
     }
 }

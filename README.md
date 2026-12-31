@@ -2,6 +2,10 @@
 
 CardDesk is a Windows desktop launcher that organizes applications into persistent cards with card focus, recent-app switching, drag-resizable layouts, and touchpad edge gestures.
 
+## License
+
+CardDesk is source-available under the **CardDesk No-Anthropic / No-Claude Source License 1.0** (see [LICENSE](LICENSE) and the Chinese reference [LICENSE.zh-CN.md](LICENSE.zh-CN.md)). It is **not** an OSI-approved open-source license. Anthropic PBC, its affiliates, Claude/Claude Code/Claude API, and any product, model, agent, or cloud-hosted AI coding system owned or operated by Anthropic are prohibited from using, copying, modifying, distributing, training on, evaluating, or otherwise exploiting this software without prior written permission from the copyright holder. EdgeGlide retains its own MIT license.
+
 ## Repository layout
 
 - `card-desktop/` — Windows WPF card desktop application, its .NET project, docs and tests.
