@@ -718,7 +718,7 @@ public sealed class DeskController : IDisposable
         _view.WallpaperRequested += OpenWallpaperPicker;
         _view.PageRequested += ChangePage;
         _view.PageSelectedRequested += GoToPage;
-        _view.CardSwitchAppRequested += OnCardSwitchApp;
+        _view.CardAppMoveRequested += OnCardAppMoveRequested;
         _view.CardAddRequested += OnCardAddRequested;
         _view.CardAppsRequested += OnCardAppsRequested;
         _view.MessagesRequested += OpenMessageCenter;
@@ -4175,15 +4175,17 @@ public sealed class DeskController : IDisposable
         OpenAppPickerForCard(Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1), adding: false);
     }
 
-    private void OnCardSwitchApp(int index)
+    private void OnCardAppMoveRequested(int sourceSlot, int targetSlot)
     {
-        if (_modeSwitching || _exiting || index < 0 || index >= _settings.Cards.Count)
+        if (_modeSwitching || _exiting || sourceSlot < 0 || sourceSlot >= _settings.Cards.Count
+            || targetSlot < 0 || targetSlot >= _settings.Cards.Count || sourceSlot == targetSlot)
         {
             return;
         }
-        _selectedCardIndex = index;
-        _state.SelectedCardIndex = index;
-        OpenAppPickerForCard(index, adding: false);
+        var key = _settings.Cards[sourceSlot].AppKey;
+        if (string.IsNullOrWhiteSpace(key)) return;
+        AppLog.Write($"CardDrag: request key={key} from={sourceSlot} to={targetSlot} targetBound={_settings.Cards[targetSlot].BoundCount()}");
+        MoveBoundApp(sourceSlot, key, targetSlot, "card-drag");
     }
 
     private void OnCardAppsRequested(int index)
@@ -5693,6 +5695,7 @@ public sealed class DeskController : IDisposable
                     Icon = IconKind.DesktopPet,
                     AppIcon = AppCatalog.GetAppIconSource(DesktopPetService.AppKey),
                     Accent = Color.FromRgb(255, 166, 102),
+                    BoundCount = card.BoundCount(),
                     Span = card.Span,
                     Selected = i == _selectedCardIndex,
                 };
@@ -5711,7 +5714,8 @@ public sealed class DeskController : IDisposable
                     AppIcon = target is null ? null : AppCatalog.GetInstalledIconSource(target.Key),
                     Accent = visual.Accent,
                     Minimized = managed.IsMinimized,
-            NativeChrome = !managed.CustomChrome,
+                    NativeChrome = !managed.CustomChrome,
+                    BoundCount = card.BoundCount(),
                     Span = card.Span,
                     Selected = i == _selectedCardIndex,
                 };
@@ -5729,6 +5733,7 @@ public sealed class DeskController : IDisposable
                     Icon = visual.Icon,
                     AppIcon = AppCatalog.GetInstalledIconSource(card.AppKey),
                     Accent = visual.Accent,
+                    BoundCount = card.BoundCount(),
                     Span = card.Span,
                     Selected = i == _selectedCardIndex,
                 };
@@ -5744,6 +5749,7 @@ public sealed class DeskController : IDisposable
                     Subtitle = "点击选择应用",
                     Icon = IconKind.Add,
                     Accent = Color.FromRgb(159, 179, 200),
+                    BoundCount = card.BoundCount(),
                     Span = card.Span,
                     Selected = i == _selectedCardIndex,
                 };

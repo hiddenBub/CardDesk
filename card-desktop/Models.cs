@@ -70,6 +70,7 @@ public sealed class DeskSlot
     public Color Accent { get; set; } = Color.FromRgb(159, 179, 200);
     public bool Minimized { get; set; }
     public bool NativeChrome { get; set; }
+    public int BoundCount { get; set; }
     public int Span { get; set; }
     public bool Selected { get; set; }
 }

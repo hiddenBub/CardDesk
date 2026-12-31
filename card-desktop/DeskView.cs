@@ -100,6 +100,7 @@ public sealed class DeskView : FrameworkElement
     public event Action<int, WindowAction>? WindowControlRequested;
     public event Action<int>? CardActivateRequested;
     public event Action<int>? SelectCardRequested;
+    public event Action<int, int>? CardAppMoveRequested;
     public event Action? TrayMenuRequested;
     public event Action<string>? PinnedTrayRequested;
     public event Action<string>? LayoutRequested;
@@ -107,7 +108,6 @@ public sealed class DeskView : FrameworkElement
     public event Action? WallpaperRequested;
     public event Action<int>? PageRequested;
     public event Action<int>? PageSelectedRequested;
-    public event Action<int>? CardSwitchAppRequested;
     public event Action<int>? CardAddRequested;
     public event Action<int>? CardAppsRequested;
     public event Action? MessagesRequested;
@@ -218,6 +218,7 @@ public sealed class DeskView : FrameworkElement
 
     private string? _hoverKey;
     private SplitterDrag? _drag;
+    private CardDrag? _cardDrag;
     private ImageBrush? _wallpaperBrush;
     private readonly List<(Rect Rect, string Key)> _topHits = new();
     private readonly Dictionary<string, string> _topTooltips = new();
@@ -227,6 +228,16 @@ public sealed class DeskView : FrameworkElement
         public int Index { get; set; }
         public int PrefixBefore { get; set; }
         public int[] OriginalSpans { get; set; } = Array.Empty<int>();
+    }
+
+    private sealed class CardDrag
+    {
+        public int SourceIndex { get; init; }
+        public string AppKey { get; init; } = "";
+        public Point StartPoint { get; init; }
+        public Point CurrentPoint { get; set; }
+        public int TargetIndex { get; set; } = -1;
+        public bool Started { get; set; }
     }
 
     private sealed record TopActionLayout(string Key, string Label, IconKind Icon, Rect Rect, bool Enabled);
@@ -268,7 +279,7 @@ public sealed class DeskView : FrameworkElement
             else if (key.StartsWith("mode:", StringComparison.Ordinal)) text = "切换情景模式";
             else if (key.StartsWith("quick:", StringComparison.Ordinal)) text = "聚焦卡片";
             else if (key.StartsWith("close:", StringComparison.Ordinal)) text = "关闭";
-            else if (key.StartsWith("app:", StringComparison.Ordinal)) text = "切换应用";
+            else if (key.StartsWith("carddrag:", StringComparison.Ordinal)) text = "按住拖动到其他卡片可移动应用；单击可聚焦卡片";
             else if (key.StartsWith("cardapps:", StringComparison.Ordinal)) text = "查看卡片应用";
             else if (key.StartsWith("add:", StringComparison.Ordinal)) text = "添加应用（可选择其他卡片的应用移入）";
             else if (key.StartsWith("page:", StringComparison.Ordinal)
@@ -424,6 +435,7 @@ public sealed class DeskView : FrameworkElement
         DrawCards(dc, width, height);
         DrawSplitters(dc, width, height);
         PetDrawRequested?.Invoke(dc);
+        DrawCardDrag(dc);
     }
 
     private void DrawTopBar(DrawingContext dc, double width)
@@ -760,7 +772,7 @@ public sealed class DeskView : FrameworkElement
             var card = columns[columnIndex];
             var slot = State.Slots[cardIndex] ?? new DeskSlot();
             var accentBrush = new SolidColorBrush(slot.Accent);
-            var hovered = _hoverKey is not null && (_hoverKey.StartsWith($"close:{cardIndex}") || _hoverKey.StartsWith($"app:{cardIndex}") || _hoverKey.StartsWith($"cardapps:{cardIndex}") || _hoverKey.StartsWith($"add:{cardIndex}") || _hoverKey == $"card:{cardIndex}");
+            var hovered = _hoverKey is not null && (_hoverKey.StartsWith($"close:{cardIndex}") || _hoverKey.StartsWith($"cardapps:{cardIndex}") || _hoverKey.StartsWith($"add:{cardIndex}") || _hoverKey.StartsWith($"carddrag:{cardIndex}") || _hoverKey == $"card:{cardIndex}");
             dc.DrawRoundedRectangle(ShadowSoftBrush, null, new Rect(card.Left + 2, card.Top + 8, card.Width, card.Height), DeskGeometry.CardRadius + 4, DeskGeometry.CardRadius + 4);
             dc.DrawRoundedRectangle(ShadowBrush, null, new Rect(card.Left + 1, card.Top + 4, card.Width, card.Height), DeskGeometry.CardRadius + 2, DeskGeometry.CardRadius + 2);
             var borderPen = cardIndex == State.SelectedCardIndex ? AccentPen : (hovered ? AccentPen : CardStrokePen);
@@ -783,7 +795,9 @@ public sealed class DeskView : FrameworkElement
     private void DrawCardHeader(DrawingContext dc, Rect card, DeskSlot slot, int index, Brush accentBrush)
     {
         var tile = new Rect(card.Left + 12, card.Top + 8, 26, 26);
-        dc.DrawRoundedRectangle(WorkTintBrush, WorkTintBorderPen, tile, 8, 8);
+        var draggingThis = _cardDrag is { Started: true } && _cardDrag.SourceIndex == index;
+        var tileHovered = _hoverKey == $"carddrag:{index}" || draggingThis;
+        dc.DrawRoundedRectangle(WorkTintBrush, tileHovered ? AccentPen : WorkTintBorderPen, tile, 8, 8);
         if (slot.AppIcon is not null)
         {
             dc.DrawImage(slot.AppIcon, new Rect(tile.Left + 4, tile.Top + 4, 18, 18));
@@ -792,7 +806,7 @@ public sealed class DeskView : FrameworkElement
         {
             DrawIcon(dc, slot.Icon, tile.Left + 6, tile.Top + 6, 14, accentBrush);
         }
-        var maxTextWidth = Math.Max(10, card.Width - 46 - 124);
+        var maxTextWidth = Math.Max(10, card.Width - 46 - 96);
         DrawCardTitle(dc, slot.Title, card.Left + 46, card.Top + 5, maxTextWidth, index);
         DrawText(dc, slot.Category, card.Left + 46, card.Top + 22, 9.5, SemiBoldTypeface, accentBrush, maxTextWidth);
 
@@ -803,11 +817,9 @@ public sealed class DeskView : FrameworkElement
         {
             var closeCenter = new Point(card.Right - 20, card.Top + 20);
             var addCenter = new Point(card.Right - 52, card.Top + 20);
-            var switchCenter = new Point(card.Right - 80, card.Top + 20);
-            var appsCenter = new Point(card.Right - 112, card.Top + 20);
+            var appsCenter = new Point(card.Right - 84, card.Top + 20);
             DrawHeaderControl(dc, closeCenter, WindowAction.Close, index, _hoverKey == $"close:{index}");
             DrawHeaderIconControl(dc, addCenter, IconKind.Add, _hoverKey == $"add:{index}");
-            DrawHeaderIconControl(dc, switchCenter, IconKind.Switch, _hoverKey == $"app:{index}");
             DrawHeaderIconControl(dc, appsCenter, IconKind.List, _hoverKey == $"cardapps:{index}");
         }
     }
@@ -1215,13 +1227,18 @@ public sealed class DeskView : FrameworkElement
             if (slot.HasWindow || !string.IsNullOrWhiteSpace(slot.AppKey))
             {
                 var add = new Rect(card.Right - 64, card.Top + 8, 24, 24);
-                var switchApp = new Rect(card.Right - 92, card.Top + 8, 24, 24);
-                var cardApps = new Rect(card.Right - 124, card.Top + 8, 24, 24);
+                var cardApps = new Rect(card.Right - 96, card.Top + 8, 24, 24);
                 if (add.Contains(point)) return $"add:{cardIndex}";
-                if (switchApp.Contains(point)) return $"app:{cardIndex}";
                 if (cardApps.Contains(point)) return $"cardapps:{cardIndex}";
                 var close = new Rect(card.Right - 32, card.Top + 8, 24, 24);
                 if (close.Contains(point)) return $"close:{cardIndex}";
+            }
+            var showHeader = !slot.HasWindow || slot.Minimized || !slot.NativeChrome;
+            var icon = new Rect(card.Left + 12, card.Top + 8, 26, 26);
+            if (showHeader && icon.Contains(point) && !string.IsNullOrWhiteSpace(slot.AppKey)
+                && !string.Equals(slot.AppKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"carddrag:{cardIndex}";
             }
             return $"card:{cardIndex}";
         }
@@ -1343,6 +1360,11 @@ public sealed class DeskView : FrameworkElement
         {
             CancelRecentPress(true);
         }
+        if (_cardDrag is not null)
+        {
+            UpdateCardDrag(point);
+            return;
+        }
         if (_drag is not null)
         {
             DragTo(point);
@@ -1356,7 +1378,9 @@ public sealed class DeskView : FrameworkElement
             UpdateMarquee(key);
             Cursor = key?.StartsWith("split:", StringComparison.Ordinal) == true
                 ? Cursors.SizeWE
-                : key is not null ? Cursors.Hand : Cursors.Arrow;
+                : key?.StartsWith("carddrag:", StringComparison.Ordinal) == true
+                    ? Cursors.SizeAll
+                    : key is not null ? Cursors.Hand : Cursors.Arrow;
             InvalidateVisual();
         }
     }
@@ -1443,6 +1467,15 @@ public sealed class DeskView : FrameworkElement
             e.Handled = true;
             return;
         }
+        if (key.StartsWith("carddrag:", StringComparison.Ordinal))
+        {
+            var dragIndex = int.Parse(key.Substring("carddrag:".Length), CultureInfo.InvariantCulture);
+            if (BeginCardDrag(dragIndex, point))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
         if (key.StartsWith("recent:", StringComparison.Ordinal))
         {
             var recentKey = key.Substring("recent:".Length);
@@ -1460,7 +1493,6 @@ public sealed class DeskView : FrameworkElement
         else if (key == "top:page") PageRequested?.Invoke(1);
         else if (key.StartsWith("page:", StringComparison.Ordinal)) PageSelectedRequested?.Invoke(int.Parse(key.Substring("page:".Length), CultureInfo.InvariantCulture));
         else if (key == "topreturn") ReturnDesktopRequested?.Invoke();
-        else if (key.StartsWith("app:", StringComparison.Ordinal)) CardSwitchAppRequested?.Invoke(int.Parse(key.Substring("app:".Length), CultureInfo.InvariantCulture));
         else if (key.StartsWith("cardapps:", StringComparison.Ordinal)) CardAppsRequested?.Invoke(int.Parse(key.Substring("cardapps:".Length), CultureInfo.InvariantCulture));
         else if (key.StartsWith("add:", StringComparison.Ordinal)) CardAddRequested?.Invoke(int.Parse(key.Substring("add:".Length), CultureInfo.InvariantCulture));
         else if (key == "return") ReturnDesktopRequested?.Invoke();
@@ -1487,6 +1519,38 @@ public sealed class DeskView : FrameworkElement
         base.OnMouseLeftButtonUp(e);
         if (_overlayInputBlocked)
         {
+            e.Handled = true;
+            return;
+        }
+        if (_cardDrag is not null)
+        {
+            var cardDrag = _cardDrag;
+            _cardDrag = null;
+            ReleaseMouseCapture();
+            var point = e.GetPosition(this);
+            if (!cardDrag.Started)
+            {
+                CardActivateRequested?.Invoke(cardDrag.SourceIndex);
+            }
+            else
+            {
+                var target = FindCardAt(point);
+                if (target == cardDrag.SourceIndex) target = -1;
+                if (target >= 0)
+                {
+                    CardAppMoveRequested?.Invoke(cardDrag.SourceIndex, target);
+                }
+                AppLog.Write($"CardDrag: end key={cardDrag.AppKey} from={cardDrag.SourceIndex} to={target} dropped={target >= 0}");
+            }
+            _hoverKey = HitKey(point);
+            _tooltipMouse = point;
+            Cursor = _hoverKey?.StartsWith("split:", StringComparison.Ordinal) == true
+                ? Cursors.SizeWE
+                : _hoverKey?.StartsWith("carddrag:", StringComparison.Ordinal) == true
+                    ? Cursors.SizeAll
+                    : _hoverKey is not null ? Cursors.Hand : Cursors.Arrow;
+            UpdateTooltip(_hoverKey);
+            InvalidateVisual();
             e.Handled = true;
             return;
         }
@@ -1582,6 +1646,11 @@ public sealed class DeskView : FrameworkElement
             LayoutSettled?.Invoke();
             InvalidateVisual();
         }
+        if (_cardDrag is not null)
+        {
+            _cardDrag = null;
+            InvalidateVisual();
+        }
     }
 
     private void DragTo(Point point)
@@ -1611,6 +1680,102 @@ public sealed class DeskView : FrameworkElement
         State.ColumnSpans[_drag.Index + 1] = nextSecond;
         LayoutChanged?.Invoke();
         InvalidateVisual();
+    }
+
+    private bool BeginCardDrag(int cardIndex, Point point)
+    {
+        if (cardIndex < 0 || cardIndex >= State.Slots.Length) return false;
+        var slot = State.Slots[cardIndex];
+        if (slot is null || string.IsNullOrWhiteSpace(slot.AppKey)
+            || string.Equals(slot.AppKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        var showHeader = !slot.HasWindow || slot.Minimized || !slot.NativeChrome;
+        if (!showHeader) return false;
+        _cardDrag = new CardDrag
+        {
+            SourceIndex = cardIndex,
+            AppKey = slot.AppKey,
+            StartPoint = point,
+            CurrentPoint = point,
+        };
+        _hoverKey = null;
+        HideTooltip();
+        CaptureMouse();
+        Cursor = Cursors.SizeAll;
+        InvalidateVisual();
+        return true;
+    }
+
+    private void UpdateCardDrag(Point point)
+    {
+        if (_cardDrag is null) return;
+        _cardDrag.CurrentPoint = point;
+        if (!_cardDrag.Started)
+        {
+            if ((point - _cardDrag.StartPoint).Length < 8.0) return;
+            _cardDrag.Started = true;
+            _hoverKey = null;
+            HideTooltip();
+            Cursor = Cursors.SizeAll;
+            AppLog.Write($"CardDrag: begin key={_cardDrag.AppKey} from={_cardDrag.SourceIndex}");
+        }
+        var target = FindCardAt(point);
+        if (target == _cardDrag.SourceIndex) target = -1;
+        _cardDrag.TargetIndex = target;
+        Cursor = Cursors.SizeAll;
+        InvalidateVisual();
+    }
+
+    private int FindCardAt(Point point)
+    {
+        var columns = DeskGeometry.ColumnRects(ActualWidth, ActualHeight, State.ColumnSpans);
+        var indices = State.VisibleCardIndices ?? Array.Empty<int>();
+        for (var i = 0; i < columns.Length && i < indices.Length; i++)
+        {
+            if (columns[i].Contains(point)) return indices[i];
+        }
+        return -1;
+    }
+
+    private void DrawCardDrag(DrawingContext dc)
+    {
+        var drag = _cardDrag;
+        if (drag is null || !drag.Started) return;
+        var columns = DeskGeometry.ColumnRects(ActualWidth, ActualHeight, State.ColumnSpans);
+        var indices = State.VisibleCardIndices ?? Array.Empty<int>();
+        var targetColumn = Array.IndexOf(indices, drag.TargetIndex);
+        if (targetColumn >= 0 && targetColumn < columns.Length)
+        {
+            var targetSlot = drag.TargetIndex >= 0 && drag.TargetIndex < State.Slots.Length
+                ? State.Slots[drag.TargetIndex]
+                : null;
+            var allowed = targetSlot is not null && targetSlot.BoundCount < CardPlacementPlanner.AppsPerCard;
+            var highlight = allowed ? Accent : MakeBrush(248, 113, 113);
+            var fill = allowed ? MakeBrush(24, 255, 138, 61) : MakeBrush(22, 248, 113, 113);
+            dc.DrawRoundedRectangle(fill, new Pen(highlight, 2.6), columns[targetColumn], DeskGeometry.CardRadius, DeskGeometry.CardRadius);
+        }
+        if (drag.SourceIndex < 0 || drag.SourceIndex >= State.Slots.Length) return;
+        var sourceSlot = State.Slots[drag.SourceIndex];
+        var title = string.IsNullOrWhiteSpace(sourceSlot?.Title) ? "应用" : sourceSlot!.Title;
+        var label = drag.TargetIndex >= 0 && drag.TargetIndex != drag.SourceIndex
+            ? $"移动到卡片 {drag.TargetIndex + 1}：{title}"
+            : $"拖动应用：{title}";
+        var width = Math.Clamp(MeasureWidth(label, 12, SemiBoldTypeface) + 56, 120, 270);
+        var x = Math.Clamp(drag.CurrentPoint.X + 16, 8, Math.Max(8, ActualWidth - width - 8));
+        var y = Math.Clamp(drag.CurrentPoint.Y + 18, 8, Math.Max(8, ActualHeight - 56));
+        var pill = new Rect(x, y, width, 44);
+        dc.DrawRoundedRectangle(PillFill, AccentPen, pill, 13, 13);
+        if (sourceSlot?.AppIcon is not null)
+        {
+            dc.DrawImage(sourceSlot.AppIcon, new Rect(pill.Left + 8, pill.Top + 10, 24, 24));
+        }
+        else
+        {
+            DrawIcon(dc, sourceSlot?.Icon ?? IconKind.App, pill.Left + 8, pill.Top + 10, 24, Accent);
+        }
+        DrawText(dc, label, pill.Left + 42, pill.Top + 12, 12, SemiBoldTypeface, TextPrimary, width - 52);
     }
 
     private void DrawText(DrawingContext dc, string text, double x, double y, double fontSize, Typeface typeface, Brush brush, double maxWidth = double.PositiveInfinity, TextAlignment alignment = TextAlignment.Left)
