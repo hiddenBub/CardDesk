@@ -121,7 +121,7 @@
 
 - **还原桌面**：按 `Ctrl+Alt+Q`，或打开顶部右侧托盘下拉 → **还原桌面并退出**。
 - **取消/启用自启动**：运行 `CardDesk.exe --remove-autostart` / `CardDesk.exe --install-autostart`。
-- **安装/升级（1.3.2，按用户、无需管理员）**：解压 `CardDesk-1.3.2-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
+- **安装/升级（1.3.3，按用户、无需管理员）**：解压 `CardDesk-1.3.3-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
 - **卸载**：在“设置 → 应用 → 已安装的应用”中选择 CardDesk 卸载，或运行安装目录的 `Uninstall-CardDesk.cmd` / `Uninstall-CardDesk.ps1`。卸载会先让 CardDesk 正常退出并还原被接管的窗口与任务栏、清理自启动/快捷方式/程序文件，默认保留 `%LOCALAPPDATA%\CardDesk` 用户数据；`-RemoveUserData` 才会删除数据。
 - 详细说明见 [docs/09-delivery-and-security.md](docs/09-delivery-and-security.md)，验证记录见 [tests/delivery-m5.md](tests/delivery-m5.md)。
 
@@ -138,6 +138,7 @@
 固定行为：`Win+←/→` 翻页、`Win+1…9` 跳页（仅 CardDesk 或被托管窗口在前台时）、`F11` 在托管窗口内屏蔽；系统 `Alt+Tab` 仍由 Windows 管理。配置保存在 `settings.json` 的 `Hotkeys` 中，也支持命令 `hotkeys` / `hotkey:<动作>=<组合键>`。详见 [tests/hotkeys-1.3.md](tests/hotkeys-1.3.md)。
 应用目录滚轮（1.3.1 起）：每格标准滚轮精确滚动 1 行（约 1/7 屏；旧版会叠加多次处理导致一格跳页）。右侧自绘滚动条拖动保持不变。详见 [tests/catalog-scroll-1.3.1.md](tests/catalog-scroll-1.3.1.md)。
 应用切换性能（1.3.2）：配置应用时只等待本次真正启动且尚未出现窗口的卡片（最长 15 秒），其他卡片缺少窗口（含无法嵌入的管理员窗口）不再拖满超时；实测切换已在运行的 Edge 由 15.16 秒降到 39 毫秒。启动时若中央卡已绑定桌宠且你已选其他应用置顶，会保留该置顶。详见 [tests/app-switch-latency-1.3.2.md](tests/app-switch-latency-1.3.2.md)。
+应用移动（1.3.3）：在目标卡片右上角点 **+**，选择标有“从卡片 N 移入”的应用即可把该应用从原卡片移入本卡并设为当前应用；目标卡已满（3 个应用）时其他卡片应用不可移入，桌宠固定在中央卡。跨页时请先翻到目标页再操作；标题会显示真实卡片编号。详见 [tests/app-move-1.3.3.md](tests/app-move-1.3.3.md)。
 ## 说明与限制
 
 - 主画布使用非分层 WPF 窗口；详情模式通过窗口区域裁剪，只显示顶部/底部按钮，其他区域露出应用。设置关闭后无论保存还是取消都会强制重绘。
@@ -173,7 +174,7 @@ dotnet publish .\card-desktop\CardDesk.csproj -c Release -o .\card-desktop\dist
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Build-Package.ps1
-powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.2-win-x64
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.3-win-x64
 ```
 
 `.github/workflows/ci.yml` 在 windows-latest 上执行 Release 构建（warnings as errors）、规则测试、manifest 提权检查、打包和安装器沙盒测试，并上传 ZIP 产物。
@@ -220,7 +221,7 @@ powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageIn
 - 未固定到卡片的固定快捷入口点击给出提示，不创建未管理浮窗、不改当前卡片。只有用户显式使用卡片标题栏“切换应用/添加卡片”才改变 AppKey 归属；要恢复被替换的应用仍用标题栏功能。
 
 ### R17 每卡三应用容量、调度与分页
-- 每张卡片最多固定保存3个应用：`CardConfig.BoundApps` 是归属列表，`AppKey` 是当前顶部显示/前台的成员。`AppKey` 变化只调度同卡顶部，绝不移动应用归属；`Normalize` 自动迁移旧单应用配置。
+- 每张卡片最多固定保存3个应用：`CardConfig.BoundApps` 是归属列表，`AppKey` 是当前顶部显示/前台的成员。`AppKey` 变化只调度同卡顶部，不移动应用归属；1.3.3 起可在目标卡片点 + 显式移动归属（见 [tests/app-move-1.3.3.md](tests/app-move-1.3.3.md)）；`Normalize` 自动迁移旧单应用配置。
 - 新应用放置规则（`CardPlacementPlanner`）：当前页不足3张卡→填最早的空卡槽；3卡时添加按钮所在卡有<3个应用优先放该卡，已满回退高亮卡，其次按C1→C3找第一可用；最近应用优先高亮卡有空位，否则按C1→C3第一可用；三卡均满自动切到下一屏（已有下一屏则复用，否则新建屏，最多4屏）。点击非高亮卡添加不会抢走高亮标记后再路由。
 - 最近应用点击已绑定应用：只把该应用设为所属卡顶部（ApplyConfig重用后台窗口并拉到前台），同卡其他应用保留绑定，最近列表也保留并能切回；再次点已选中且已置顶的同应用仍进入卡片放大。
 - 底部右部显示“屏幕一/屏幕二…”按钮，点击`PageSelectedRequested→GoToPage`；顶部页指示仍保留。页满自动追加时 `CurrentPage`直接到新屏。

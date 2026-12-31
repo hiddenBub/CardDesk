@@ -270,7 +270,7 @@ public sealed class DeskView : FrameworkElement
             else if (key.StartsWith("close:", StringComparison.Ordinal)) text = "关闭";
             else if (key.StartsWith("app:", StringComparison.Ordinal)) text = "切换应用";
             else if (key.StartsWith("cardapps:", StringComparison.Ordinal)) text = "查看卡片应用";
-            else if (key.StartsWith("add:", StringComparison.Ordinal)) text = "添加卡片";
+            else if (key.StartsWith("add:", StringComparison.Ordinal)) text = "添加应用（可选择其他卡片的应用移入）";
             else if (key.StartsWith("page:", StringComparison.Ordinal)
                 && int.TryParse(key.Substring("page:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pageIndex))
             {

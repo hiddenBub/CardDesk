@@ -857,3 +857,11 @@
 - 附带修复：启动 `EnsureDesktopPetBinding` 每次强制把中央卡 `AppKey` 改为 `desktop-pet`，导致用户选择的置顶应用重启后丢失；新增 `PetCardMigrationPolicy.ShouldPreserveUserTop`，中央卡已绑定桌宠且当前置顶是其他已绑定应用时保留置顶（桌宠仍以边缘陪伴显示），新增 `PET-11`。最终安装重启后 C2 保持 weixin，C5/C6 仍为空。
 - 测试：构建 0 警告；规则测试 99/99；ZIP 沙盒 `PKG-01..10 ALL PASS`；发布包 `artifacts/CardDesk-1.3.2-win-x64.zip`（14,609,719 字节，SHA256 F31AAA83E741DE749051DF30DEB2123132C5487F58A0390B12BC14DBD97E427C）；升级安装 1.3.2（pid 23896，普通权限，11 项热键注册成功）；负载/安装版/dist DLL 哈希一致 629AC9C592DD64CCE100389BE7169F502D6DC05BAD2622AD5FE85EA53997D5EF；HC-01..12 ALL PASS。
 - 文档：新增 tests/app-switch-latency-1.3.2.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md 更新版本/链接。
+
+## 2026-12-30 R65：CardDesk 1.3.3 应用可在卡片之间移动
+- 需求：应用原本固定在所属卡片，选择器把其他卡片的应用标记为“已用于其他卡片”并禁用，无法移动归属。
+- 实现：新增 `CardAppMovePolicy`（一次原子移动、容量 3、桌宠固定、源顶部回退、移空/重复绑定处理）与 `MOVE-01..07` 测试；`PlaceNewApp(allowMoveOwned)` / `MoveBoundApp` 仅在针对目标卡片的选择器中允许移动（精确键和同身份别名均可，如 edge→msedge）；移动后设置目标顶部、回收空页、保存设置、写 `MoveApp:` 日志并以目标槽 `ApplyConfig` 移动窗口。`AppPickerWindow` 对可移动的已用应用显示“从卡片 K 移入”并允许点击；目标满载/桌宠固定时禁用；`AcceptTargetForVerification` 与点击共用可点击条件。卡片 + 悬停提示与卡片应用列表副标题补充移动入口；修正选择器标题在第二页最多显示“卡片 3”的旧问题。
+- 实机（测试构建 pid 11868）：C5 选择器截图显示“浏览器 / 从卡片 2 移入”；将 Edge 从 C2 移到 C5：`MoveApp: key=msedge from=1 to=4 ... destinationTop=msedge`，`ApplyConfig handled` 中 C5 得到窗口 `0x2C0EF8`，`completed 应用已移动 elapsedMs=40`、`activated slot=4`；C2 bound 变为 [weixin, desktop-pet] 且顶部保持 weixin，C5 top=msedge。C2 选择器截图显示“浏览器 / 从卡片 5 移入”，移回 C2 成功（`elapsedMs=38`，C5 恢复为空）。C2 满载时尝试移入 dsh 被拒绝，C5 尝试移入 desktop-pet 被拒绝，均无配置变化。
+- 最终：恢复 19:03 用户配置后升级安装 1.3.3（pid 25480，普通权限，11 项热键）；发布包 artifacts/CardDesk-1.3.3-win-x64.zip（14,612,553 字节，SHA256 E70C88D6BF4171BCCA9146D309DC6B140ED559855974D6D5C4C3D2B7EBFE4773）；ZIP 沙盒 PKG-01..10 ALL PASS；负载/安装版/dist DLL 哈希一致 82860AE2042E686C2C12084D65D707CA7B8C777BE7FF3B59477D9CF358636C5C；HC-01..12 ALL PASS；构建 0 警告，规则测试 106/106。
+- 说明：本轮入口为目标卡片 + 选择器；不支持拖拽手势，跨页需先翻到目标页操作。测试期间一次真实鼠标尝试因用户切到豆包详情卡、选择器未打开而落到豆包空白区域，未输入或发送消息；后续未再使用系统鼠标测试。
+- 文档：新增 tests/app-move-1.3.3.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md、tests/app-switch-latency-1.3.2.md 更新版本/链接。

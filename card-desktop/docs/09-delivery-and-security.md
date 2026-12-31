@@ -2,10 +2,10 @@
 
 ## 1. 发布包
 
-`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.3.2），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
+`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.3.3），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
 
 ```
-artifacts\CardDesk-1.3.2-win-x64\
+artifacts\CardDesk-1.3.3-win-x64\
   Install-CardDesk.ps1 / .cmd
   Uninstall-CardDesk.ps1 / .cmd
   INSTALL.txt
@@ -14,7 +14,7 @@ artifacts\CardDesk-1.3.2-win-x64\
     NAudio*.dll、ZstdSharp.dll、System.Management.dll、runtimes\...
     pet-assets\clean\left|right|top|bottom.png
     VERSION.txt、SHA256SUMS.txt（19 个负载文件的 SHA-256）
-artifacts\CardDesk-1.3.2-win-x64.zip
+artifacts\CardDesk-1.3.3-win-x64.zip
 ```
 
 - 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
@@ -26,8 +26,8 @@ artifacts\CardDesk-1.3.2-win-x64.zip
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.3.2-win-x64
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.2-win-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.3.3-win-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.3-win-x64.zip
 ```
 
 ## 2. 安装器（Install-CardDesk.ps1 / .cmd）
@@ -63,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 
 ## 5. 数据、恢复与版本
 
-- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.3.2**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶）），启动日志输出 `Main: CardDesk v1.3.2`，自检报告显示 `版本: 1.3.2`，卸载登记的 `DisplayVersion` 为 1.3.2。
+- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.3.3**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用）），启动日志输出 `Main: CardDesk v1.3.3`，自检报告显示 `版本: 1.3.3`，卸载登记的 `DisplayVersion` 为 1.3.3。
 - 卸载/升级时正在运行的 CardDesk 会先正常退出；实测日志依次出现 `Controller: Exit` → `Taskbar restored` → `DeskWindow: Closed` → `Main: disposed`，`recovery.json` 被删除，任务栏恢复可见。窗口样式与位置由既有的 `WindowManager.RestoreEverything` 还原。
 - 用户配置（`settings.json` 及备份、消息历史、日志）不受安装/升级/卸载影响（除非显式 `-RemoveUserData`）。
 - 应用切换等待（1.3.2）：`ApplyConfigurationAsync` 只等待本次真正发起启动且尚未出现窗口的卡片（`LaunchWaitPolicy`，最长 15 秒），未启动/启动失败/桌宠/其他卡片的缺失窗口不再阻塞；同时修复启动时中央桌宠卡强制覆盖用户已选置顶应用（`PetCardMigrationPolicy`）。实测同一临时场景下切换已运行 Edge 从 15.16 秒降到约 39 毫秒，规则测试见 `APPLY-01..04`、`PET-11`，详细记录见 `tests/app-switch-latency-1.3.2.md`。
@@ -75,7 +75,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 1. `actions/checkout@v4` + `actions/setup-dotnet@v4`（8.0.x）。
 2. 校验 `app.manifest` 必须为 `asInvoker`，不得请求提权。
 3. `dotnet build -c Release -warnaserror`（本机已验证 0 警告）。
-4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（99 项）。
+4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（106 项）。
 5. `packaging/Build-Package.ps1` 生成发布目录与 ZIP，并把版本写入 `GITHUB_ENV`。
 6. `packaging/Test-PackageInstall.ps1 -PackageDir ...` 安装器沙盒冒烟（不启动进程、不写注册表/快捷方式，不触碰真实用户数据）。
 7. `actions/upload-artifact@v4` 上传 `CardDesk-<version>-win-x64.zip`。
@@ -97,4 +97,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - `AppCatalog.GetAllTargets()` 过滤 `IsSelfTarget`；应用选择器 `GetCardPickerTargets()` 还按可执行文件名与自身进程比对去重；`AppCatalog.Get("carddesk")` 等查询返回 null。
 - `WindowManager.GetCandidates()` 排除 CardDesk 自身进程，因此最近应用/窗口接管不会把 CardDesk 自己当作候选。
 
-实测（1.2.0/1.3.0/1.3.1/1.3.2）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
+实测（1.2.0/1.3.0/1.3.1/1.3.2/1.3.3）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
+
+## 9. 应用在卡片之间移动（1.3.3）
+
+- 入口：目标卡片右上角 **+** → “添加应用 · 卡片 N”；原本属于其他卡片的应用行现在可点击，并显示“从卡片 K 移入”。点击即把该应用从原卡片移动到目标卡片，并设为目标卡片的当前/顶部应用；如果其窗口正在运行，窗口跟随到目标卡片。
+- 约束：目标卡已有 3 个应用时不允许再移入其他卡片应用（已在目标卡内的应用仍可切换为顶部）；桌宠（`desktop-pet`）固定在中央卡，不能移入其他卡片；一次移动是原子的，失败时原配置完全不变。
+- 归属规则：移动完成后源卡片不再包含该应用；若移走的是源卡顶部，则源卡回退到剩余绑定列表的最后一个，若源卡已空则变回空闲卡（整页空时 `RemoveEmptyPages` 会回收空屏）。目标卡追加该绑定并设为顶部。
+- 测试：规则测试 `MOVE-01..07` 覆盖源/目标顶部行为、满载拒绝、无效移动、桌宠固定、移空再移回与重复绑定修复。实机 1.3.3 测试构建把 Edge 从 C2 移到 C5（`ApplyConfig` 40ms，窗口 0x2C0EF8 跟到 C5），再移回 C2（38ms）；满载卡片与桌宠尝试均被拒绝。详细记录见 `tests/app-move-1.3.3.md`。
+- 限制：本轮为“目标卡片 + 选择器”的显式移动，不是拖拽手势；跨页移动需先翻到目标页再操作。

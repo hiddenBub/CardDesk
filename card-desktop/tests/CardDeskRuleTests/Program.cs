@@ -576,6 +576,52 @@ Check("APPLY-04 invalid and duplicate slots are ignored and pending slots are or
     LaunchWaitPolicy.PendingLaunches(new[] { 3, -1, 9, 1, 3 }, new[] { IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero })
         .SequenceEqual(new[] { 1, 3 }));
 
+// Moving a bound application between cards.
+CardConfig MoveCard(string top, params string[] bound) => new() { AppKey = top, BoundApps = bound.ToList() };
+var moveCards = new List<CardConfig> { MoveCard("a", "a", "b"), MoveCard("c", "c"), MoveCard("", Array.Empty<string>()) };
+var move1 = CardAppMovePolicy.Move(moveCards, 0, "b", 1);
+Check("MOVE-01 moving a non-active app keeps the source top and activates the destination",
+    move1.Moved && move1.SourceTop == "a" && move1.DestinationTop == "b"
+    && moveCards[0].AppKey == "a" && moveCards[0].BoundApps.SequenceEqual(new[] { "a" })
+    && moveCards[1].AppKey == "b" && moveCards[1].BoundApps.SequenceEqual(new[] { "c", "b" }));
+var moveTopCards = new List<CardConfig> { MoveCard("b", "a", "b"), MoveCard("", Array.Empty<string>()) };
+var move2 = CardAppMovePolicy.Move(moveTopCards, 0, "b", 1);
+Check("MOVE-02 moving the active app falls back to the last remaining bound app",
+    move2.Moved && moveTopCards[0].AppKey == "a" && moveTopCards[0].BoundApps.SequenceEqual(new[] { "a" })
+    && moveTopCards[1].AppKey == "b" && moveTopCards[1].BoundApps.SequenceEqual(new[] { "b" }));
+var moveFullCards = new List<CardConfig> { MoveCard("a", "a", "b"), MoveCard("x", "x", "y", "z") };
+var move3 = CardAppMovePolicy.Move(moveFullCards, 0, "b", 1);
+Check("MOVE-03 a full destination rejects the move atomically",
+    !move3.Moved && move3.Message.Contains("已满")
+    && moveFullCards[0].AppKey == "a" && moveFullCards[0].BoundApps.SequenceEqual(new[] { "a", "b" })
+    && moveFullCards[1].AppKey == "x" && moveFullCards[1].BoundApps.SequenceEqual(new[] { "x", "y", "z" }));
+var moveInvalidCards = new List<CardConfig> { MoveCard("a", "a"), MoveCard("", Array.Empty<string>()) };
+var moveSame = CardAppMovePolicy.Move(moveInvalidCards, 0, "a", 0);
+var moveMissing = CardAppMovePolicy.Move(moveInvalidCards, 0, "nope", 1);
+var moveBadTarget = CardAppMovePolicy.Move(moveInvalidCards, 0, "a", 2);
+Check("MOVE-04 same-card, missing-app and invalid-target moves are rejected without mutation",
+    !moveSame.Moved && !moveMissing.Moved && !moveBadTarget.Moved
+    && moveInvalidCards[0].AppKey == "a" && moveInvalidCards[0].BoundApps.SequenceEqual(new[] { "a" })
+    && moveInvalidCards[1].AppKey == "" && moveInvalidCards[1].BoundApps.Count == 0);
+var movePetCards = new List<CardConfig> { MoveCard("desktop-pet", "desktop-pet", "a"), MoveCard("", Array.Empty<string>()) };
+var movePet = CardAppMovePolicy.Move(movePetCards, 0, "desktop-pet", 1);
+Check("MOVE-05 the resident desktop pet stays pinned to its centre card",
+    !movePet.Moved && movePet.Message.Contains("桌宠")
+    && movePetCards[0].BoundApps.SequenceEqual(new[] { "desktop-pet", "a" }) && movePetCards[1].BoundApps.Count == 0);
+var moveLastCards = new List<CardConfig> { MoveCard("a", "a"), MoveCard("", Array.Empty<string>()) };
+var moveLast = CardAppMovePolicy.Move(moveLastCards, 0, "a", 1);
+var movedLastEmptiedSource = moveLastCards[0].AppKey == "" && moveLastCards[0].BoundApps.Count == 0
+    && moveLastCards[1].AppKey == "a";
+var moveEmptySource = CardAppMovePolicy.Move(moveLastCards, 1, "a", 0);
+Check("MOVE-06 moving the last app empties the source and can move back",
+    moveLast.Moved && movedLastEmptiedSource && moveEmptySource.Moved
+    && moveLastCards[0].AppKey == "a" && moveLastCards[1].AppKey == "");
+var moveDupCards = new List<CardConfig> { MoveCard("a", "a", "b"), MoveCard("a", "a", "x", "y") };
+var moveDup = CardAppMovePolicy.Move(moveDupCards, 0, "a", 1);
+Check("MOVE-07 a duplicate binding repairs ownership into the full destination without overflow",
+    moveDup.Moved && moveDupCards[0].BoundApps.SequenceEqual(new[] { "b" }) && moveDupCards[0].AppKey == "b"
+    && moveDupCards[1].BoundApps.SequenceEqual(new[] { "a", "x", "y" }) && moveDupCards[1].AppKey == "a");
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

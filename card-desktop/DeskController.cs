@@ -1167,7 +1167,7 @@ public sealed class DeskController : IDisposable
             $"C{index + 1}[" + string.Join(",", card.BoundApps ?? new List<string>()) + "]=>" + card.AppKey));
     }
 
-    private bool PlaceNewApp(string appKey, bool fromButton, int sourceSlot, int highlightedForPlacement, string origin)
+    private bool PlaceNewApp(string appKey, bool fromButton, int sourceSlot, int highlightedForPlacement, string origin, bool allowMoveOwned = false)
     {
         if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
         {
@@ -1178,11 +1178,17 @@ public sealed class DeskController : IDisposable
         if (targetApp is null) return false;
         var normalized = CanonicalAppKey(appKey);
 
-        // An application already bound to a card is never added again or moved:
-        // dispatch it to the top of its fixed home card instead.
+        // An application already bound to a card is never added a second time.
+        // Flows opened for a specific destination card may move that existing
+        // binding to the destination; every other entry point still dispatches
+        // to the fixed home card.
         var existingHome = FindHomeCard(normalized);
         if (existingHome >= 0)
         {
+            if (allowMoveOwned && sourceSlot >= 0 && sourceSlot < _settings.Cards.Count && sourceSlot != existingHome)
+            {
+                return MoveBoundApp(existingHome, normalized, sourceSlot, origin);
+            }
             AppLog.Write($"PlaceApp: key={normalized} already-bound-home={existingHome} origin={origin} -> dispatch");
             ActivateBoundApp(existingHome, normalized, fromRecent: false);
             return true;
@@ -1190,6 +1196,10 @@ public sealed class DeskController : IDisposable
         var identityHome = FindHomeCardByIdentity(normalized, out var identityBoundKey);
         if (identityHome >= 0)
         {
+            if (allowMoveOwned && sourceSlot >= 0 && sourceSlot < _settings.Cards.Count && sourceSlot != identityHome)
+            {
+                return MoveBoundApp(identityHome, identityBoundKey, sourceSlot, origin);
+            }
             AppLog.Write($"PlaceApp: key={normalized} already-bound-identity-home={identityHome} boundKey={identityBoundKey} origin={origin} -> dispatch");
             ActivateBoundApp(identityHome, identityBoundKey, fromRecent: false);
             return true;
@@ -1238,6 +1248,49 @@ public sealed class DeskController : IDisposable
         _view.RefreshShell();
         AppLog.Write($"PlaceApp: key={normalized} origin={origin} highlighted={highlighted} button={buttonSlot?.ToString() ?? "-"} -> slot={decision.Slot} page={decision.Page} count={_settings.Cards[decision.Slot].BoundCount()} reason={decision.Reason} needsNewPage={decision.NeedsNewPage} pages={decision.PageCountAfter} cards=[{CardsSummary()}]");
         _ = ApplyConfigurationAsync("正在打开应用…", "应用已打开", activateSelected: true, launchSlot: decision.Slot);
+        return true;
+    }
+
+    private bool MoveBoundApp(int sourceSlot, string boundKey, int targetSlot, string origin)
+    {
+        if (_modeSwitching || _exiting || !string.IsNullOrEmpty(_removingRecentKey))
+        {
+            SetBottomStatus("正在切换应用，请稍后再试");
+            return false;
+        }
+        if (targetSlot < 0 || targetSlot >= _settings.Cards.Count)
+        {
+            return false;
+        }
+        var destinationCard = _settings.Cards[targetSlot];
+        var outcome = CardAppMovePolicy.Move(_settings.Cards, sourceSlot, boundKey, targetSlot);
+        if (!outcome.Moved)
+        {
+            AppLog.Write($"MoveApp: rejected key={boundKey} from={sourceSlot} to={targetSlot} origin={origin} reason={outcome.Message}");
+            SetBottomStatus("无法移动应用：" + outcome.Message, 5000);
+            return false;
+        }
+        if (_viewMode == "detail")
+        {
+            ExitToDesktop("three");
+        }
+        _viewMode = "desktop";
+        SetDetailChrome(false);
+        RemoveEmptyPages();
+        MarkCustom();
+        var targetIndex = _settings.Cards.IndexOf(destinationCard);
+        if (targetIndex < 0) targetIndex = Math.Clamp(targetSlot, 0, _settings.Cards.Count - 1);
+        _selectedCardIndex = targetIndex;
+        _settings.CurrentPage = targetIndex / 3;
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _selectionOverrideForeground = Native.GetForegroundWindow();
+        EnsureLayoutSpans();
+        TouchRecentApp(outcome.AppKey);
+        UpdateVisibleLayout(applyVisibility: false);
+        SettingsStore.Save(_settings);
+        _view.RefreshShell();
+        AppLog.Write($"MoveApp: key={outcome.AppKey} from={sourceSlot} to={targetIndex} origin={origin} sourceTop={outcome.SourceTop} destinationTop={outcome.DestinationTop} cards=[{CardsSummary()}]");
+        _ = ApplyConfigurationAsync("正在移动应用…", "应用已移动", activateSelected: true, launchSlot: targetIndex);
         return true;
     }
 
@@ -4153,7 +4206,7 @@ public sealed class DeskController : IDisposable
             Array.Empty<string>(),
             allowEmpty: false,
             restrictKeys: bound,
-            subtitle: $"当前卡片绑定 {bound.Count} 个应用，点击切换");
+            subtitle: $"当前卡片绑定 {bound.Count} 个应用，点击切换；移动应用请点目标卡片右上角 +");
         _appPicker = dialog;
         AppLog.Write($"CardAppsOpen: slot={index} current={current} bound=[{string.Join(",", bound)}]");
         ShowPickerDialog(dialog, result =>
@@ -4190,19 +4243,48 @@ public sealed class DeskController : IDisposable
             ? index
             : Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1));
         var highlightedAtOpen = Math.Clamp(_selectedCardIndex, 0, Math.Max(0, _settings.Cards.Count - 1));
-        // "Put into this card" pickers must allow apps already stored in this card
-        // (to bring them to the top); only bindings owned by other cards are disabled.
+        // "Put into this card" pickers allow apps already stored in this card
+        // (to bring them to the top) and, while the card has capacity, apps
+        // owned by another card. The latter are moved on selection.
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var usedOwnersByIdentity = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var pinnedIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var petTarget = AppCatalog.Get(DesktopPetService.AppKey);
+        if (petTarget is not null) pinnedIdentities.Add(AppCatalog.AppIdentityKey(petTarget));
         for (var cardIndex = 0; cardIndex < _settings.Cards.Count; cardIndex++)
         {
             if (cardIndex == sourceIndex) continue;
-            foreach (var bound in _settings.Cards[cardIndex].BoundApps ?? new List<string>()) used.Add(bound);
+            foreach (var bound in _settings.Cards[cardIndex].BoundApps ?? new List<string>())
+            {
+                used.Add(bound);
+                if (string.Equals(bound, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase)) continue;
+                var boundTarget = AppCatalog.Get(bound);
+                if (boundTarget is null) continue;
+                usedOwnersByIdentity.TryAdd(
+                    AppCatalog.AppIdentityKey(boundTarget),
+                    $"卡片 {cardIndex + 1}");
+            }
         }
+        var canMoveIn = sourceIndex >= 0 && sourceIndex < _settings.Cards.Count
+            && _settings.Cards[sourceIndex].BoundCount() < CardPlacementPlanner.AppsPerCard;
         var current = sourceIndex >= 0 && sourceIndex < _settings.Cards.Count ? _settings.Cards[sourceIndex].AppKey : "";
         var title = adding
-            ? $"添加应用 · 卡片 {Math.Min(sourceIndex + 1, 3)}"
-            : $"切换应用 · 卡片 {Math.Min(sourceIndex + 1, 3)}";
-        var dialog = new AppPickerWindow(title, current, used, allowEmpty: false);
+            ? $"添加应用 · 卡片 {sourceIndex + 1}"
+            : $"切换应用 · 卡片 {sourceIndex + 1}";
+        var subtitle = canMoveIn
+            ? "标有“从卡片 N 移入”的应用会从原卡片移动到本卡并切换为当前应用"
+            : adding
+                ? "本卡已有 3 个应用：其他卡片应用暂不可移入，新应用会按容量规则放置"
+                : "本卡已有 3 个应用：其他卡片应用暂不可移入";
+        var dialog = new AppPickerWindow(
+            title,
+            current,
+            used,
+            allowEmpty: false,
+            subtitle: subtitle,
+            usedOwnersByIdentity: usedOwnersByIdentity,
+            allowMoveUsed: canMoveIn,
+            pinnedIdentities: pinnedIdentities);
         _appPicker = dialog;
         _pickerSourceSlot = sourceIndex;
         _pickerHighlightedSlot = highlightedAtOpen;
@@ -4215,7 +4297,7 @@ public sealed class DeskController : IDisposable
             var origin = adding ? "add-picker" : "switch-picker";
             if (_exiting || string.IsNullOrWhiteSpace(result)) return;
             AppLog.Write($"PickerResult: kind={(adding ? "add" : "switch")} sourceSlot={sourceIndex} highlighted={highlightedAtOpen} picked={result}");
-            PlaceNewApp(result, fromButton: true, sourceSlot: sourceIndex, highlightedForPlacement: highlightedAtOpen, origin: origin);
+            PlaceNewApp(result, fromButton: true, sourceSlot: sourceIndex, highlightedForPlacement: highlightedAtOpen, origin: origin, allowMoveOwned: true);
         });
     }
 

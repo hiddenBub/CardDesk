@@ -36,7 +36,7 @@ public sealed class AppPickerWindow : Window
     public void AcceptTargetForVerification(string appKey)
     {
         var row = _rowsForVerification?.FirstOrDefault(item => item.Target is not null
-            && !item.UsedByOther
+            && (!item.UsedByOther || item.MoveAllowed)
             && string.Equals(item.Target.Key, appKey, StringComparison.OrdinalIgnoreCase));
         if (row?.Target is null) return;
         Result = row.Target.Key;
@@ -54,7 +54,10 @@ public sealed class AppPickerWindow : Window
         IReadOnlyCollection<string> usedKeys,
         bool allowEmpty,
         IReadOnlyCollection<string>? restrictKeys = null,
-        string? subtitle = null)
+        string? subtitle = null,
+        IReadOnlyDictionary<string, string>? usedOwnersByIdentity = null,
+        bool allowMoveUsed = false,
+        IReadOnlyCollection<string>? pinnedIdentities = null)
     {
         Title = title;
         Width = 420;
@@ -69,7 +72,8 @@ public sealed class AppPickerWindow : Window
         Foreground = TextPrimary;
         FontFamily = new FontFamily("Microsoft YaHei UI");
         FontSize = 13;
-        Content = BuildContent(title, currentKey, usedKeys, allowEmpty, restrictKeys, subtitle);
+        Content = BuildContent(title, currentKey, usedKeys, allowEmpty, restrictKeys, subtitle,
+            usedOwnersByIdentity, allowMoveUsed, pinnedIdentities);
         Closing += (_, _) => _closing = true;
         Deactivated += (_, _) =>
         {
@@ -95,7 +99,10 @@ public sealed class AppPickerWindow : Window
         IReadOnlyCollection<string> usedKeys,
         bool allowEmpty,
         IReadOnlyCollection<string>? restrictKeys,
-        string? subtitle)
+        string? subtitle,
+        IReadOnlyDictionary<string, string>? usedOwnersByIdentity,
+        bool allowMoveUsed,
+        IReadOnlyCollection<string>? pinnedIdentities)
     {
         var panel = new Border
         {
@@ -177,12 +184,22 @@ public sealed class AppPickerWindow : Window
                     continue;
                 }
                 var identity = AppCatalog.AppIdentityKey(target);
+                var usedByOther = usedIdentities.Contains(identity) && identity != currentIdentity;
+                var pinned = usedByOther && pinnedIdentities is not null && pinnedIdentities.Contains(identity);
+                var ownerLabel = "";
+                if (usedByOther && !pinned && usedOwnersByIdentity is not null)
+                {
+                    usedOwnersByIdentity.TryGetValue(identity, out ownerLabel);
+                }
                 rows.Add(new PickerRow
                 {
                     Target = target,
                     Visual = AppVisuals.Describe(target.ProcessPatterns.FirstOrDefault() ?? "", ""),
                     Current = identity == currentIdentity && currentIdentity.Length > 0,
-                    UsedByOther = usedIdentities.Contains(identity) && identity != currentIdentity,
+                    UsedByOther = usedByOther,
+                    Pinned = pinned,
+                    MoveAllowed = allowMoveUsed && usedByOther && !pinned && !string.IsNullOrEmpty(ownerLabel),
+                    OwnerLabel = ownerLabel ?? "",
                 });
             }
             if (allowEmpty && filter.Length == 0)
@@ -305,7 +322,7 @@ public sealed class AppPickerWindow : Window
                     Result = "";
                     Close();
                 }
-                else if (!row.UsedByOther && row.Target is not null)
+                else if ((!row.UsedByOther || row.MoveAllowed) && row.Target is not null)
                 {
                     Result = row.Target.Key;
                     Close();
@@ -350,9 +367,14 @@ public sealed class AppPickerWindow : Window
         public AppVisual Visual { get; init; } = default!;
         public bool Current { get; init; }
         public bool UsedByOther { get; init; }
+        public bool MoveAllowed { get; init; }
+        public bool Pinned { get; init; }
+        public string OwnerLabel { get; init; } = "";
         public string Initial => Empty || string.IsNullOrEmpty(Target?.Label) ? "空" : Target!.Label.Substring(0, 1);
         public string Title => Empty ? "设为空闲卡片（不启动应用）" : Target?.Label ?? "";
-        public string Subtitle => Empty ? "" : UsedByOther ? "已用于其他卡片" : Visual.Category + (Current ? " · 当前应用" : "");
+        public string Subtitle => Empty ? "" : UsedByOther
+            ? (Pinned ? "固定在原卡片，不能移入" : MoveAllowed ? $"从{OwnerLabel}移入" : "已用于其他卡片")
+            : Visual.Category + (Current ? " · 当前应用" : "");
         public string Marker => Empty ? "设为空闲卡片（不启动应用）" : "";
         public ImageSource? Icon => Empty || Target is null ? null : AppCatalog.GetAppIconSource(Target.Key);
     }
