@@ -126,6 +126,17 @@ public sealed class DeskController : IDisposable
     private DateTime _lastTitleMonitorUtc = DateTime.MinValue;
     private DateTime _selectionOverrideUntilUtc = DateTime.MinValue;
     private IntPtr _selectionOverrideForeground;
+    private IntPtr _lastForegroundAppProbe;
+    private bool _lastForegroundAppProbeValid;
+    private IntPtr _startupForeground;
+    private int _pageSlidePendingDirection;
+    private bool _pageSlideScheduled;
+    private DispatcherTimer? _pageSlideTimer;
+    private readonly Stopwatch _pageSlideClock = new();
+    private double _pageSlideOffset;
+    private int _pageSlideDirection;
+    private const double PageSlideDistanceDip = 30;
+    private const double PageSlideDurationMs = 190;
     private DateTime _nextCycleAtUtc = DateTime.MinValue;
     private int _cycleIndex;
     private readonly Dictionary<Guid, int> _launchedRootProcesses = new();
@@ -219,6 +230,12 @@ public sealed class DeskController : IDisposable
         }
         _backdropHandle = backdropHandle;
         _started = true;
+        // Do not reinterpret whichever window happened to be active before launch
+        // as a user-initiated switch. Keep the saved card/page configuration until
+        // the foreground actually changes after startup.
+        _startupForeground = Native.GetForegroundWindow();
+        _lastForegroundAppProbe = _startupForeground;
+        _lastForegroundAppProbeValid = _startupForeground != IntPtr.Zero;
         AppLog.Write("Controller: Start");
         AppLog.Write("Display: " + DescribeDisplay());
         AppCatalog.RefreshInstalledTargets();
@@ -438,6 +455,7 @@ public sealed class DeskController : IDisposable
         }
 
         var indices = _state.VisibleCardIndices ?? Array.Empty<int>();
+        var pageOffset = _pageSlideOffset;
         for (var columnIndex = 0; columnIndex < columns.Length && columnIndex < indices.Length; columnIndex++)
         {
             var cardIndex = indices[columnIndex];
@@ -446,7 +464,12 @@ public sealed class DeskController : IDisposable
             {
                 continue;
             }
-            PositionManaged(managed, DeskGeometry.BodyRect(columns[columnIndex], !managed.CustomChrome), backdropRect, scaleX, scaleY);
+            var body = DeskGeometry.BodyRect(columns[columnIndex], !managed.CustomChrome);
+            if (Math.Abs(pageOffset) > 0.001)
+            {
+                body.Offset(pageOffset, 0);
+            }
+            PositionManaged(managed, body, backdropRect, scaleX, scaleY);
         }
         UpdateCornerMasks();
     }
@@ -585,6 +608,10 @@ public sealed class DeskController : IDisposable
             }
             var contentBottom = (client.Bottom - backdrop.Top) / scaleY;
             var card = columns[columnIndex];
+            if (Math.Abs(_pageSlideOffset) > 0.001)
+            {
+                card.Offset(_pageSlideOffset, 0);
+            }
         var innerTop = managed.CustomChrome ? card.Top + DeskGeometry.CardHeaderHeight : card.Top + DeskGeometry.WindowInset;
             var inner = new Rect(
                 card.Left + DeskGeometry.WindowInset,
@@ -807,11 +834,24 @@ public sealed class DeskController : IDisposable
         {
             _viewMode = "desktop";
         }
+        var previousPage = _state.CurrentPage;
         _state.ViewMode = _viewMode;
         _state.CurrentLayout = _settings.Layout;
         var pageCount = Math.Max(1, (_settings.Cards.Count + 2) / 3);
         _settings.CurrentPage = Math.Clamp(_settings.CurrentPage, 0, pageCount - 1);
         _state.CurrentPage = _settings.CurrentPage;
+        if (_viewMode == "desktop")
+        {
+            if (!_exiting && _state.CurrentPage != previousPage)
+            {
+                _pageSlidePendingDirection = _state.CurrentPage > previousPage ? 1 : -1;
+                SchedulePageSlideFlush();
+            }
+        }
+        else
+        {
+            CancelPageSlide();
+        }
         _state.PageCount = pageCount;
         var pageBase = _settings.CurrentPage * 3;
         _state.PageCardIndices = Enumerable.Range(pageBase, Math.Min(3, _settings.Cards.Count - pageBase))
@@ -832,6 +872,100 @@ public sealed class DeskController : IDisposable
         if (applyVisibility)
         {
             ApplyViewVisibility();
+            // Start immediately on the calling stack so the very first native
+            // window move already carries the slide offset. Deferring this to a
+            // Dispatcher callback can let the new page flash at its final position
+            // first when a heavy native window is being activated.
+            FlushPageSlide();
+        }
+    }
+
+    private void SchedulePageSlideFlush()
+    {
+        if (_pageSlideScheduled || _exiting)
+        {
+            return;
+        }
+        _pageSlideScheduled = true;
+        _view.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _pageSlideScheduled = false;
+            FlushPageSlide();
+        }), DispatcherPriority.Render);
+    }
+
+    private void FlushPageSlide()
+    {
+        if (_exiting || _pageSlidePendingDirection == 0
+            || _modeSwitching || _viewMode != "desktop")
+        {
+            return;
+        }
+        var direction = _pageSlidePendingDirection;
+        _pageSlidePendingDirection = 0;
+        StartPageSlide(direction);
+    }
+
+    /// <summary>
+    /// New page slides in from the direction of travel. Native application
+    /// windows are moved in the same eased coordinate system by RepositionAll;
+    /// WPF card frames are translated in DeskView, so they never separate.
+    /// </summary>
+    private void StartPageSlide(int direction)
+    {
+        _pageSlideDirection = direction >= 0 ? 1 : -1;
+        _pageSlideOffset = _pageSlideDirection * PageSlideDistanceDip;
+        AppLog.Write($"PageSlide: start dir={_pageSlideDirection} distance={PageSlideDistanceDip}");
+        if (_pageSlideTimer is null)
+        {
+            _pageSlideTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(15),
+            };
+            _pageSlideTimer.Tick += OnPageSlideTick;
+        }
+        _pageSlideClock.Restart();
+        _view.SetPageSlideOffset(_pageSlideOffset);
+        if (!_pageSlideTimer.IsEnabled)
+        {
+            _pageSlideTimer.Start();
+        }
+        RepositionAll();
+    }
+
+    private void OnPageSlideTick(object? sender, EventArgs e)
+    {
+        if (_exiting || _viewMode != "desktop")
+        {
+            CancelPageSlide();
+            return;
+        }
+        var progress = Math.Clamp(_pageSlideClock.Elapsed.TotalMilliseconds / PageSlideDurationMs, 0, 1);
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        _pageSlideOffset = _pageSlideDirection * PageSlideDistanceDip * (1 - eased);
+        _view.SetPageSlideOffset(_pageSlideOffset);
+        RepositionAll();
+        if (progress >= 1)
+        {
+            _pageSlideTimer?.Stop();
+            _pageSlideOffset = 0;
+            _pageSlideDirection = 0;
+            _view.SetPageSlideOffset(0);
+            RepositionAll();
+            _view.RefreshShell();
+            AppLog.Write("PageSlide: complete");
+        }
+    }
+
+    private void CancelPageSlide()
+    {
+        _pageSlidePendingDirection = 0;
+        _pageSlideTimer?.Stop();
+        _pageSlideDirection = 0;
+        if (Math.Abs(_pageSlideOffset) > 0.001)
+        {
+            _pageSlideOffset = 0;
+            _view.SetPageSlideOffset(0);
         }
     }
 
@@ -3986,6 +4120,7 @@ public sealed class DeskController : IDisposable
             UpdateVisibleLayout(applyVisibility: true);
             BuildSlots();
             RepositionAll();
+            FlushPageSlide();
             if (_viewMode == "detail" && !_managed.Any(item => item.SlotIndex == _selectedCardIndex))
             {
                 ExitToDesktop("three");
@@ -4907,27 +5042,131 @@ public sealed class DeskController : IDisposable
         {
             return;
         }
+        if (_startupForeground != IntPtr.Zero)
+        {
+            if (foreground == _startupForeground)
+            {
+                return;
+            }
+            _startupForeground = IntPtr.Zero;
+        }
         Native.GetWindowThreadProcessId(foreground, out var processId);
         if (processId == (uint)Environment.ProcessId)
         {
+            _lastForegroundAppProbe = foreground;
+            _lastForegroundAppProbeValid = true;
             return;
         }
-        var managed = _managed.FirstOrDefault(item => _windows.IsAlive(item) && item.ProcessId == processId);
-        if (managed is null || managed.SlotIndex == _selectedCardIndex)
+
+        // The actual foreground HWND matters, not just its process: Edge and Weixin
+        // can own several top-level windows while only one is mounted in a card.
+        var managed = _managed.FirstOrDefault(item => _windows.IsAlive(item) && item.Handle == foreground);
+        if (managed is not null)
+        {
+            var visible = _state.VisibleCardIndices;
+            if (visible is not null && visible.Contains(managed.SlotIndex))
+            {
+                if (managed.SlotIndex == _selectedCardIndex)
+                {
+                    return;
+                }
+                _selectedCardIndex = managed.SlotIndex;
+                _state.SelectedCardIndex = _selectedCardIndex;
+                TriggerPetWalkIfChanged();
+                RefreshRecentApps();
+                RefreshPetVisual(force: true);
+                _view.RefreshShell();
+                return;
+            }
+            if (_viewMode == "desktop")
+            {
+                // The window already belongs to a card's top app, but that card is on
+                // another screen or hidden by the current layout. Follow the app.
+                _lastForegroundAppProbe = foreground;
+                _lastForegroundAppProbeValid = true;
+                AppLog.Write($"ForegroundApp: hwnd=0x{foreground.ToInt64():X} managed-slot={managed.SlotIndex + 1} page-switch");
+                SelectCard(managed.SlotIndex);
+            }
+            return;
+        }
+
+        if (_viewMode != "desktop")
         {
             return;
         }
-        var visible = _state.VisibleCardIndices;
-        if (visible is not null && !visible.Contains(managed.SlotIndex))
+        if (_lastForegroundAppProbeValid && foreground == _lastForegroundAppProbe)
         {
             return;
         }
-        _selectedCardIndex = managed.SlotIndex;
-        _state.SelectedCardIndex = _selectedCardIndex;
-        TriggerPetWalkIfChanged();
-        RefreshRecentApps();
-        RefreshPetVisual(force: true);
+        _lastForegroundAppProbe = foreground;
+        _lastForegroundAppProbeValid = true;
+        TryActivateBoundAppForForeground(foreground);
+    }
+
+    /// <summary>
+    /// If the newly focused window is an app stored in a card's BoundApps stack,
+    /// bring that exact window into its home card (switching the card's top app
+    /// when needed and following the card to its screen). Unbound apps are ignored.
+    /// </summary>
+    private bool TryActivateBoundAppForForeground(IntPtr foreground)
+    {
+        if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)
+            || _viewMode != "desktop" || Native.IsWindowAboveSelfPrivilege(foreground))
+        {
+            return false;
+        }
+        var candidate = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true)
+            .FirstOrDefault(item => item.Handle == foreground);
+        if (candidate is null)
+        {
+            return false;
+        }
+        var homeSlot = ForegroundCardSwitchPolicy.FindHomeSlot(_settings, candidate, out var boundKey);
+        if (homeSlot < 0 || homeSlot >= _settings.Cards.Count)
+        {
+            return false;
+        }
+        var card = _settings.Cards[homeSlot];
+        if (card.BoundApps is null)
+        {
+            return false;
+        }
+        var normalized = card.BoundApps.FirstOrDefault(item =>
+            string.Equals(item, boundKey, StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            return false;
+        }
+        var topChanged = !string.Equals(card.AppKey, normalized, StringComparison.OrdinalIgnoreCase);
+        var current = _managed.FirstOrDefault(item => item.SlotIndex == homeSlot && _windows.IsAlive(item));
+        var instanceChanged = current is null || current.Handle != foreground;
+        if (!topChanged && !instanceChanged)
+        {
+            // Only the highlight or page was out of sync.
+            if (_selectedCardIndex != homeSlot || _settings.CurrentPage != homeSlot / 3)
+            {
+                SelectCard(homeSlot);
+            }
+            return true;
+        }
+        if (topChanged)
+        {
+            card.ActivateBoundApp(normalized);
+        }
+        _selectedCardIndex = homeSlot;
+        _settings.CurrentPage = homeSlot / 3;
+        _selectionOverrideUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _selectionOverrideForeground = foreground;
+        _preferredInstanceHandle = foreground;
+        _preferredInstanceKey = normalized;
+        _preferredInstanceSlot = homeSlot;
+        TouchRecentApp(normalized);
+        UpdateVisibleLayout(applyVisibility: false);
+        SettingsStore.Save(_settings);
         _view.RefreshShell();
+        AppLog.Write($"ForegroundApp: hwnd=0x{foreground.ToInt64():X} slot={homeSlot + 1} key={normalized} topChanged={topChanged} instanceChanged={instanceChanged} -> pull-to-card");
+        _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
+        return true;
     }
 
     private void OnTick()
@@ -6888,6 +7127,8 @@ public sealed class DeskController : IDisposable
     {
         _windowGuardTimer?.Stop();
         _windowGuardTimer = null;
+        CancelPageSlide();
+        _pageSlideTimer = null;
         _commandTimer?.Stop();
         _commandTimer = null;
         _mouseGuard?.Dispose();

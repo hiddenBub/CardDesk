@@ -33,6 +33,7 @@ public sealed class DeskView : FrameworkElement
     private int _marqueeCardIndex = -1;
     private double _marqueeOffset;
     private bool _overlayInputBlocked;
+    private double _pageSlideOffset;
 
     public DeskView()
     {
@@ -135,6 +136,19 @@ public sealed class DeskView : FrameworkElement
     {
         RefreshShell();
     }
+
+    /// <summary>Horizontal slide shared with the native card windows during a page switch.</summary>
+    public void SetPageSlideOffset(double offsetDip)
+    {
+        if (Math.Abs(_pageSlideOffset - offsetDip) < 0.01)
+        {
+            return;
+        }
+        _pageSlideOffset = offsetDip;
+        InvalidateVisual();
+    }
+
+    public double PageSlideOffsetForVerification => _pageSlideOffset;
 
     public string ThemeBrushSummary => $"primary={TextPrimary.Color} pill={PillFill.Color} card={CardFill.Color} root={RootBrush.GradientStops[0].Color}";
 
@@ -444,9 +458,18 @@ public sealed class DeskView : FrameworkElement
         }
         DrawTopBar(dc, width);
         DrawBottomBar(dc, width, height);
+        var sliding = Math.Abs(_pageSlideOffset) > 0.01;
+        if (sliding)
+        {
+            dc.PushTransform(new TranslateTransform(_pageSlideOffset, 0));
+        }
         DrawCards(dc, width, height);
         DrawSplitters(dc, width, height);
         PetDrawRequested?.Invoke(dc);
+        if (sliding)
+        {
+            dc.Pop();
+        }
         DrawCardDrag(dc);
     }
 

@@ -4,6 +4,7 @@
 
 ## 最新调整（覆盖后文的旧说明）
 
+- **1.4.3（前台应用切回卡片与过渡动画）**：切到某张卡片中已绑定但当前未显示的应用（例如 C2 当前显示 Edge、切到同卡微信）时，会把该应用窗口拉回所属卡片并高亮；切到其它屏幕的绑定应用会自动翻到对应屏幕、把该卡设为当前卡并高亮，旧应用保留在后台绑定中。屏幕切换新增新页从移动方向滑入的轻量过渡，原生窗口与 WPF 卡片框架同步位移；设置窗口打开/关闭增加淡入、轻微缩放与位移动画。未绑定应用不会触发；启动时已在前台的应用不会改写保存的卡片顶层或页面。规则测试 126 项，详见 [tests/foreground-card-switch-1.4.3.md](tests/foreground-card-switch-1.4.3.md)。
 - **1.4.2（语言与深浅色立即生效）**：设置窗口“外观与语言”切换深色/浅色或简体中文/English，点击“保存并应用”后立即刷新主壳、设置窗口、菜单、弹窗、Toast 和提示，无需重启 CardDesk 或重启已接管应用。主题与语言覆盖 CardDesk 自绘界面，托管应用自身内容不翻译。固定新消息提示音指纹、三分频/节奏融合识别继续保留；规则测试 121 项，详细验证见 [tests/instant-ui-1.4.2.md](tests/instant-ui-1.4.2.md)。
 - 顶部 **切换应用 / 关闭应用 / 关闭卡片 / 添加卡片 / 布局 · 三屏** 按钮已移除。卡片标题栏提供 **切换应用、添加卡片、关闭卡片**；切换应用会把旧应用最小化到后台。历史文案称“关闭卡片会真正关闭应用”，但当前实现只是发送异步 `WM_CLOSE` 并立即移除卡片跟踪，不能保证应用已退出或有失败回滚，详见 [docs/03-close-lifecycle.md](./docs/03-close-lifecycle.md)。
 - 分屏布局（三屏/两屏/单屏）移到 **设置 → 分屏布局**。
@@ -122,7 +123,7 @@
 
 - **还原桌面**：按 `Ctrl+Alt+Q`，或打开顶部右侧托盘下拉 → **还原桌面并退出**。
 - **取消/启用自启动**：运行 `CardDesk.exe --remove-autostart` / `CardDesk.exe --install-autostart`。
-- **安装/升级（1.4.2，按用户、无需管理员）**：解压 `CardDesk-1.4.2-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
+- **安装/升级（1.4.3，按用户、无需管理员）**：解压 `CardDesk-1.4.3-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
 - **卸载**：在“设置 → 应用 → 已安装的应用”中选择 CardDesk 卸载，或运行安装目录的 `Uninstall-CardDesk.cmd` / `Uninstall-CardDesk.ps1`。卸载会先让 CardDesk 正常退出并还原被接管的窗口与任务栏、清理自启动/快捷方式/程序文件，默认保留 `%LOCALAPPDATA%\CardDesk` 用户数据；`-RemoveUserData` 才会删除数据。
 - 详细说明见 [docs/09-delivery-and-security.md](docs/09-delivery-and-security.md)，验证记录见 [tests/delivery-m5.md](tests/delivery-m5.md)。
 
@@ -143,6 +144,7 @@
 拖拽移动（1.3.4）：按住卡片标题栏左侧的应用图标，拖到当前页另一张卡片松手即可移动该卡片的当前应用；目标已满时描边变红并在松手后拒绝。单击图标仍聚焦卡片，拖出卡片或拖回源卡取消。顶部按钮精简为：卡片应用列表（卡内已绑定应用切换）、+（添加/从其他卡片移入/完整搜索）、关闭；原“切换应用”按钮因与“添加应用”都打开同一个完整选择器而被移除，`Ctrl+Alt+F` 热键与空卡点击仍可打开完整选择器。详见 [tests/drag-move-1.3.4.md](tests/drag-move-1.3.4.md)。
 桌宠聚焦偷看（1.3.5）：C1 或 C3 卡片聚焦/展开时，桌宠改为显示在展开卡片顶部居中，并使用与 C2 顶部偷看相同的 `top.png` 偷看图，不再停在旧三栏布局的侧边位置；C2 顶部为桌宠时仍居中陪伴；详情全屏模式隐藏偷看浮窗。三栏桌面下的左右侧偷看保持不变。详见 [tests/pet-focus-peek-1.3.5.md](tests/pet-focus-peek-1.3.5.md)。
 微信语音与全界面主题/语言（1.4.2）：设置中可选深色/浅色和简体中文/English，保存并应用后立即生效；CardDesk 自绘界面、窗口、菜单、状态与提示均使用所选主题/语言（第三方应用名与托盘项文本沿用系统/应用原文）。微信不在前台且固定新消息提示音指纹命中时仍显示普通短消息 Toast；只有持续宽带/节奏或通话铃声候选达到门限才显示持久“微信语音提示”，安静或通话会话结束后关闭。详见 [tests/instant-ui-1.4.2.md](tests/instant-ui-1.4.2.md)。
+前台应用切回与过渡动画（1.4.3）：只对已绑定到卡片的真实前台窗口生效，把该窗口拉到所属卡片；同卡非当前应用会切换顶层并高亮，其它屏幕的应用会跟随翻页，旧窗口只停放不关闭。切屏滑动 190ms（缓出）同时移动原生窗口和自绘卡片，设置窗口打开淡入/轻微放大、关闭淡出后真正关闭。详见 [tests/foreground-card-switch-1.4.3.md](tests/foreground-card-switch-1.4.3.md)。
 ## 说明与限制
 
 - 主画布使用非分层 WPF 窗口；详情模式通过窗口区域裁剪，只显示顶部/底部按钮，其他区域露出应用。设置关闭后无论保存还是取消都会强制重绘。
@@ -178,7 +180,7 @@ dotnet publish .\card-desktop\CardDesk.csproj -c Release -o .\card-desktop\dist
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Build-Package.ps1
-powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.4.2-win-x64
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.4.3-win-x64
 ```
 
 `.github/workflows/ci.yml` 在 windows-latest 上执行 Release 构建（warnings as errors）、规则测试、manifest 提权检查、打包和安装器沙盒测试，并上传 ZIP 产物。

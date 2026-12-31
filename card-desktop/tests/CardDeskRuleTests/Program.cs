@@ -763,6 +763,77 @@ for (var ms = 0; ms <= 4600; ms += 100) silenceEnd.Advance(audioStart.AddMillise
 Check("VOICE-09 主动会话结束可立即清除活动状态", silenceEnd.EndSession(audioStart.AddMilliseconds(4700))
     && !silenceEnd.IsVoiceActive && !silenceEnd.HasEpisode);
 
+var foregroundSettings = new DeskSettings
+{
+    CurrentMode = "custom",
+    Cards = new List<CardConfig>
+    {
+        new() { AppKey = "dsh", BoundApps = new List<string> { "dsh", "weixin" } },
+        new() { AppKey = "msedge", BoundApps = new List<string> { "msedge", "desktop-pet" } },
+        new() { AppKey = "explorer", BoundApps = new List<string> { "explorer" } },
+        new() { AppKey = "dsh", BoundApps = new List<string> { "dsh", "notepad" } },
+    }
+};
+var weixinCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(101),
+    ProcessId = 101,
+    ProcessName = "Weixin",
+    ImagePath = @"C:\Program Files\Tencent\Weixin\Weixin.exe",
+    Title = "Weixin",
+};
+var weixinSlot = ForegroundCardSwitchPolicy.FindHomeSlot(foregroundSettings, weixinCandidate, out var weixinBound);
+Check("FG-01 同卡非当前显示的微信窗口按绑定归到所属卡片",
+    weixinSlot == 0 && weixinBound == "weixin",
+    $"slot={weixinSlot} bound={weixinBound}");
+var edgeCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(102),
+    ProcessId = 102,
+    ProcessName = "msedge",
+    ImagePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    Title = "CardDesk - Edge",
+};
+var edgeSlot = ForegroundCardSwitchPolicy.FindHomeSlot(foregroundSettings, edgeCandidate, out var edgeBound);
+Check("FG-02 当前已显示的 Edge 窗口仍归到其绑定卡片",
+    edgeSlot == 1 && edgeBound == "msedge",
+    $"slot={edgeSlot} bound={edgeBound}");
+var unknownCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(103),
+    ProcessId = 103,
+    ProcessName = "calc",
+    ImagePath = @"C:\Windows\System32\calc.exe",
+    Title = "Calculator",
+};
+var unknownSlot = ForegroundCardSwitchPolicy.FindHomeSlot(foregroundSettings, unknownCandidate, out _);
+Check("FG-03 未绑定的普通应用不会被误拉入卡片", unknownSlot == -1, $"slot={unknownSlot}");
+var petCandidate = new WindowCandidate
+{
+    Handle = new IntPtr(104),
+    ProcessId = 104,
+    ProcessName = "desktop-pet",
+    ImagePath = "",
+    Title = "desktop-pet",
+};
+var petSlot = ForegroundCardSwitchPolicy.FindHomeSlot(foregroundSettings, petCandidate, out _);
+Check("FG-04 本地桌宠没有前台窗口，不参与前台窗口归属", petSlot == -1, $"slot={petSlot}");
+var pageTwoSettings = new DeskSettings
+{
+    CurrentMode = "custom",
+    Cards = new List<CardConfig>
+    {
+        new() { AppKey = "dsh", BoundApps = new List<string> { "dsh" } },
+        new() { AppKey = "msedge", BoundApps = new List<string> { "msedge" } },
+        new() { AppKey = "explorer", BoundApps = new List<string> { "explorer" } },
+        new() { AppKey = "dsh", BoundApps = new List<string> { "dsh", "weixin" } },
+        new() { AppKey = "msedge", BoundApps = new List<string> { "msedge" } },
+        new() { AppKey = "explorer", BoundApps = new List<string> { "explorer" } },
+    }
+};
+var pageTwoSlot = ForegroundCardSwitchPolicy.FindHomeSlot(pageTwoSettings, weixinCandidate, out _);
+Check("FG-05 绑定在其它屏幕的微信窗口归到第二屏对应卡片（索引 3）", pageTwoSlot == 3, $"slot={pageTwoSlot}");
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -7,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace CardDesk;
 
@@ -57,6 +59,12 @@ public sealed class SettingsWindow : Window
     private bool _syncingVolume;
     private bool _suppressDeactivatedClose;
     private bool _closing;
+    private Grid? _animatedRoot;
+    private ScaleTransform? _contentScale;
+    private TranslateTransform? _contentTranslate;
+    private bool _allowClose;
+    private bool _closeAnimationStarted;
+    private bool _openAnimationStarted;
 
     public DeskSettings? Result { get; private set; }
     public bool RestartAsAdministrator { get; private set; }
@@ -109,16 +117,30 @@ public sealed class SettingsWindow : Window
         FontFamily = new FontFamily("Microsoft YaHei UI");
         FontSize = 13;
 
-        Content = BuildContent();
+        var root = BuildContent();
+        if (root is Grid grid)
+        {
+            _animatedRoot = grid;
+            _animatedRoot.Opacity = 0;
+            _animatedRoot.RenderTransformOrigin = new Point(0.5, 0.5);
+            _contentScale = new ScaleTransform(0.985, 0.985);
+            _contentTranslate = new TranslateTransform(0, 12);
+            var group = new TransformGroup();
+            group.Children.Add(_contentScale);
+            group.Children.Add(_contentTranslate);
+            _animatedRoot.RenderTransform = group;
+        }
+        Content = root;
         Loc.Apply(this);
         Loaded += (_, _) => Loc.Apply(this);
-        Closing += (_, _) => _closing = true;
+        ContentRendered += (_, _) => PlayOpenAnimation();
+        Closing += OnClosingAnimated;
         Deactivated += (_, _) =>
         {
-            if (_closing || _suppressDeactivatedClose || OwnedWindows.Count > 0 || !IsVisible) return;
+            if (_closing || _closeAnimationStarted || _suppressDeactivatedClose || OwnedWindows.Count > 0 || !IsVisible) return;
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!_closing && IsVisible) Close();
+                if (!_closing && !_closeAnimationStarted && IsVisible) BeginCloseAnimation();
             }));
         };
         LoadSystemControls();
@@ -131,6 +153,80 @@ public sealed class SettingsWindow : Window
                 Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, mode);
             }
         };
+    }
+
+    private void PlayOpenAnimation()
+    {
+        if (_openAnimationStarted)
+        {
+            return;
+        }
+        _openAnimationStarted = true;
+        if (_animatedRoot is null || _contentScale is null || _contentTranslate is null)
+        {
+            return;
+        }
+        AppLog.Write("Settings: open animation start");
+        var duration = TimeSpan.FromMilliseconds(180);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var fade = new DoubleAnimation(0, 1, duration) { EasingFunction = ease };
+        fade.Completed += (_, _) => AppLog.Write("Settings: open animation complete");
+        _animatedRoot.BeginAnimation(UIElement.OpacityProperty, fade);
+        _contentScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.985, 1, duration) { EasingFunction = ease });
+        _contentScale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.985, 1, duration) { EasingFunction = ease });
+        _contentTranslate.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(12, 0, duration) { EasingFunction = ease });
+    }
+
+    private void BeginCloseAnimation()
+    {
+        if (_closeAnimationStarted)
+        {
+            return;
+        }
+        _closeAnimationStarted = true;
+        _suppressDeactivatedClose = true;
+        if (_animatedRoot is null || !IsLoaded)
+        {
+            AppLog.Write("Settings: close animation skipped");
+            _allowClose = true;
+            Close();
+            return;
+        }
+        AppLog.Write("Settings: close animation start");
+        _animatedRoot.IsHitTestVisible = false;
+        var duration = TimeSpan.FromMilliseconds(130);
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseIn };
+        var fade = new DoubleAnimation(0, duration) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
+        {
+            AppLog.Write("Settings: close animation complete");
+            _allowClose = true;
+            if (IsVisible)
+            {
+                Close();
+            }
+        };
+        _animatedRoot.BeginAnimation(UIElement.OpacityProperty, fade);
+        _contentScale?.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.985, duration) { EasingFunction = ease });
+        _contentScale?.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.985, duration) { EasingFunction = ease });
+        _contentTranslate?.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(8, duration) { EasingFunction = ease });
+    }
+
+    private void OnClosingAnimated(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose)
+        {
+            _closing = true;
+            return;
+        }
+        e.Cancel = true;
+        BeginCloseAnimation();
     }
 
     private UIElement BuildContent()

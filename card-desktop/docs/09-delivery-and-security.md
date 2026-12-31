@@ -2,10 +2,10 @@
 
 ## 1. 发布包
 
-`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.4.2），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
+`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.4.3），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
 
 ```
-artifacts\CardDesk-1.4.2-win-x64\
+artifacts\CardDesk-1.4.3-win-x64\
   Install-CardDesk.ps1 / .cmd
   Uninstall-CardDesk.ps1 / .cmd
   INSTALL.txt
@@ -14,7 +14,7 @@ artifacts\CardDesk-1.4.2-win-x64\
     NAudio*.dll、ZstdSharp.dll、System.Management.dll、runtimes\...
     pet-assets\clean\left|right|top|bottom.png
     VERSION.txt、SHA256SUMS.txt（19 个负载文件的 SHA-256）
-artifacts\CardDesk-1.4.2-win-x64.zip
+artifacts\CardDesk-1.4.3-win-x64.zip
 ```
 
 - 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
@@ -26,8 +26,8 @@ artifacts\CardDesk-1.4.2-win-x64.zip
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.4.2-win-x64
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.4.2-win-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.4.3-win-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.4.3-win-x64.zip
 ```
 
 ## 2. 安装器（Install-CardDesk.ps1 / .cmd）
@@ -63,7 +63,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 
 ## 5. 数据、恢复与版本
 
-- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.4.2**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用，1.3.4 增加拖拽移动并精简重复的卡片顶部按钮，1.3.5 修复聚焦展开时 C1/C3 的桌宠顶部偷看位置，1.4.0 增加微信语音提示/全界面明暗色/中英文，1.4.1 增加音频频谱融合识别，1.4.2 让语言与深浅色保存后立即生效）），启动日志输出 `Main: CardDesk v1.4.2`，自检报告显示 `版本: 1.4.2`，卸载登记的 `DisplayVersion` 为 1.4.2。
+- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.4.3**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用，1.3.4 增加拖拽移动并精简重复的卡片顶部按钮，1.3.5 修复聚焦展开时 C1/C3 的桌宠顶部偷看位置，1.4.0 增加微信语音提示/全界面明暗色/中英文，1.4.1 增加音频频谱融合识别，1.4.2 让语言与深浅色保存后立即生效，1.4.3 修复前台切到卡片内未显示应用并加入切屏/设置过渡动画）），启动日志输出 `Main: CardDesk v1.4.3`，自检报告显示 `版本: 1.4.3`，卸载登记的 `DisplayVersion` 为 1.4.3。
 - 卸载/升级时正在运行的 CardDesk 会先正常退出；实测日志依次出现 `Controller: Exit` → `Taskbar restored` → `DeskWindow: Closed` → `Main: disposed`，`recovery.json` 被删除，任务栏恢复可见。窗口样式与位置由既有的 `WindowManager.RestoreEverything` 还原。
 - 用户配置（`settings.json` 及备份、消息历史、日志）不受安装/升级/卸载影响（除非显式 `-RemoveUserData`）。
 - 应用切换等待（1.3.2）：`ApplyConfigurationAsync` 只等待本次真正发起启动且尚未出现窗口的卡片（`LaunchWaitPolicy`，最长 15 秒），未启动/启动失败/桌宠/其他卡片的缺失窗口不再阻塞；同时修复启动时中央桌宠卡强制覆盖用户已选置顶应用（`PetCardMigrationPolicy`）。实测同一临时场景下切换已运行 Edge 从 15.16 秒降到约 39 毫秒，规则测试见 `APPLY-01..04`、`PET-12`，详细记录见 `tests/app-switch-latency-1.3.2.md`。
@@ -126,3 +126,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 
 - 保存“外观与语言”后，`UiTheme.ChangeMode`、`Loc.SetLanguage`、已打开窗口的语言刷新和已托管原生标题栏刷新在同一进程内完成；主界面整体重绘，不重启或关闭任何用户应用。
 - 验证：在同一测试进程内通过设置 UI 真实点击深色中文→浅色 English→深色中文，`uiinfo` 颜色值随之变化，Edge 进程数与微信进程数在切换前后一致；设置窗口保持打开时热切换也能立即恢复正确文字和背景。详细记录见 `tests/instant-ui-1.4.2.md`。
+
+## 13. 前台应用切回卡片与过渡动画（1.4.3）
+
+- 根因：`UpdateSelectedCardFromForeground` 只按进程匹配当前 `_managed` 窗口，且要求该卡片已在 `VisibleCardIndices` 中；它只改高亮，不会把同卡绑定但未显示的应用窗口拉回卡片，也不会跨页跟随。`WindowManager.ApplyCustomChrome` 还会把窗口改成 `WS_POPUP`，后台停放的绑定窗口留在屏幕外，因此切换时用户看不到它。
+- 修复：新增 `ForegroundCardSwitchPolicy.FindHomeSlot`，仅按卡片的 `BoundApps` 和 `ApplicationWindowResolver.Score` 把真实前台 HWND 归属到卡片；`TryActivateBoundAppForForeground` 在顶层应用不同或窗口实例不同时设置 `_preferredInstanceHandle`，把目标实例交给 `ApplyConfigurationAsync` 拉回所属卡片、停放旧窗口、切页并高亮。当前卡片的已显示窗口走原高亮路径；已在当前卡片的其它屏幕/布局隐藏时走 `SelectCard` 翻页。启动时已在前台的应用先忽略，直到前台真正变化，避免改写保存的顶层应用/页面。
+- 动画：切屏在 `DeskController` 用 190ms 三次缓出、30 DIP 水平位移同时移动新页原生窗口和 `DeskView` 自绘卡片/圆角遮罩；前进从右、后退从左。`SettingsWindow` 打开在首帧渲染后淡入+0.985→1 缩放+12→0 DIP 位移，关闭淡出+缩小后真正 `Close`，失焦自动关闭也走同一关闭动画；保存/取消/命令关闭的 `Closed` 语义不变。
+- 验证：Release 0 警告、规则测试 126/126（新增 `FG-01..05`）；真实测试中 C3 选中后把屏幕外微信窗口（0x790B0C，原 -21376）切到前台，日志 `ForegroundApp ... topChanged=True ... pull-to-card`，窗口进入 C1 区域 21,66,563,972，C1 顶层变微信且自检高亮 C1；跨屏配置下切到 C4 的微信，`ForegroundApp ... managed-slot=4 page-switch`、`Page: 屏幕二 ... selected=3`，自检高亮 C4、页面 CurrentPage=1，窗口进入 C4 全宽卡片。切屏日志在前进/后退均出现 `PageSlide: start` 与 `PageSlide: complete`；设置打开/失焦关闭日志出现 `open/close animation start/complete` 且窗口正确关闭。测试后已恢复用户原始三卡配置和设置哈希 `CEB9AED46B4536462E5D4F8B405862393E8D31D56ECBF169D6B7449C875FFC78`。详细记录见 `tests/foreground-card-switch-1.4.3.md`。

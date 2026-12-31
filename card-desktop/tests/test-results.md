@@ -904,3 +904,10 @@
 - 设置窗口“外观与语言”提示改为“保存并应用后立即生效，无需重启”；底部状态同样提示已立即应用。
 - 热切换实测（临时构建 pid 40712）：深色中文 -> 浅色 English -> 深色中文，均在同一个 pid 内由真实设置 UI 的“保存并应用”触发；`UiInfo` 证明 `primary/pill/card/root` 颜色随主题同步变更，截图确认界面文字与颜色立即切换；Edge 保持 16 个进程、微信保持 5 个进程，CardDesk 进程启动时间始终 22:22:09。另保留设置窗口打开时直接热切换并截图验证。
 - 最终 1.4.2 发布包：`artifacts/CardDesk-1.4.2-win-x64.zip`（14,648,631 字节，SHA-256 `B1562263DB700D7126E772476F7E6563E452F7C6328076393A41D239D0950D53`）；PKG-01..10 ALL PASS、HC-01..12 ALL PASS；规则测试 121/121；发布版本文件 1.4.2.0，正式安装 pid 44856，DLL 哈希 `8CFED9E572A42043C186764C589C940C164FF6C7F2A01E445EFA143B0886566A` 三处一致；用户 6 卡配置、深色中文、空消息集保持。
+
+## 2026-12-31 R71：CardDesk 1.4.3 前台应用拉回卡片与切屏/设置动画
+- 根因：前台追踪只按进程匹配当前 `_managed` 且要求卡片在 `VisibleCardIndices`，只改高亮，不切换卡片顶层、不拉回同卡未显示窗口，也不跨页跟随；系统 Alt+Tab 本身正常。
+- 修复：新增 `ForegroundCardSwitchPolicy.FindHomeSlot`，只按 `BoundApps` 和 `ApplicationWindowResolver.Score` 归属真实前台 HWND；`TryActivateBoundAppForForeground` 通过 `_preferredInstanceHandle` + `ApplyConfigurationAsync` 拉回未显示/其它屏幕的卡片绑定应用并高亮，旧窗口只停放；启动时已在前台的应用在变化前不触发改写。
+- 动画：切屏用 190ms 三次缓出、30 DIP 位移同步移动新页原生窗口与 `DeskView` 卡片框架、桌宠、圆角遮罩，前进右入/后退左入；设置窗口首帧渲染后淡入+轻微缩放+位移动画，关闭/失焦先淡出后真正 `Close`。
+- 验证：Release `-warnaserror` 0 警告；规则测试 126/126（新增 `FG-01..05`）；真实同卡测试 C1 微信窗口从 `-21376` 拉回 `21,66,563,972` 且高亮 C1，跨屏测试切到第二屏 C4 并高亮；`PageSlide start/complete` 与设置打开/失焦关闭动画日志通过；用户原三卡配置和设置哈希 `CEB9AED46B4536462E5D4F8B405862393E8D31D56ECBF169D6B7449C875FFC78` 恢复；HC-01..12 ALL PASS、PKG-01..10 ALL PASS。
+- 最终 1.4.3 发布包：`artifacts/CardDesk-1.4.3-win-x64.zip`（14,651,722 字节，SHA-256 `0F880865203F35AE0FCAB3E73AD4C41DC73ABF57D5872C7430D967F63DAB09ED`）；正式安装 pid 45792（普通权限，文件版本 1.4.3.0），发布负载/dist/安装 DLL 哈希均为 `1584A7FA91228950B3F96DA7771F4F49145F74BF4BDA9BA44D26DD55C00E0FC7`；自检版本 1.4.3、高亮 C1[dsh]、三卡/深色中文/空消息集、任务栏隐藏。详见 `tests/foreground-card-switch-1.4.3.md`。
