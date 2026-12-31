@@ -832,6 +832,26 @@ public sealed class WindowManager
         }
     }
 
+    /// <summary>主题热切换时刷新已接管原生标题栏的深浅色，不移动或重启窗口。</summary>
+    public static void RefreshTitlebar(ManagedWindow managed)
+    {
+        if (managed.CustomChrome || !Native.IsWindow(managed.Handle)) return;
+        var attribute = Native.DWMWA_USE_IMMERSIVE_DARK_MODE;
+        if (!Native.TryGetDarkTitlebar(managed.Handle, attribute, out var previous))
+        {
+            attribute = Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD;
+            if (!Native.TryGetDarkTitlebar(managed.Handle, attribute, out previous)) return;
+        }
+        var target = UiTheme.IsLight ? 0 : 1;
+        if (previous == target) return;
+        if (Native.TrySetDarkTitlebar(managed.Handle, attribute, target))
+        {
+            managed.DarkTitlebarChanged = true;
+            managed.DarkTitlebarAttribute = attribute;
+            managed.PreviousDarkTitlebar = target;
+        }
+    }
+
     public bool Close(ManagedWindow managed)
     {
         if (Native.IsWindow(managed.Handle))

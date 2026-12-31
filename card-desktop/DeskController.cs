@@ -4696,6 +4696,12 @@ public sealed class DeskController : IDisposable
                     var previousLanguage = _settings.Language;
                 _settings = result;
                 _settings.Normalize();
+                var uiPreferencesChanged = !string.Equals(previousTheme, _settings.Theme, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(previousLanguage, _settings.Language, StringComparison.OrdinalIgnoreCase);
+                if (uiPreferencesChanged)
+                {
+                    ApplyUiPreferencesHot(_settings.Theme, _settings.Language);
+                }
                 ApplyExcludedProcesses();
                 SyncScenarioModes();
                 _state.CurrentMode = _settings.CurrentMode;
@@ -4715,10 +4721,8 @@ public sealed class DeskController : IDisposable
                     HotkeysChanged?.Invoke();
                     AppLog.Write("Hotkeys: settings applied");
                     var adminChanged = previousAdmin != _settings.RunAsAdministrator;
-                    var uiPreferencesChanged = !string.Equals(previousTheme, _settings.Theme, StringComparison.OrdinalIgnoreCase)
-                        || !string.Equals(previousLanguage, _settings.Language, StringComparison.OrdinalIgnoreCase);
-                    SetBottomStatus(uiPreferencesChanged
-                        ? "外观/语言设置已保存，重启 CardDesk 后生效"
+                SetBottomStatus(uiPreferencesChanged
+                        ? "外观/语言设置已立即应用"
                         : adminChanged
                         ? (_settings.RunAsAdministrator
                             ? "设置已保存：下次启动将以管理员身份运行（会弹出 UAC）"
@@ -4744,6 +4748,50 @@ public sealed class DeskController : IDisposable
             AppLog.Write("Settings error: " + error);
             SetBottomStatus("打开设置失败");
         }
+    }
+
+    /// <summary>
+    /// 语言热切换：已打开的 CardDesk 窗口不重建、不重启任何托管应用，
+    /// 只重绑当前可见的文字与菜单。
+    /// </summary>
+    private void RefreshLanguageInOpenWindows()
+    {
+        try
+        {
+            Loc.Apply(_view);
+            _settingsWindow?.RefreshLanguage();
+            _appPicker?.RefreshLanguage();
+            _appCatalogWindow?.RefreshLanguage();
+            _messageCenterWindow?.RefreshLanguage();
+            _messageToastWindow?.RefreshLanguage();
+            _trayFlyout?.RefreshLanguage();
+            _recentDeleteDialog?.RefreshLanguage();
+            _petPeekWindow?.RefreshLanguage();
+            _detailTopShield?.RefreshLanguage();
+            _edgeGestureHud?.RefreshLanguage();
+            _view.RefreshTheme();
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Language hot refresh failed: " + error.Message);
+        }
+    }
+
+    /// <summary>
+    /// 主题/语言保存后的原地应用：更新静态资源颜色、刷新标题栏、重绑文字与重绘主界面。
+    /// 不关闭、不重启 DSH/浏览器/微信等任何用户应用。
+    /// </summary>
+    private void ApplyUiPreferencesHot(string theme, string language)
+    {
+        UiTheme.ChangeMode(theme);
+        Loc.SetLanguage(language);
+        foreach (var managed in _managed)
+        {
+            try { WindowManager.RefreshTitlebar(managed); } catch { }
+        }
+        RefreshLanguageInOpenWindows();
+        _view.RefreshTheme();
+        _view.UpdateLayout();
     }
 
     private void RestartAsAdministrator()
@@ -5123,6 +5171,10 @@ public sealed class DeskController : IDisposable
             {
                 var decision = _wechatAudioDetector.LastDecision;
                 AppLog.Write($"SpectrumInfo: mode={_wechatAudioCapture.CaptureMode} error={_wechatAudioCapture.LastError} running={_wechatAudioCapture.IsRunning} frames={_wechatAudioCapture.FramesReceived} bytes={_wechatAudioCapture.BytesCaptured} active={decision.Active} low={decision.LowEnergy:F5} mid={decision.MidEnergy:F5} high={decision.HighEnergy:F5} broadband={decision.Broadband} rhythm={decision.Rhythm} fingerprint={decision.FingerprintScore:F3} fixed={decision.FixedNotification} candidate={decision.CallCandidate} voice={_wechatAudioDetector.IsVoiceActive}");
+            }
+            else if (command == "uiinfo")
+            {
+                AppLog.Write($"UiInfo: theme={UiTheme.Mode} light={UiTheme.IsLight} language={Loc.Language} {_view.ThemeBrushSummary} settingsOpen={_settingsWindow is { IsVisible: true }} pickerOpen={_appPicker is { IsVisible: true }} messageCenterOpen={_messageCenterWindow is { IsVisible: true }}");
             }
             else if (command == "wechataudio:remove")
             {
@@ -6472,12 +6524,12 @@ public sealed class DeskController : IDisposable
         return _petIndexCache;
     }
 
-    private static readonly SolidColorBrush CardPetBadgeBrush = FreezeBrush(178, 15, 25, 35);
-    private static readonly SolidColorBrush CardPetLabelBrush = FreezeBrush(210, 15, 25, 35);
-    private static readonly SolidColorBrush PetFallbackBrush = FreezeBrush(255, 99, 166, 222);
-    private static readonly SolidColorBrush PetTextBrush = FreezeBrush(255, 242, 246, 250);
+    private static readonly SolidColorBrush CardPetBadgeBrush = UiTheme.Brush(15, 25, 35, 178);
+    private static readonly SolidColorBrush CardPetLabelBrush = UiTheme.Brush(15, 25, 35, 210);
+    private static readonly SolidColorBrush PetFallbackBrush = UiTheme.Brush(99, 166, 222);
+    private static readonly SolidColorBrush PetTextBrush = UiTheme.Brush(242, 246, 250);
     private static readonly Typeface PetTypeface = new(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-    private static readonly Pen PetBadgePen = FreezePen(FreezeBrush(210, 255, 138, 61), 1);
+    private static readonly Pen PetBadgePen = new(UiTheme.Brush(255, 138, 61, 210), 1);
 
     private static SolidColorBrush FreezeBrush(byte alpha, byte red, byte green, byte blue)
     {

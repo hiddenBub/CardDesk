@@ -130,6 +130,14 @@ public sealed class DeskView : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>主题热切换：刷子已由 UiTheme 回调刷新，这里强制整体重绘。</summary>
+    public void RefreshTheme()
+    {
+        RefreshShell();
+    }
+
+    public string ThemeBrushSummary => $"primary={TextPrimary.Color} pill={PillFill.Color} card={CardFill.Color} root={RootBrush.GradientStops[0].Color}";
+
     private const double ModeButtonWidth = 94;
     private const double BottomControlHeight = 42;
     private const double BottomControlYOffset = 34;
@@ -144,40 +152,40 @@ public sealed class DeskView : FrameworkElement
     private static readonly Typeface SemiBoldTypeface = new(UiFont, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     private static readonly Typeface BoldTypeface = new(UiFont, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 
-    private static readonly SolidColorBrush TextPrimary = MakeBrush(242, 246, 250);
-    private static readonly SolidColorBrush TextSecondary = MakeBrush(147, 168, 186);
-    private static readonly SolidColorBrush TextMuted = MakeBrush(93, 114, 133);
-    private static readonly SolidColorBrush Accent = MakeBrush(255, 138, 61);
-    private static readonly SolidColorBrush AccentStrong = MakeBrush(255, 107, 44);
-    private static readonly SolidColorBrush White = MakeBrush(255, 255, 255);
+    private static readonly SolidColorBrush TextPrimary = UiTheme.Brush(242, 246, 250);
+    private static readonly SolidColorBrush TextSecondary = UiTheme.Brush(147, 168, 186);
+    private static readonly SolidColorBrush TextMuted = UiTheme.Brush(93, 114, 133);
+    private static readonly SolidColorBrush Accent = UiTheme.Brush(255, 138, 61);
+    private static readonly SolidColorBrush AccentStrong = UiTheme.Brush(255, 107, 44);
+    private static readonly SolidColorBrush White = UiTheme.Brush(255, 255, 255);
     private static readonly SolidColorBrush DarkInk = MakeRawBrush(27, 18, 11);
-    private static readonly SolidColorBrush CardFill = MakeBrush(17, 26, 35);
-    private static readonly SolidColorBrush CardStroke = MakeBrush(38, 56, 71);
-    private static readonly SolidColorBrush PillFill = MakeBrush(16, 26, 35);
-    private static readonly SolidColorBrush PillHover = MakeBrush(23, 38, 52);
-    private static readonly SolidColorBrush PillStroke = MakeBrush(36, 54, 69);
-    private static readonly SolidColorBrush TopBarFill = MakeBrush(10, 17, 24);
-    private static readonly SolidColorBrush BottomBarFill = MakeBrush(10, 18, 26);
-    private static readonly SolidColorBrush DividerBrush = MakeBrush(29, 43, 56);
-    private static readonly SolidColorBrush TrackBrush = MakeBrush(45, 64, 81);
-    private static readonly SolidColorBrush SwitchOffBrush = MakeBrush(43, 59, 74);
-    private static readonly SolidColorBrush Green = MakeBrush(74, 222, 128);
-    private static readonly SolidColorBrush Blue = MakeBrush(77, 163, 255);
-    private static readonly SolidColorBrush Amber = MakeBrush(255, 180, 84);
-    private static readonly SolidColorBrush Purple = MakeBrush(181, 156, 255);
-    private static readonly SolidColorBrush Red = MakeBrush(248, 113, 113);
+    private static readonly SolidColorBrush CardFill = UiTheme.Brush(17, 26, 35);
+    private static readonly SolidColorBrush CardStroke = UiTheme.Brush(38, 56, 71);
+    private static readonly SolidColorBrush PillFill = UiTheme.Brush(16, 26, 35);
+    private static readonly SolidColorBrush PillHover = UiTheme.Brush(23, 38, 52);
+    private static readonly SolidColorBrush PillStroke = UiTheme.Brush(36, 54, 69);
+    private static readonly SolidColorBrush TopBarFill = UiTheme.Brush(10, 17, 24);
+    private static readonly SolidColorBrush BottomBarFill = UiTheme.Brush(10, 18, 26);
+    private static readonly SolidColorBrush DividerBrush = UiTheme.Brush(29, 43, 56);
+    private static readonly SolidColorBrush TrackBrush = UiTheme.Brush(45, 64, 81);
+    private static readonly SolidColorBrush SwitchOffBrush = UiTheme.Brush(43, 59, 74);
+    private static readonly SolidColorBrush Green = UiTheme.Brush(74, 222, 128);
+    private static readonly SolidColorBrush Blue = UiTheme.Brush(77, 163, 255);
+    private static readonly SolidColorBrush Amber = UiTheme.Brush(255, 180, 84);
+    private static readonly SolidColorBrush Purple = UiTheme.Brush(181, 156, 255);
+    private static readonly SolidColorBrush Red = UiTheme.Brush(248, 113, 113);
 
+    private static readonly SolidColorBrush WorkTintBrush = UiTheme.Brush(0, 0, 0, 34);
+    private static readonly Pen WorkTintBorderPen = MakePen(UiTheme.Brush(0, 0, 0, 80), 1);
+    private static readonly SolidColorBrush IconTileBrush = UiTheme.Brush(0, 0, 0, 28);
+    private static readonly Pen IconTilePen = MakePen(UiTheme.Brush(0, 0, 0, 70), 1);
+    private static readonly SolidColorBrush WallpaperScrimBrush = UiTheme.Brush(6, 11, 17, 92);
     private static readonly Pen DividerPen = MakePen(DividerBrush, 1);
     private static readonly Pen CardStrokePen = MakePen(CardStroke, 1);
     private static readonly Pen AccentPen = MakePen(Accent, 1.4);
     private static readonly Pen WhitePen = MakePen(White, 2.2);
     private static readonly Pen DarkPen = MakePen(DarkInk, 2.2);
     private static readonly Pen SecondaryPen = MakePen(TextSecondary, 1.8);
-    private static readonly SolidColorBrush WorkTintBrush = MakeSolidBrush(Color.FromArgb(34, 0, 0, 0));
-    private static readonly Pen WorkTintBorderPen = MakePen(MakeSolidBrush(Color.FromArgb(80, 0, 0, 0)), 1);
-    private static readonly SolidColorBrush IconTileBrush = MakeSolidBrush(Color.FromArgb(28, 0, 0, 0));
-    private static readonly Pen IconTilePen = MakePen(MakeSolidBrush(Color.FromArgb(70, 0, 0, 0)), 1);
-    private static readonly SolidColorBrush WallpaperScrimBrush = MakeSolidBrush(Color.FromArgb(92, 6, 11, 17));
 
     private static readonly LinearGradientBrush RootBrush = MakeLinear(
         new Point(0, 0), new Point(0.35, 1),
@@ -194,8 +202,8 @@ public sealed class DeskView : FrameworkElement
     private static readonly LinearGradientBrush CardGradientBrush = MakeLinear(
         new Point(0, 0), new Point(0, 1),
         Color.FromRgb(19, 29, 39), Color.FromRgb(13, 22, 30));
-    private static readonly SolidColorBrush ShadowBrush = MakeBrush(0, 0, 0, 72);
-    private static readonly SolidColorBrush ShadowSoftBrush = MakeBrush(0, 0, 0, 34);
+    private static readonly SolidColorBrush ShadowBrush = UiTheme.Brush(0, 0, 0, 72);
+    private static readonly SolidColorBrush ShadowSoftBrush = UiTheme.Brush(0, 0, 0, 34);
     private static readonly RadialGradientBrush OrangeGlow = MakeGlow(Color.FromArgb(44, 255, 138, 61));
     private static readonly RadialGradientBrush BlueGlow = MakeGlow(Color.FromArgb(34, 77, 163, 255));
 
@@ -2046,9 +2054,9 @@ public sealed class DeskView : FrameworkElement
 
     private static Pen MakePen(Brush brush, double thickness)
     {
-        var pen = new Pen(brush, thickness);
-        pen.Freeze();
-        return pen;
+        // WPF 的 Brush 允许被本地 Color 变更的 SolidColorBrush 作为 Pen.Brush 使用，
+        // 这里不 Freeze，避免固定初始颜色导致热切换不跟随。
+        return new Pen(brush, thickness);
     }
 
     private static SolidColorBrush MakeSolidBrush(Color color)
@@ -2061,7 +2069,15 @@ public sealed class DeskView : FrameworkElement
     private static LinearGradientBrush MakeLinear(Point start, Point end, Color from, Color to)
     {
         var brush = new LinearGradientBrush(UiTheme.MapColor(from), UiTheme.MapColor(to), start, end);
-        brush.Freeze();
+        UiTheme.OnChanged += () =>
+        {
+            if (brush.IsFrozen) return;
+            brush.StartPoint = start;
+            brush.EndPoint = end;
+            brush.GradientStops.Clear();
+            brush.GradientStops.Add(new GradientStop(UiTheme.MapColor(from), 0));
+            brush.GradientStops.Add(new GradientStop(UiTheme.MapColor(to), 1));
+        };
         return brush;
     }
 
@@ -2077,7 +2093,14 @@ public sealed class DeskView : FrameworkElement
         var mapped = UiTheme.MapColor(color);
         brush.GradientStops.Add(new GradientStop(mapped, 0));
         brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, mapped.R, mapped.G, mapped.B), 1));
-        brush.Freeze();
+        UiTheme.OnChanged += () =>
+        {
+            if (brush.IsFrozen) return;
+            var next = UiTheme.MapColor(color);
+            brush.GradientStops.Clear();
+            brush.GradientStops.Add(new GradientStop(next, 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, next.R, next.G, next.B), 1));
+        };
         return brush;
     }
 }

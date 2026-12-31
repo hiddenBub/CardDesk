@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -18,6 +19,35 @@ public static class Loc
 {
     public static string Language { get; private set; } = "zh-CN";
     public static bool IsEnglish => string.Equals(Language, "en-US", StringComparison.OrdinalIgnoreCase);
+    private static Dictionary<string, string> BuildReverseMap()
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in English)
+        {
+            if (!string.IsNullOrEmpty(pair.Value) && !map.ContainsKey(pair.Value)) map[pair.Value] = pair.Key;
+        }
+        return map;
+    }
+    /// <summary>窗口登记的热语言回调；保存设置时由控制器统一触发。</summary>
+    private static readonly List<Action> ReloadActions = new();
+
+    public static void RegisterReload(Action action)
+    {
+        if (action is not null) ReloadActions.Add(action);
+    }
+
+    public static void UnregisterReload(Action action)
+    {
+        ReloadActions.Remove(action);
+    }
+
+    public static void TriggerReload()
+    {
+        foreach (var action in ReloadActions.ToArray())
+        {
+            try { action(); } catch { }
+        }
+    }
 
     public static string NormalizeLanguage(string? language)
     {
@@ -27,6 +57,13 @@ public static class Loc
     public static void SetLanguage(string? language)
     {
         Language = NormalizeLanguage(language);
+    }
+
+    /// <summary>热切换语言：把当前窗口里已经替换成英文的静态文本恢复为中文来源。</summary>
+    public static string RestoreSource(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+        return !IsEnglish && ChineseByEnglish.TryGetValue(text, out var source) ? source : text;
     }
 
     private static readonly Dictionary<string, string> English = new(StringComparer.Ordinal)
@@ -272,6 +309,7 @@ public static class Loc
         ["简体中文"] = "Simplified Chinese",
         ["English"] = "English",
         ["重启 CardDesk 后生效"] = "Takes effect after restarting CardDesk",
+        ["保存并应用后立即生效，无需重启"] = "Applies immediately when Save and apply is clicked",
         ["外观/语言设置已保存，重启 CardDesk 后生效"] = "Appearance/language saved. Restart CardDesk to apply.",
         ["系统控制"] = "System controls",
         ["声音和网络由车机桌面直接接管；Wi-Fi 仅列出本机已保存的配置。"] = "Sound and network are controlled directly by CardDesk; Wi-Fi only lists saved profiles on this PC.",
@@ -405,6 +443,7 @@ public static class Loc
         ["正在打开新实例…"] = "Opening a new instance…",
         ["已创建新实例"] = "New instance created",
         ["设置已保存"] = "Settings saved",
+        ["外观/语言设置已立即应用"] = "Appearance and language applied immediately",
         ["设置已保存：下次启动将普通启动"] = "Settings saved: normal startup next time",
         ["设置已保存：下次启动将以管理员身份运行（会弹出 UAC）"] = "Settings saved: will run as administrator next time (UAC prompt)",
         ["打开设置失败"] = "Failed to open settings",
@@ -520,6 +559,8 @@ public static class Loc
         ["壁纸图片过小或下载失败"] = "Wallpaper image is too small or download failed",
     };
 
+    private static readonly Dictionary<string, string> ChineseByEnglish = BuildReverseMap();
+
     public static string T(string? text)
     {
         if (string.IsNullOrEmpty(text) || !IsEnglish) return text ?? "";
@@ -539,37 +580,38 @@ public static class Loc
     /// </summary>
     public static void Apply(DependencyObject root)
     {
-        if (!IsEnglish || root is null) return;
-        ApplyCore(root, new HashSet<DependencyObject>());
+        if (root is null) return;
+        ApplyCore(root, new HashSet<DependencyObject>(), localize: IsEnglish);
     }
 
-    private static void ApplyCore(DependencyObject node, HashSet<DependencyObject> seen)
+    private static void ApplyCore(DependencyObject node, HashSet<DependencyObject> seen, bool localize)
     {
         if (!seen.Add(node)) return;
         try
         {
+            string Rewrite(string text) => localize ? T(text) : RestoreSource(text);
             switch (node)
             {
                 case Window window:
-                    window.Title = T(window.Title);
+                    window.Title = Rewrite(window.Title);
                     break;
                 case TextBlock textBlock when !string.IsNullOrEmpty(textBlock.Text):
-                    textBlock.Text = T(textBlock.Text);
+                    textBlock.Text = Rewrite(textBlock.Text);
                     break;
                 case ContentControl contentControl when contentControl.Content is string text:
-                    contentControl.Content = T(text);
+                    contentControl.Content = Rewrite(text);
                     break;
                 case HeaderedContentControl headered when headered.Header is string header:
-                    headered.Header = T(header);
+                    headered.Header = Rewrite(header);
                     break;
             }
             if (node is FrameworkElement element && element.ToolTip is string tooltip)
             {
-                element.ToolTip = T(tooltip);
+                element.ToolTip = Rewrite(tooltip);
             }
             foreach (var child in LogicalTreeHelper.GetChildren(node))
             {
-                if (child is DependencyObject dependency) ApplyCore(dependency, seen);
+                if (child is DependencyObject dependency) ApplyCore(dependency, seen, localize);
             }
             if (node is Visual)
             {
@@ -577,7 +619,7 @@ public static class Loc
                 for (var i = 0; i < count; i++)
                 {
                     var child = VisualTreeHelper.GetChild(node, i);
-                    if (child is not null) ApplyCore(child, seen);
+                    if (child is not null) ApplyCore(child, seen, localize);
                 }
             }
         }

@@ -150,6 +150,15 @@ public sealed class DesktopPetPeekWindow : Window, IDisposable
         if (IsVisible) Hide();
     }
 
+    public void RefreshLanguage()
+    {
+        if (_label.Child is TextBlock text)
+        {
+            text.Text = Loc.T(text.Text);
+        }
+        Loc.Apply(this);
+    }
+
     public void Dispose()
     {
         try { Close(); } catch { }

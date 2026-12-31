@@ -10,13 +10,13 @@ namespace CardDesk;
 
 public sealed class TrayFlyoutWindow : Window
 {
-    private static readonly SolidColorBrush PanelBrush = Brush(11, 20, 29);
-    private static readonly SolidColorBrush SurfaceBrush = Brush(17, 27, 36);
-    private static readonly SolidColorBrush SurfaceAltBrush = Brush(21, 34, 46);
-    private static readonly SolidColorBrush StrokeBrush = Brush(42, 61, 77);
-    private static readonly SolidColorBrush TextPrimary = Brush(242, 246, 250);
-    private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
-    private static readonly SolidColorBrush Accent = Brush(255, 138, 61);
+    private static readonly SolidColorBrush PanelBrush = UiTheme.Brush(11, 20, 29);
+    private static readonly SolidColorBrush SurfaceBrush = UiTheme.Brush(17, 27, 36);
+    private static readonly SolidColorBrush SurfaceAltBrush = UiTheme.Brush(21, 34, 46);
+    private static readonly SolidColorBrush StrokeBrush = UiTheme.Brush(42, 61, 77);
+    private static readonly SolidColorBrush TextPrimary = UiTheme.Brush(242, 246, 250);
+    private static readonly SolidColorBrush TextSecondary = UiTheme.Brush(147, 168, 186);
+    private static readonly SolidColorBrush Accent = UiTheme.Brush(255, 138, 61);
     private static readonly SolidColorBrush DarkInk = UiTheme.RawBrush(27, 18, 11);
 
     private readonly Func<IReadOnlyList<TrayItem>> _itemsProvider;
@@ -27,6 +27,11 @@ public sealed class TrayFlyoutWindow : Window
     private readonly ScrollViewer _scroll = new();
     private DateTime _activatedAt = DateTime.MinValue;
     private bool _closing;
+    public void RefreshLanguage()
+    {
+        Rebuild();
+        Loc.Apply(this);
+    }
 
     public TrayFlyoutWindow(
         Func<IReadOnlyList<TrayItem>> itemsProvider,

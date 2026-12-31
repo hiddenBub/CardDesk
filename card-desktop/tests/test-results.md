@@ -898,3 +898,9 @@
 - `WeChatAudioDetector`：固定新消息提示音指纹优先判短消息；持续 4.5 秒宽带/节奏/提示音候选才升级语音；纯中频人声不升级；语音保留短静音宽限，`EndSession` 可立即清除；保留 LegacyDurationOnly 兼容旧 VOICE-01..04。
 - 规则测试 121/121 PASS（新增 SPECTRUM-01..04、VOICE-05..09）；Release 构建 0 警告。未实际拨打/接听微信语音通话，未校准真实微信提示音/自定义铃声样本。
 - 测试过程中发现 settings 状态曾为 light 且 C2 顶部变成 msedge；已退出测试，恢复用户原备份为 6 卡（C1 dsh/任务管理器/微信、C2 桌宠/msedge、C3 资源管理器、C4 豆包、C5/C6 空，page=0，custom），重启验证 theme=dark/language=zh-CN。\n- 最终 1.4.1 发布包：rtifacts/CardDesk-1.4.1-win-x64.zip（14,646,178 字节，SHA-256 $packageSha）；PKG-01..10 ALL PASS、HC-01..12 ALL PASS；DLL 哈希 $dllSha 三处一致；正式安装文件版本 1.4.1.0，pid 22316（普通权限），用户 6 卡配置/空消息集/深色中文/任务栏隐藏均保持。
+## 2026-12-30 R70：CardDesk 1.4.2 语言与深浅色切换立即生效
+- `UiTheme.ChangeMode` 改为进程内热切换：所有 `UiTheme.Brush` 注册颜色刷新，`DeskView` 的按钮/卡片/底栏刷子及渐变改为可刷新实例并整体重绘；`Localization` 增加英文到中文反向恢复表和 `RegisterReload` 回调。
+- `DeskController.ApplyUiPreferencesHot` 在保存设置后原地切换主题/语言，刷新已打开设置、消息中心、目录、选择器、托盘、删除对话框、Toast、桌宠偷看、详情遮罩和边缘 HUD 的文字；已托管的原生标题栏刷新深浅色，不调用关闭/重启，也不触碰 Edge/微信等应用进程。
+- 设置窗口“外观与语言”提示改为“保存并应用后立即生效，无需重启”；底部状态同样提示已立即应用。
+- 热切换实测（临时构建 pid 40712）：深色中文 -> 浅色 English -> 深色中文，均在同一个 pid 内由真实设置 UI 的“保存并应用”触发；`UiInfo` 证明 `primary/pill/card/root` 颜色随主题同步变更，截图确认界面文字与颜色立即切换；Edge 保持 16 个进程、微信保持 5 个进程，CardDesk 进程启动时间始终 22:22:09。另保留设置窗口打开时直接热切换并截图验证。
+- 最终 1.4.2 发布包：`artifacts/CardDesk-1.4.2-win-x64.zip`（14,648,631 字节，SHA-256 `B1562263DB700D7126E772476F7E6563E452F7C6328076393A41D239D0950D53`）；PKG-01..10 ALL PASS、HC-01..12 ALL PASS；规则测试 121/121；发布版本文件 1.4.2.0，正式安装 pid 44856，DLL 哈希 `8CFED9E572A42043C186764C589C940C164FF6C7F2A01E445EFA143B0886566A` 三处一致；用户 6 卡配置、深色中文、空消息集保持。

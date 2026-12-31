@@ -47,6 +47,12 @@ public sealed class MessageCenterWindow : Window
         Loc.Apply(this);
     }
 
+    public void RefreshLanguage()
+    {
+        Rebuild();
+        Loc.Apply(this);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);

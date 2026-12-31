@@ -13,18 +13,20 @@ namespace CardDesk;
 
 public sealed class AppPickerWindow : Window
 {
-    private static readonly SolidColorBrush BackgroundBrush = Brush(11, 18, 25);
-    private static readonly SolidColorBrush SurfaceBrush = Brush(17, 27, 36);
-    private static readonly SolidColorBrush SurfaceAltBrush = Brush(21, 34, 46);
-    private static readonly SolidColorBrush StrokeBrush = Brush(36, 54, 69);
-    private static readonly SolidColorBrush TextPrimary = Brush(242, 246, 250);
-    private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
+    private static readonly SolidColorBrush BackgroundBrush = UiTheme.Brush(11, 18, 25);
+    private static readonly SolidColorBrush SurfaceBrush = UiTheme.Brush(17, 27, 36);
+    private static readonly SolidColorBrush SurfaceAltBrush = UiTheme.Brush(21, 34, 46);
+    private static readonly SolidColorBrush StrokeBrush = UiTheme.Brush(36, 54, 69);
+    private static readonly SolidColorBrush TextPrimary = UiTheme.Brush(242, 246, 250);
+    private static readonly SolidColorBrush TextSecondary = UiTheme.Brush(147, 168, 186);
 
     public string? Result { get; private set; }
     private bool _closing;
     private Action? _scrollToEndForVerification;
     private List<PickerRow>? _rowsForVerification;
     private TextBox? _searchForVerification;
+    private ListBox? _pickerList;
+    private List<PickerRow>? _pickerRows;
 
     /// <summary>Drives the same scroller/thumb path used by wheel input for automated visual checks.</summary>
     public void ScrollToEndForVerification()
@@ -175,6 +177,7 @@ public sealed class AppPickerWindow : Window
         }
         var rows = new List<PickerRow>();
         _rowsForVerification = rows;
+        _pickerRows = rows;
         void RebuildList(string? query)
         {
             rows.Clear();
@@ -222,6 +225,7 @@ public sealed class AppPickerWindow : Window
             Focusable = false,
             ItemContainerStyle = BuildPickerItemStyle(),
         };
+        _pickerList = list;
         VirtualizingPanel.SetIsVirtualizing(list, true);
         VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(list, true);
@@ -362,6 +366,23 @@ public sealed class AppPickerWindow : Window
         root.Children.Add(footer);
         panel.Child = root;
         return panel;
+    }
+
+    public void RefreshLanguage()
+    {
+        Loc.Apply(this);
+        if (_pickerList is not null && _pickerRows is not null)
+        {
+            _pickerList.ItemsSource = null;
+            _pickerList.ItemsSource = _pickerRows;
+        }
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+        var mode = UiTheme.IsLight ? 0 : 1;
+        if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, mode))
+        {
+            Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, mode);
+        }
     }
 
     private sealed class PickerRow

@@ -23,6 +23,10 @@ public sealed class AppCatalogWindow : Window
     // the end in a single notch. A single handled handler now moves one row.
     private const double WheelStepPerNotch = 1.0;
     private bool _closing;
+    public void RefreshLanguage()
+    {
+        Loc.Apply(this);
+    }
     private ScrollViewer? _stage;
     private int _wheelEvents;
     private static readonly Color[] Palette =

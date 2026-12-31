@@ -9,6 +9,7 @@ namespace CardDesk;
 public sealed class DetailTopShieldWindow : Window
 {
     public Action? Clicked { get; set; }
+    private readonly TextBlock _hint;
 
     public DetailTopShieldWindow()
     {
@@ -26,7 +27,7 @@ public sealed class DetailTopShieldWindow : Window
             Background = UiTheme.Brush(11, 20, 29);
         FontFamily = new FontFamily("Microsoft YaHei UI");
         var grid = new Grid { Background = Background };
-        grid.Children.Add(new TextBlock
+        _hint = new TextBlock
         {
             Text = Loc.T("点击返回主页"),
             FontSize = 11,
@@ -34,12 +35,19 @@ public sealed class DetailTopShieldWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Thickness(0, 0, 24, 0),
-        });
+        };
+        grid.Children.Add(_hint);
         Content = grid;
         PreviewMouseLeftButtonDown += (_, e) =>
         {
             Clicked?.Invoke();
             e.Handled = true;
         };
+    }
+
+    public void RefreshLanguage()
+    {
+        _hint.Text = Loc.T("点击返回主页");
+        Loc.Apply(this);
     }
 }

@@ -12,13 +12,13 @@ namespace CardDesk;
 
 public sealed class SettingsWindow : Window
 {
-    private static readonly SolidColorBrush BackgroundBrush = Brush(11, 18, 25);
-    private static readonly SolidColorBrush SurfaceBrush = Brush(17, 27, 36);
-    private static readonly SolidColorBrush SurfaceAltBrush = Brush(21, 34, 46);
-    private static readonly SolidColorBrush StrokeBrush = Brush(36, 54, 69);
-    private static readonly SolidColorBrush TextPrimary = Brush(242, 246, 250);
-    private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
-    private static readonly SolidColorBrush Accent = Brush(255, 138, 61);
+    private static readonly SolidColorBrush BackgroundBrush = UiTheme.Brush(11, 18, 25);
+    private static readonly SolidColorBrush SurfaceBrush = UiTheme.Brush(17, 27, 36);
+    private static readonly SolidColorBrush SurfaceAltBrush = UiTheme.Brush(21, 34, 46);
+    private static readonly SolidColorBrush StrokeBrush = UiTheme.Brush(36, 54, 69);
+    private static readonly SolidColorBrush TextPrimary = UiTheme.Brush(242, 246, 250);
+    private static readonly SolidColorBrush TextSecondary = UiTheme.Brush(147, 168, 186);
+    private static readonly SolidColorBrush Accent = UiTheme.Brush(255, 138, 61);
     private static readonly SolidColorBrush DarkInk = UiTheme.RawBrush(27, 18, 11);
 
     private readonly DeskSettings _draft;
@@ -60,6 +60,27 @@ public sealed class SettingsWindow : Window
 
     public DeskSettings? Result { get; private set; }
     public bool RestartAsAdministrator { get; private set; }
+
+    /// <summary>设置窗口保持打开时热刷新文字；不触碰用户正在编辑的草稿值。</summary>
+    public void RefreshLanguage()
+    {
+        _muteButton.Content = CoreAudioService.IsMuted() ? Loc.T("取消静音") : Loc.T("静音");
+        _networkStatus.Text = NetworkService.GetSummary();
+        RefreshCustomModesPanel();
+        Loc.Apply(this);
+        RefreshTitleBarTheme();
+    }
+
+    private void RefreshTitleBarTheme()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero) return;
+        var mode = UiTheme.IsLight ? 0 : 1;
+        if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, mode))
+        {
+            Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, mode);
+        }
+    }
 
     public SettingsWindow(DeskSettings current)
     {
@@ -156,7 +177,7 @@ public sealed class SettingsWindow : Window
         body.Children.Add(SectionTitle("外观与语言"));
         body.Children.Add(new TextBlock
         {
-            Text = "重启 CardDesk 后生效",
+            Text = "保存并应用后立即生效，无需重启",
             FontSize = 11,
             Foreground = TextSecondary,
             TextWrapping = TextWrapping.Wrap,

@@ -121,6 +121,11 @@ public sealed class RecentAppDeleteDialog : Window
         Close();
     }
 
+    public void RefreshLanguage()
+    {
+        Loc.Apply(this);
+    }
+
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
         return UiTheme.Brush(r, g, b);

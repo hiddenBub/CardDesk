@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 
 namespace CardDesk;
 
@@ -11,6 +13,8 @@ public static class UiTheme
 {
     public static bool IsLight { get; private set; }
     public static string Mode { get; private set; } = "dark";
+    public static event Action? OnChanged;
+    private static readonly List<Action> RefreshActions = new();
 
     public static string NormalizeMode(string? mode)
     {
@@ -21,6 +25,19 @@ public static class UiTheme
     {
         Mode = NormalizeMode(mode);
         IsLight = Mode == "light";
+        ApplyRefreshes();
+        OnChanged?.Invoke();
+    }
+
+    /// <summary>进程内切换主题并立即通知所有主题刷子与窗口；不重启、不关闭任何应用。</summary>
+    public static void ChangeMode(string? mode)
+    {
+        var next = NormalizeMode(mode);
+        if (Mode == next) return;
+        Mode = next;
+        IsLight = Mode == "light";
+        ApplyRefreshes();
+        OnChanged?.Invoke();
     }
 
     /// <summary>
@@ -68,7 +85,11 @@ public static class UiTheme
     public static SolidColorBrush Brush(byte r, byte g, byte b, byte a = 255)
     {
         var brush = new SolidColorBrush(MapColor(Color.FromArgb(a, r, g, b)));
-        brush.Freeze();
+        RefreshActions.Add(() =>
+        {
+            if (brush.IsFrozen) return;
+            brush.Color = MapColor(Color.FromArgb(a, r, g, b));
+        });
         return brush;
     }
 
@@ -81,7 +102,16 @@ public static class UiTheme
 
     public static Color RawColor(byte r, byte g, byte b, byte a = 255) => Color.FromArgb(a, r, g, b);
 
+    private static void ApplyRefreshes()
+    {
+        foreach (var refresh in RefreshActions.ToArray())
+        {
+            try { refresh(); } catch { }
+        }
+    }
+
     private static byte Byte(double value) => (byte)Math.Clamp(Math.Round(value), 0, 255);
+
     private const string CheckBoxTemplateXaml = """
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

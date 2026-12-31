@@ -19,11 +19,13 @@ public sealed class MessageToastWindow : Window
 
     public bool IsPersistent { get; private set; }
     public bool IsVoiceAlert { get; private set; }
+    private ImageSource? _appIcon;
 
     public MessageToastWindow(DeskMessage message, ImageSource? appIcon = null, bool persistent = false, bool voiceAlert = false)
     {
         IsPersistent = persistent;
         IsVoiceAlert = voiceAlert;
+        _appIcon = appIcon;
         Title = "消息提示";
         Width = 390;
         Height = 86;
@@ -79,6 +81,21 @@ public sealed class MessageToastWindow : Window
         UpdateLayout();
     }
 
+    public void RefreshLanguage()
+    {
+        if (IsPersistent)
+        {
+            var message = new DeskMessage
+            {
+                Time = DateTime.Now,
+                Source = "微信",
+                Text = "微信语音提示",
+            };
+            Content = BuildContent(message, _appIcon);
+        }
+        Loc.Apply(this);
+    }
+
     /// <summary>
     /// Converts this toast in place into the persistent WeChat voice-call alert.
     /// It stays visible (no 5.35-second timeout) until the caller closes it.
@@ -87,6 +104,7 @@ public sealed class MessageToastWindow : Window
     {
         IsPersistent = true;
         IsVoiceAlert = true;
+        _appIcon = appIcon;
         var message = new DeskMessage
         {
             Time = DateTime.Now,

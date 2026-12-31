@@ -245,6 +245,13 @@ public sealed class EdgeGestureHudWindow : Window
         _hideTimer.Start();
     }
 
+    public void RefreshLanguage()
+    {
+        _brightnessLane.ToolTip = Loc.T("亮度");
+        _volumeLane.ToolTip = Loc.T("音量");
+        Loc.Apply(this);
+    }
+
     private static SolidColorBrush Freeze(Color color)
     {
         var brush = new SolidColorBrush(UiTheme.MapColor(color));
