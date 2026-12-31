@@ -2,7 +2,7 @@
 
 日期：2026-12-30　版本：**1.3.2**　安装方式：通过 1.3.2 发布包升级安装到默认目录（非管理员）
 
-> 历史记录说明：本文验证的是 **1.3.2**；随后 **1.3.3** 支持应用在卡片之间移动、**1.3.4** 增加拖拽移动并精简顶部按钮并重新打包安装，当前版本见 [drag-move-1.3.4.md](drag-move-1.3.4.md)。
+> 历史记录说明：本文验证的是 **1.3.2**；随后 **1.3.3** 支持应用在卡片之间移动、**1.3.4** 增加拖拽移动并精简顶部按钮、**1.3.5** 修复聚焦展开时 C1/C3 的桌宠顶部偷看位置并重新打包安装，当前版本见 [pet-focus-peek-1.3.5.md](pet-focus-peek-1.3.5.md)。
 
 ## 问题反馈
 
@@ -63,7 +63,7 @@ while (DateTime.UtcNow < deadline)
 
 - 新增 `card-desktop/PetCardMigrationPolicy.cs`：当中央卡已绑定 `desktop-pet`、当前置顶是另一个且已绑定的应用时，判定为应保留用户置顶。
 - `EnsureDesktopPetBinding` 在该情况下不再覆盖 `AppKey`，只保留桌宠绑定与边缘陪伴显示；首次迁移（中央卡尚未包含桌宠）仍按原逻辑把桌宠加入并置顶。
-- 新增规则测试 `PET-11`：保留用户置顶；置顶本身是桌宠、未绑定桌宠、置顶不在绑定列表时不做保留判断。
+- 新增规则测试 `PET-12`：保留用户置顶；置顶本身是桌宠、未绑定桌宠、置顶不在绑定列表时不做保留判断。
 - 实测最终 1.3.2 安装重启后 C2 仍为微信置顶（18:38:48 启动，18:38:50 日志 `handles=0x8A0572,0x2B0ACA,0x6E0D8A,0x20810CA,missing,missing`，C2 对应微信窗口 0x2B0ACA），C5/C6 保持为空；桌面截图确认桌宠仍在顶部边缘正常显示。
 
 ## 验证
@@ -84,7 +84,7 @@ while (DateTime.UtcNow < deadline)
 ### 自动化与发布链
 
 - Release 构建：0 警告、0 错误。
-- 规则测试：**99/99 PASS**（新增 `APPLY-01..04`、`PET-11`）。
+- 规则测试：**99/99 PASS**（新增 `APPLY-01..04`、`PET-12`）。
 - ZIP 沙盒安装/卸载：`PKG-01..10 ALL PASS`（`Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.2-win-x64.zip`）。
 - 发布包：`artifacts\CardDesk-1.3.2-win-x64.zip`，**14,609,719 字节**，SHA-256 `F31AAA83E741DE749051DF30DEB2123132C5487F58A0390B12BC14DBD97E427C`。
 - 升级安装成功：`Install-CardDesk.ps1 -Autostart`，版本 1.3.2，默认目录 `%LOCALAPPDATA%\Programs\CardDesk`，无需管理员。

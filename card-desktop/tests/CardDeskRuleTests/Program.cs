@@ -217,7 +217,7 @@ Check("PET-05 walking out phase shifts peek further outside its edge", leaving.A
 Check("PET-06 peek size stays small relative to card", peekLeft.Rect.Width <= 88 && peekLeft.Rect.Height <= 88 && peekTop.Rect.Width <= 88, peekLeft.Rect.ToString());
 Check("PET-07 local pet is a first-class non-process app target", AppCatalog.Get("desktop-pet") is { IsLocalPet: true, Icon: IconKind.DesktopPet } && AppCatalog.GetCardPickerTargets().Any(target => target.IsLocalPet));
 Check("PET-08 local pet has no process patterns or launch path", AppCatalog.Get("desktop-pet") is { ProcessPatterns.Length: 0, LaunchPath: "" });
-Check("PET-11 startup migration preserves a user-selected top app on the pet centre card",
+Check("PET-12 startup migration preserves a user-selected top app on the pet centre card",
     PetCardMigrationPolicy.ShouldPreserveUserTop(new CardConfig
     {
         AppKey = "weixin",
@@ -242,6 +242,19 @@ Check("PET-09 peeks never enter the target card boundary",
     peekLeft.Rect.Left >= peekLeft.Card.Right && peekRight.Rect.Right <= peekRight.Card.Left && peekTop.Rect.Bottom <= peekTop.Card.Top);
 Check("PET-10 left peek shifts outward while walking away", leaving.Rect.Left > peekLeft.Rect.Left && leaving.Animating);
 Check("PET-11 center pet remains inside C2 rather than peeking at edge", petCenter.Rect.Left >= petCenter.Card.Left && petCenter.Rect.Right <= petCenter.Card.Right && petCenter.Peek == PetPeekSide.Inside);
+var focusPetColumns = new[] { new PetRect(20, 68, 1667, 905) };
+var focusNonPet = PetLayoutEngine.Compute(focusPetColumns, 0, petCardSelected: false);
+Check("PET-13 expanded C1/C3 card peeks from the top centre like C2",
+    focusNonPet.Visible && focusNonPet.Peek == PetPeekSide.Top
+    && focusNonPet.Rect.Bottom <= focusNonPet.Card.Top
+    && Math.Abs((focusNonPet.Rect.Left + focusNonPet.Rect.Width / 2) - (focusNonPet.Card.Left + focusNonPet.Card.Width / 2)) < 0.01,
+    focusNonPet.ToString());
+var focusPet = PetLayoutEngine.Compute(focusPetColumns, 0, petCardSelected: true);
+Check("PET-14 expanded pet card still centers the pet inside itself",
+    focusPet.Visible && focusPet.Peek == PetPeekSide.Inside
+    && focusPet.Rect.Left > focusPet.Card.Left && focusPet.Rect.Right < focusPet.Card.Right
+    && focusPet.Rect.Top > focusPet.Card.Top && focusPet.Rect.Bottom < focusPet.Card.Bottom,
+    focusPet.ToString());
 
 // Milestone 1 reliability: crash-recovery snapshot DTOs and placement round-trip.
 var recoveryPlacement = new Native.WINDOWPLACEMENT

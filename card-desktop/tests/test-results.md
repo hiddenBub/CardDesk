@@ -854,7 +854,7 @@
 - 根因：`ApplyConfigurationAsync` 的启动等待循环只判断“任意卡片缺窗口”，不区分本次是否发起启动、该卡是否可嵌入。一个已绑定但无可嵌入窗口的目标（如管理员权限的 Task Scheduler）会让每次切换/移除卡满 15 秒；修复前临时在 C5 绑定 Task Scheduler 后，切到已运行 Edge 耗时 15.16 秒（18:35:00.458→18:35:15.647）。
 - 修复：新增 `LaunchWaitPolicy.PendingLaunches`（仅持有本次 `TryLaunch` 成功且窗口仍未解析的卡片下标；桌宠/未启动/启动失败/其他卡片不等待）；`ApplyConfigurationAsync` 只在 `waitSlots` 非空时轮询（仍最长 15 秒）；`completed` 日志加入 `elapsedMs / launched / waited`；新增规则测试 `APPLY-01..04`。
 - 复测：同一临时状态（C5 缺窗口）下修复后 18:36:26.023→18:36:26.063 切换已运行微信 `elapsedMs=39`（修复前同类 15+ 秒）；最终安装版 1.3.2 自然切换 C2 微信→停放中的 Edge `elapsedMs=72`、切回微信 `elapsedMs=51`。
-- 附带修复：启动 `EnsureDesktopPetBinding` 每次强制把中央卡 `AppKey` 改为 `desktop-pet`，导致用户选择的置顶应用重启后丢失；新增 `PetCardMigrationPolicy.ShouldPreserveUserTop`，中央卡已绑定桌宠且当前置顶是其他已绑定应用时保留置顶（桌宠仍以边缘陪伴显示），新增 `PET-11`。最终安装重启后 C2 保持 weixin，C5/C6 仍为空。
+- 附带修复：启动 `EnsureDesktopPetBinding` 每次强制把中央卡 `AppKey` 改为 `desktop-pet`，导致用户选择的置顶应用重启后丢失；新增 `PetCardMigrationPolicy.ShouldPreserveUserTop`，中央卡已绑定桌宠且当前置顶是其他已绑定应用时保留置顶（桌宠仍以边缘陪伴显示），新增启动迁移测试（后重命名为 `PET-12`）。最终安装重启后 C2 保持 weixin，C5/C6 仍为空。
 - 测试：构建 0 警告；规则测试 99/99；ZIP 沙盒 `PKG-01..10 ALL PASS`；发布包 `artifacts/CardDesk-1.3.2-win-x64.zip`（14,609,719 字节，SHA256 F31AAA83E741DE749051DF30DEB2123132C5487F58A0390B12BC14DBD97E427C）；升级安装 1.3.2（pid 23896，普通权限，11 项热键注册成功）；负载/安装版/dist DLL 哈希一致 629AC9C592DD64CCE100389BE7169F502D6DC05BAD2622AD5FE85EA53997D5EF；HC-01..12 ALL PASS。
 - 文档：新增 tests/app-switch-latency-1.3.2.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md 更新版本/链接。
 
@@ -872,3 +872,12 @@
 - 真实鼠标验证（测试构建 pid 13656，使用 `DragAt`）：C2 微信图标（910,134）→ C3 卡片中心（2122,780）：`CardDrag begin 19:11:39.132 from=1`、`request 19:11:39.561 to=2 targetBound=1`、`MoveApp key=…weixin… from=1 to=2 origin=card-drag sourceTop=desktop-pet`、`ApplyConfig completed 应用已移动 elapsedMs=48`、`activated slot=2 hwnd=0x2B0ACA`；C3 绑定 [explorer,weixin]，C2 top=desktop-pet。拖回 C3→C2：`elapsedMs=37`，activated slot=1，C2 top=weixin、C3 top=explorer。拖 C3 explorer 到满载 C2：`targetBound=3`，`MoveApp: rejected … reason=目标卡片已满（最多 3 个应用）`，操作前后 settings 完全相同。最终 1.3.4 截图确认标题栏仅 3 个按钮。
 - 最终：恢复测试前配置后升级安装 1.3.4（pid 29520，普通权限，11 项热键）；发布包 `artifacts/CardDesk-1.3.4-win-x64.zip`（14,614,829 字节，SHA256 03E827E699025FDF41A0B012AEE7339CB8C3A0FC538CE1C3B5A8D77235F58B54）；ZIP 沙盒 PKG-01..10 ALL PASS；负载/安装版/dist DLL 哈希一致 B8EDD3658DE5CEFBB79393487A8A21107213CD6EF7FE5A414F562714D350CF2C；HC-01..12 ALL PASS；0 警告；规则测试 106/106（拖拽复用 MOVE 策略）。
 - 文档：新增 tests/drag-move-1.3.4.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md、tests/app-switch-latency-1.3.2.md、tests/app-move-1.3.3.md 更新版本/链接。
+
+## 2026-12-30 R67：CardDesk 1.3.5 聚焦展开时 C1/C3 的桌宠顶部偷看
+- 现象：用户反馈“桌宠在 C1 和 C3 展开时应该切换成顶部类似 C2 的偷看图片”。当前 Config：C1 top=dsh（绑定 dsh、任务管理器、微信），C2 top=desktop-pet（绑定 msedge、desktop-pet），C3=explorer。聚焦 C1 时桌宠仍停在旧三栏 C1 右侧边缘，显示侧边图。
+- 根因：`RefreshPetVisualCore` 对所有 `_viewMode != "desktop"` 直接早退，只把主窗口 `PetPlacement.Visible=false`，没有更新/隐藏独立的 `DesktopPetPeekWindow`；进入聚焦后旧偷看浮窗留在上一帧位置/侧向。详情模式同样存在旧浮窗残留。
+- 修复：`RefreshPetVisualCore` 仅在 `detail` 隐藏并显式 `_petPeekWindow.HidePeek()`；`focus` 继续按单列全宽卡片计算布局并清除 `_petWalkInProgress`。聚焦 C1/C3（非桌宠卡）→ `SideForCard(0,1,false)=Top`，偷看位置在展开卡片顶部居中，使用 `top.png`（与 C2 顶部偷看相同）；聚焦 C2 且顶部为桌宠仍保持 Inside 居中。三栏桌面左右侧偷看不变。
+- 测试：启动迁移测试重命名 `PET-12`（消除与原 `PET-11 center pet remains inside C2...` 的编号冲突）；新增 `PET-13`（展开非桌宠卡→Top 顶部居中）、`PET-14`（展开桌宠卡→Inside 居中）；规则测试 108/108。
+- 实机（测试构建 pid 23488，v1.3.5）：`focus:0`（C1）后 `DesktopPetState: card=1 col=0 side=Top anim=False ... peek=Top`，截图确认桌宠在展开卡片顶部居中并显示顶部正面偷看图；`focus:2`（C3）后同样 `side=Top peek=Top` 与顶部居中截图；`return` 恢复三栏。
+- 最终：恢复测试前配置后升级安装 1.3.5（pid 17028，普通权限，11 项热键）；发布包 artifacts/CardDesk-1.3.5-win-x64.zip（14,614,794 字节，SHA256 C0111EA289D1666503E3C1D671626B44CE8078C358A9780FA713BBF5ADB74B02）；ZIP 沙盒 PKG-01..10 ALL PASS；负载/安装版/dist DLL 哈希一致 C57DBF81F804AD9A5CF68E8E6854F3DF48CD83553806DE4F0501A85CE625572B；HC-01..12 ALL PASS；0 警告；规则测试 108/108。
+- 文档：新增 tests/pet-focus-peek-1.3.5.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md、tests/app-switch-latency-1.3.2.md、tests/app-move-1.3.3.md、tests/drag-move-1.3.4.md 更新版本/链接。

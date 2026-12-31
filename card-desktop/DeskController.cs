@@ -6164,13 +6164,23 @@ public sealed class DeskController : IDisposable
     private void RefreshPetVisualCore(bool force = false)
     {
         if (_disposed || _exiting) return;
-        if (_viewMode != "desktop")
+        if (_viewMode == "detail")
         {
+            var wasVisible = _state.PetPlacement?.Visible == true;
             _state.PetPlacement = new PetPlacementInfo { Visible = false };
-            if (force) _view.InvalidatePet();
+            try { _petPeekWindow?.HidePeek(); } catch { }
+            if (force || wasVisible) _view.InvalidatePet();
             return;
         }
         var now = DateTime.UtcNow;
+        // Focus/expanded view has one full-width card. The pet should peek
+        // from the top centre of that card (the same top peek image used when
+        // C2 is highlighted in the three-card view), not keep the old side
+        // placement from the previous desktop layout.
+        if (_viewMode == "focus")
+        {
+            _petWalkInProgress = false;
+        }
         var visible = _state.VisibleCardIndices ?? Array.Empty<int>();
         var columns = DeskGeometry.ColumnRects(_view.ActualWidth, _view.ActualHeight, _state.ColumnSpans);
         var rects = columns.Take(Math.Min(columns.Length, visible.Length)).Select(PetRect.FromRect).ToArray();

@@ -2,10 +2,10 @@
 
 ## 1. 发布包
 
-`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.3.4），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
+`card-desktop\packaging\Build-Package.ps1` 读取 `CardDesk.csproj` 的 `<Version>`（当前 1.3.5），执行 `dotnet publish` 并组装出按用户分发的目录与 ZIP：
 
 ```
-artifacts\CardDesk-1.3.4-win-x64\
+artifacts\CardDesk-1.3.5-win-x64\
   Install-CardDesk.ps1 / .cmd
   Uninstall-CardDesk.ps1 / .cmd
   INSTALL.txt
@@ -14,7 +14,7 @@ artifacts\CardDesk-1.3.4-win-x64\
     NAudio*.dll、ZstdSharp.dll、System.Management.dll、runtimes\...
     pet-assets\clean\left|right|top|bottom.png
     VERSION.txt、SHA256SUMS.txt（19 个负载文件的 SHA-256）
-artifacts\CardDesk-1.3.4-win-x64.zip
+artifacts\CardDesk-1.3.5-win-x64.zip
 ```
 
 - 发布为 **框架依赖** 版本：目标机器需要 .NET 8 Desktop Runtime（当前开发机已安装，CI 使用 `actions/setup-dotnet` 提供）。本机只有引用包而没有离线运行时包，因此未在本轮生成自包含安装包。
@@ -26,8 +26,8 @@ artifacts\CardDesk-1.3.4-win-x64.zip
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Build-Package.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.3.4-win-x64
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.4-win-x64.zip
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir artifacts\CardDesk-1.3.5-win-x64
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\Test-PackageInstall.ps1 -ZipPath artifacts\CardDesk-1.3.5-win-x64.zip
 ```
 
 ## 2. 安装器（Install-CardDesk.ps1 / .cmd）
@@ -63,10 +63,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 
 ## 5. 数据、恢复与版本
 
-- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.3.4**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用，1.3.4 增加拖拽移动并精简重复的卡片顶部按钮）），启动日志输出 `Main: CardDesk v1.3.4`，自检报告显示 `版本: 1.3.4`，卸载登记的 `DisplayVersion` 为 1.3.4。
+- 版本号来自 `CardDesk.csproj` 的 `<Version>`（升级到 **1.3.5**（1.2.0 为首个带安装包的版本，1.3.0 增加可配置热键，1.3.1 调整应用目录滚轮速度，1.3.2 修复应用切换等待策略并在启动时保留用户置顶，1.3.3 支持在卡片之间移动应用，1.3.4 增加拖拽移动并精简重复的卡片顶部按钮，1.3.5 修复聚焦展开时 C1/C3 的桌宠顶部偷看位置）），启动日志输出 `Main: CardDesk v1.3.5`，自检报告显示 `版本: 1.3.5`，卸载登记的 `DisplayVersion` 为 1.3.5。
 - 卸载/升级时正在运行的 CardDesk 会先正常退出；实测日志依次出现 `Controller: Exit` → `Taskbar restored` → `DeskWindow: Closed` → `Main: disposed`，`recovery.json` 被删除，任务栏恢复可见。窗口样式与位置由既有的 `WindowManager.RestoreEverything` 还原。
 - 用户配置（`settings.json` 及备份、消息历史、日志）不受安装/升级/卸载影响（除非显式 `-RemoveUserData`）。
-- 应用切换等待（1.3.2）：`ApplyConfigurationAsync` 只等待本次真正发起启动且尚未出现窗口的卡片（`LaunchWaitPolicy`，最长 15 秒），未启动/启动失败/桌宠/其他卡片的缺失窗口不再阻塞；同时修复启动时中央桌宠卡强制覆盖用户已选置顶应用（`PetCardMigrationPolicy`）。实测同一临时场景下切换已运行 Edge 从 15.16 秒降到约 39 毫秒，规则测试见 `APPLY-01..04`、`PET-11`，详细记录见 `tests/app-switch-latency-1.3.2.md`。
+- 应用切换等待（1.3.2）：`ApplyConfigurationAsync` 只等待本次真正发起启动且尚未出现窗口的卡片（`LaunchWaitPolicy`，最长 15 秒），未启动/启动失败/桌宠/其他卡片的缺失窗口不再阻塞；同时修复启动时中央桌宠卡强制覆盖用户已选置顶应用（`PetCardMigrationPolicy`）。实测同一临时场景下切换已运行 Edge 从 15.16 秒降到约 39 毫秒，规则测试见 `APPLY-01..04`、`PET-12`，详细记录见 `tests/app-switch-latency-1.3.2.md`。
 
 ## 6. 持续集成
 
@@ -75,7 +75,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 1. `actions/checkout@v4` + `actions/setup-dotnet@v4`（8.0.x）。
 2. 校验 `app.manifest` 必须为 `asInvoker`，不得请求提权。
 3. `dotnet build -c Release -warnaserror`（本机已验证 0 警告）。
-4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（106 项）。
+4. 规则测试 `dotnet run --project tests/CardDeskRuleTests/... -c Release --no-restore`（108 项）。
 5. `packaging/Build-Package.ps1` 生成发布目录与 ZIP，并把版本写入 `GITHUB_ENV`。
 6. `packaging/Test-PackageInstall.ps1 -PackageDir ...` 安装器沙盒冒烟（不启动进程、不写注册表/快捷方式，不触碰真实用户数据）。
 7. `actions/upload-artifact@v4` 上传 `CardDesk-<version>-win-x64.zip`。
@@ -97,7 +97,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - `AppCatalog.GetAllTargets()` 过滤 `IsSelfTarget`；应用选择器 `GetCardPickerTargets()` 还按可执行文件名与自身进程比对去重；`AppCatalog.Get("carddesk")` 等查询返回 null。
 - `WindowManager.GetCandidates()` 排除 CardDesk 自身进程，因此最近应用/窗口接管不会把 CardDesk 自己当作候选。
 
-实测（1.2.0/1.3.0/1.3.1/1.3.2/1.3.3/1.3.4）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
+实测（1.2.0/1.3.0/1.3.1/1.3.2/1.3.3/1.3.4/1.3.5）：启动日志 `AppCatalog: raw=124 filtered=123`；测试程序诊断 `--list-apps` 输出 123 项中 CardDesk/车机桌面匹配数为 0；`--list-targets` 输出 121 项中匹配数为 0；应用目录截图显示“共 123 个”，可见列表无 CardDesk。规则测试 SELF-01（InstalledAppInfo 过滤）与 SELF-02（ModeTarget 过滤及 `AppCatalog.Get` 拒绝 CardDesk 别名）覆盖该行为。
 
 ## 9. 应用在卡片之间移动（1.3.3–1.3.4）
 
@@ -108,3 +108,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File card-desktop\packaging\T
 - 拖拽（1.3.4）：按住卡片标题栏左侧的当前应用图标，拖动超过约 8 DIP 进入拖拽（浮层标签跟随、目标卡片描边；目标满载时红色），松手在当前页另一张可见卡片上即调用同一 `MoveBoundApp(origin="card-drag")`。单击图标仍聚焦卡片，拖回源卡/拖出卡片/捕获丢失会取消；满载卡片会拒绝且配置不变。仅移动当前顶部应用，其他绑定应用先用卡片应用列表切顶部；桌宠不可拖；原生标题栏应用没有 CardDesk 标题栏，继续用 + 选择器；拖拽不支持跨页（先翻页或使用 + 选择器）。
 - 卡片顶部按钮去重（1.3.4）：原“切换应用”和“添加应用”都打开同一个完整 `AppPickerWindow` 并走同一个 `PlaceNewApp`、都设置为顶部，仅标题/副标题不同，因此移除“切换应用”按钮及其事件/处理。保留 **卡片应用列表（≡，切换本卡已绑定应用）**、**+（添加/从其他卡片移入/完整搜索）**、**关闭（关闭当前应用并清理绑定）**；`Ctrl+Alt+F` 全局热键和空卡片点击仍打开完整选择器。
 - 验证（1.3.4）：真实鼠标拖拽（`DragAt`，非验证命令）C2 微信→C3：`CardDrag begin/request` 后 `MoveApp origin=card-drag from=1 to=2`，窗口 0x2B0ACA 跟到 C3，`ApplyConfig completed elapsedMs=48`；拖回 C3→C2 `elapsedMs=37`；拖 C3 explorer 到已满的 C2 被拒绝（`reason=目标卡片已满（最多 3 个应用）`）且设置不变。标题栏截图确认仅剩 3 个按钮。最终安装 1.3.4（pid 29520，普通权限）通过 HC-01..12、PKG-01..10、规则测试 106/106。详见 `tests/drag-move-1.3.4.md`。
+
+## 10. 桌宠在聚焦/展开视图的偷看位置（1.3.5）
+
+- 现象与根因：卡片聚焦（展开）时 `RefreshPetVisualCore` 对所有非桌面视图直接早退，只把主窗口的 `PetPlacement.Visible` 设为 false，没有更新或隐藏独立的 `DesktopPetPeekWindow`，于是 C1/C3 聚焦后仍残留三栏时代的侧边偷看浮窗（旧位置、旧侧向图）。详情模式同样存在残留风险。
+- 修复：`RefreshPetVisualCore` 现在只在 `detail` 模式隐藏桌宠并显式调用 `_petPeekWindow.HidePeek()`；`focus` 模式继续按单列全宽卡片计算布局。C1/C3 聚焦时 `SideForCard(0,1,false)` 返回 `Top`，偷看图显示在展开卡片顶部居中，使用与 C2 顶部偷看相同的 `top.png`；C2 顶部为桌宠时仍保留 Inside 居中陪伴。聚焦时清除 `_petWalkInProgress`，避免旧侧边离开动画位置。
+- 测试：消除重复编号（启动迁移测试重命名为 `PET-12`），新增 `PET-13`（展开非桌宠卡→Top 顶部居中）、`PET-14`（展开桌宠卡→Inside 居中）；规则测试 108/108。
+- 验证（1.3.5）：测试构建聚焦 C1 与 C3 后 `petstate` 均记录 `card=1 col=0 side=Top anim=False ... peek=Top`，截图确认桌宠显示在展开卡片顶部居中并使用顶部偷看图；最终安装 1.3.5（pid 17028，普通权限）通过 HC-01..12、PKG-01..10。详细记录见 `tests/pet-focus-peek-1.3.5.md`。

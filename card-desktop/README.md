@@ -121,7 +121,7 @@
 
 - **还原桌面**：按 `Ctrl+Alt+Q`，或打开顶部右侧托盘下拉 → **还原桌面并退出**。
 - **取消/启用自启动**：运行 `CardDesk.exe --remove-autostart` / `CardDesk.exe --install-autostart`。
-- **安装/升级（1.3.4，按用户、无需管理员）**：解压 `CardDesk-1.3.4-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
+- **安装/升级（1.3.5，按用户、无需管理员）**：解压 `CardDesk-1.3.5-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
 - **卸载**：在“设置 → 应用 → 已安装的应用”中选择 CardDesk 卸载，或运行安装目录的 `Uninstall-CardDesk.cmd` / `Uninstall-CardDesk.ps1`。卸载会先让 CardDesk 正常退出并还原被接管的窗口与任务栏、清理自启动/快捷方式/程序文件，默认保留 `%LOCALAPPDATA%\CardDesk` 用户数据；`-RemoveUserData` 才会删除数据。
 - 详细说明见 [docs/09-delivery-and-security.md](docs/09-delivery-and-security.md)，验证记录见 [tests/delivery-m5.md](tests/delivery-m5.md)。
 
@@ -140,6 +140,7 @@
 应用切换性能（1.3.2）：配置应用时只等待本次真正启动且尚未出现窗口的卡片（最长 15 秒），其他卡片缺少窗口（含无法嵌入的管理员窗口）不再拖满超时；实测切换已在运行的 Edge 由 15.16 秒降到 39 毫秒。启动时若中央卡已绑定桌宠且你已选其他应用置顶，会保留该置顶。详见 [tests/app-switch-latency-1.3.2.md](tests/app-switch-latency-1.3.2.md)。
 应用移动（1.3.3）：在目标卡片右上角点 **+**，选择标有“从卡片 N 移入”的应用即可把该应用从原卡片移入本卡并设为当前应用；目标卡已满（3 个应用）时其他卡片应用不可移入，桌宠固定在中央卡。跨页时请先翻到目标页再操作；标题会显示真实卡片编号。详见 [tests/app-move-1.3.3.md](tests/app-move-1.3.3.md)。
 拖拽移动（1.3.4）：按住卡片标题栏左侧的应用图标，拖到当前页另一张卡片松手即可移动该卡片的当前应用；目标已满时描边变红并在松手后拒绝。单击图标仍聚焦卡片，拖出卡片或拖回源卡取消。顶部按钮精简为：卡片应用列表（卡内已绑定应用切换）、+（添加/从其他卡片移入/完整搜索）、关闭；原“切换应用”按钮因与“添加应用”都打开同一个完整选择器而被移除，`Ctrl+Alt+F` 热键与空卡点击仍可打开完整选择器。详见 [tests/drag-move-1.3.4.md](tests/drag-move-1.3.4.md)。
+桌宠聚焦偷看（1.3.5）：C1 或 C3 卡片聚焦/展开时，桌宠改为显示在展开卡片顶部居中，并使用与 C2 顶部偷看相同的 `top.png` 偷看图，不再停在旧三栏布局的侧边位置；C2 顶部为桌宠时仍居中陪伴；详情全屏模式隐藏偷看浮窗。三栏桌面下的左右侧偷看保持不变。详见 [tests/pet-focus-peek-1.3.5.md](tests/pet-focus-peek-1.3.5.md)。
 ## 说明与限制
 
 - 主画布使用非分层 WPF 窗口；详情模式通过窗口区域裁剪，只显示顶部/底部按钮，其他区域露出应用。设置关闭后无论保存还是取消都会强制重绘。
@@ -175,7 +176,7 @@ dotnet publish .\card-desktop\CardDesk.csproj -c Release -o .\card-desktop\dist
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Build-Package.ps1
-powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.4-win-x64
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.5-win-x64
 ```
 
 `.github/workflows/ci.yml` 在 windows-latest 上执行 Release 构建（warnings as errors）、规则测试、manifest 提权检查、打包和安装器沙盒测试，并上传 ZIP 产物。
