@@ -102,7 +102,7 @@ public sealed class DesktopPetService : IDisposable
                 }
                 _sourceDirectory = root.Directory;
                 IsAvailable = true;
-                SourceLabel = root.Label;
+                SourceLabel = Loc.T(root.Label);
                 Icon = _states["idle"].Bitmap;
                 return;
             }
@@ -214,7 +214,7 @@ public sealed class DesktopPetService : IDisposable
                 catch { }
             }
         }
-        if (_peekImages.Count > 0) SourceLabel += " + 自定义偷看图";
+        if (_peekImages.Count > 0) SourceLabel += Loc.T(" + 自定义偷看图");
     }
 
     public ImageSource? PeekImage(PetPeekSide side)

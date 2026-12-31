@@ -46,7 +46,7 @@ public static class WallpaperProviderService
             using var document = JsonDocument.Parse(json);
             if (!document.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() == 0)
             {
-                throw new InvalidOperationException("Wallhaven 未返回可用壁纸");
+        throw new InvalidOperationException(Loc.T("Wallhaven 未返回可用壁纸"));
             }
             var count = data.GetArrayLength();
             var index = Random.Shared.Next(count);
@@ -62,18 +62,18 @@ public static class WallpaperProviderService
             }
             if (string.IsNullOrWhiteSpace(imageUrl))
             {
-                throw new InvalidOperationException("Wallhaven 返回了空图片地址");
+        throw new InvalidOperationException(Loc.T("Wallhaven 返回了空图片地址"));
             }
         }
         else
         {
-            throw new ArgumentException("未知的壁纸源：" + provider);
+        throw new ArgumentException(Loc.T("未知的壁纸源：") + provider);
         }
 
         var bytes = await Http.GetByteArrayAsync(imageUrl, cancellationToken).ConfigureAwait(false);
         if (bytes.Length < 10_000)
         {
-            throw new InvalidOperationException("壁纸图片过小或下载失败");
+        throw new InvalidOperationException(Loc.T("壁纸图片过小或下载失败"));
         }
         var directory = Path.Combine(AppPaths.DataDirectory, "wallpapers");
         Directory.CreateDirectory(directory);

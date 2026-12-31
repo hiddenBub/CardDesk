@@ -74,7 +74,7 @@ public sealed class AppCatalogWindow : Window
         titles.Children.Add(new TextBlock { Text = "应用目录", FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = Brush(242, 246, 250) });
         titles.Children.Add(new TextBlock
         {
-            Text = $"本机应用 · 共 {apps.Count} 个 · 来自 Windows 开始菜单",
+            Text = Loc.F("本机应用 · 共 {0} 个 · 来自 Windows 开始菜单", apps.Count),
             FontSize = 10.5,
             Foreground = Brush(147, 168, 186),
             Margin = new Thickness(0, 4, 0, 0),
@@ -142,7 +142,7 @@ public sealed class AppCatalogWindow : Window
         var themedTrack = new Border
         {
             Width = 5,
-            Background = new SolidColorBrush(Color.FromRgb(242, 245, 248)),
+            Background = UiTheme.Brush(242, 245, 248),
             CornerRadius = new CornerRadius(3),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Stretch,
@@ -152,7 +152,7 @@ public sealed class AppCatalogWindow : Window
         {
             Width = 5,
             CornerRadius = new CornerRadius(3),
-            Background = new SolidColorBrush(Color.FromRgb(140, 151, 163)),
+            Background = UiTheme.Brush(140, 151, 163),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
@@ -198,6 +198,8 @@ public sealed class AppCatalogWindow : Window
         };
         panel.Child = root;
         Content = panel;
+        Loc.Apply(this);
+        Loaded += (_, _) => Loc.Apply(this);
         Closing += (_, _) => _closing = true;
         Deactivated += (_, _) =>
         {
@@ -298,10 +300,10 @@ public sealed class AppCatalogWindow : Window
         var template = new ControlTemplate(typeof(ScrollBar));
         var track = new FrameworkElementFactory(typeof(Border));
         track.Name = "ThemedTrack";
-        track.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(242, 245, 248)));
+            track.SetValue(Border.BackgroundProperty, UiTheme.Brush(242, 245, 248));
         track.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
         var thumb = new FrameworkElementFactory(typeof(Border));
-        thumb.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(140, 151, 163)));
+            thumb.SetValue(Border.BackgroundProperty, UiTheme.Brush(140, 151, 163));
         thumb.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
         thumb.SetValue(FrameworkElement.WidthProperty, 5.0);
         thumb.SetBinding(FrameworkElement.HeightProperty, new Binding("ActualHeight") { RelativeSource = new RelativeSource(RelativeSourceMode.TemplatedParent) });
@@ -553,9 +555,7 @@ public sealed class AppCatalogWindow : Window
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return UiTheme.Brush(r, g, b);
     }
 
     private static ControlTemplate BuildCardCloseButtonTemplate()
@@ -620,12 +620,12 @@ public sealed class AppCatalogWindow : Window
             if (_background)
             {
                 return value is true
-                    ? new SolidColorBrush(Color.FromArgb(60, 248, 113, 113))
+            ? UiTheme.Brush(248, 113, 113, 60)
                     : Brushes.Transparent;
             }
             return value is true
-                ? new SolidColorBrush(Color.FromRgb(248, 113, 113))
-                : new SolidColorBrush(Color.FromRgb(147, 168, 186));
+            ? UiTheme.Brush(248, 113, 113)
+            : UiTheme.Brush(147, 168, 186);
         }
 
         public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture)

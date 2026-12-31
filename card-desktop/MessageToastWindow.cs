@@ -17,8 +17,13 @@ public sealed class MessageToastWindow : Window
     private readonly Border _badge = new();
     private readonly TextBlock _headline = new();
 
-    public MessageToastWindow(DeskMessage message, ImageSource? appIcon = null)
+    public bool IsPersistent { get; private set; }
+    public bool IsVoiceAlert { get; private set; }
+
+    public MessageToastWindow(DeskMessage message, ImageSource? appIcon = null, bool persistent = false, bool voiceAlert = false)
     {
+        IsPersistent = persistent;
+        IsVoiceAlert = voiceAlert;
         Title = "消息提示";
         Width = 390;
         Height = 86;
@@ -34,33 +39,37 @@ public sealed class MessageToastWindow : Window
         _startX = screenWidth;
         _targetX = screenWidth - Width - 20;
         _centerX = screenWidth / 2 - Width / 2;
-        Left = _startX;
+        Left = persistent ? _targetX : _startX;
         Top = DeskGeometry.TopBarHeight + 10;
-        Opacity = 0;
+        Opacity = persistent ? 1 : 0;
         Content = BuildContent(message, appIcon);
+        Loc.Apply(this);
         _timer.Tick += (_, _) => Tick();
         Loaded += (_, _) =>
         {
+            if (IsPersistent)
+            {
+                Left = _targetX;
+                Opacity = 1;
+            }
             _watch.Start();
             _timer.Start();
         };
     }
 
+    /// <summary>Shows or refreshes the short one-line WeChat "new message" audio alert.</summary>
     public void RefreshWeChatAlert(ImageSource? appIcon)
     {
-        if (appIcon is not null)
+        if (IsPersistent) return;
+        var message = new DeskMessage
         {
-            _badge.Child = new Image
-            {
-                Source = appIcon,
-                Width = 28,
-                Height = 28,
-                Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-        }
-        _headline.Text = "您有一条新消息";
+            Time = DateTime.Now,
+            Source = "微信",
+            Text = "您有一条新消息",
+        };
+        Content = BuildContent(message, appIcon);
+        Loc.Apply(this);
+        IsVoiceAlert = false;
         _watch.Restart();
         Opacity = 1;
         Left = _targetX;
@@ -70,12 +79,39 @@ public sealed class MessageToastWindow : Window
         UpdateLayout();
     }
 
+    /// <summary>
+    /// Converts this toast in place into the persistent WeChat voice-call alert.
+    /// It stays visible (no 5.35-second timeout) until the caller closes it.
+    /// </summary>
+    public void ShowVoiceAlert(ImageSource? appIcon)
+    {
+        IsPersistent = true;
+        IsVoiceAlert = true;
+        var message = new DeskMessage
+        {
+            Time = DateTime.Now,
+            Source = "微信",
+            Text = "微信语音提示",
+        };
+        Content = BuildContent(message, appIcon);
+        Loc.Apply(this);
+        _watch.Restart();
+        Left = _targetX;
+        Top = DeskGeometry.TopBarHeight + 10;
+        Topmost = true;
+        Opacity = 1;
+        if (!IsVisible) Show();
+        Visibility = Visibility.Visible;
+        UpdateLayout();
+        _timer.Start();
+    }
+
     private UIElement BuildContent(DeskMessage message, ImageSource? appIcon)
     {
         var border = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(246, 14, 23, 32)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(255, 138, 61)),
+            Background = UiTheme.Brush(14, 23, 32, 246),
+            BorderBrush = UiTheme.Brush(255, 138, 61),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(16),
             Padding = new Thickness(16, 11, 16, 11),
@@ -87,15 +123,15 @@ public sealed class MessageToastWindow : Window
         _badge.Width = 36;
         _badge.Height = 36;
         _badge.CornerRadius = new CornerRadius(11);
-        _badge.Background = new SolidColorBrush(Color.FromArgb(42, 255, 138, 61));
-        _badge.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 255, 138, 61));
+        _badge.Background = UiTheme.Brush(255, 138, 61, 42);
+        _badge.BorderBrush = UiTheme.Brush(255, 138, 61, 95);
         _badge.BorderThickness = new Thickness(1);
         _badge.VerticalAlignment = VerticalAlignment.Center;
         _badge.Child = appIcon is null
             ? new TextBlock
             {
                 Text = "!",
-                Foreground = new SolidColorBrush(Color.FromRgb(255, 138, 61)),
+                Foreground = UiTheme.Brush(255, 138, 61),
                 FontWeight = FontWeights.Bold,
                 FontSize = 18,
                 HorizontalAlignment = HorizontalAlignment.Center,
@@ -115,27 +151,28 @@ public sealed class MessageToastWindow : Window
         var head = new StackPanel { Orientation = Orientation.Horizontal };
         head.Children.Add(new TextBlock
         {
-            Text = string.IsNullOrWhiteSpace(message.Source) ? "应用消息" : message.Source,
+            Text = string.IsNullOrWhiteSpace(message.Source) ? Loc.T("应用消息") : Loc.T(message.Source),
             FontSize = 11.5,
             FontWeight = FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Color.FromRgb(255, 138, 61)),
+            Foreground = UiTheme.Brush(255, 138, 61),
         });
         copy.Children.Add(head);
-        var isOneLineAlert = message.Source == "微信" && message.Text == "您有一条新消息";
+        var isOneLineAlert = message.Source == "微信"
+            && (message.Text == "您有一条新消息" || message.Text == "微信语音提示");
         if (!isOneLineAlert)
         {
             head.Children.Add(new TextBlock
             {
                 Text = "  " + message.Time.ToString("HH:mm"),
                 FontSize = 10.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(147, 168, 186)),
+                Foreground = UiTheme.Brush(147, 168, 186),
             });
             copy.Children.Add(new TextBlock
             {
-                Text = message.Text,
+                Text = Loc.T(message.Text),
                 FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250)),
+                Foreground = UiTheme.Brush(242, 246, 250),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 TextWrapping = TextWrapping.NoWrap,
                 Margin = new Thickness(0, 3, 0, 0),
@@ -143,13 +180,13 @@ public sealed class MessageToastWindow : Window
         }
         else
         {
-            _headline.Text = message.Text;
+            _headline.Text = message.Text == "微信语音提示" ? Loc.T("语音提示") : Loc.T(message.Text);
             _headline.FontSize = 13.5;
             _headline.FontWeight = FontWeights.SemiBold;
-            _headline.Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250));
+            _headline.Foreground = UiTheme.Brush(242, 246, 250);
             _headline.TextTrimming = TextTrimming.CharacterEllipsis;
             _headline.TextWrapping = TextWrapping.NoWrap;
-            _headline.Margin = new Thickness(0, 1, 0, 0);
+            _headline.Margin = new Thickness(8, 1, 0, 0);
             head.Children.Add(_headline);
         }
         Grid.SetColumn(copy, 1);
@@ -160,6 +197,12 @@ public sealed class MessageToastWindow : Window
 
     private void Tick()
     {
+        if (IsPersistent)
+        {
+            Left = _targetX;
+            Opacity = 1;
+            return;
+        }
         var elapsed = _watch.Elapsed.TotalSeconds;
         double left;
         double opacity = 1;

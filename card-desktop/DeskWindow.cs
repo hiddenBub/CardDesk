@@ -22,14 +22,14 @@ public sealed class DeskWindow : Window
         _view = view;
         _controller = controller;
         _controller.HotkeysChanged += OnHotkeysChanged;
-        Title = "车机桌面";
+        Title = Loc.T("车机桌面");
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         // The shell covers the full primary screen and paints its own opaque
         // background. Keeping it non-layered avoids a WPF/DWM issue where a
         // layered backdrop can present black after a topmost dialog closes.
         AllowsTransparency = false;
-        Background = new SolidColorBrush(Color.FromRgb(6, 11, 17));
+            Background = UiTheme.Brush(6, 11, 17);
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = false;

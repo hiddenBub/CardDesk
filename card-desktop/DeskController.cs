@@ -42,6 +42,8 @@ public sealed class DeskController : IDisposable
     private readonly HashSet<string> _seenNotificationKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<NotificationAppKind, int> _notificationCounts = new();
     private readonly AudioActivityMonitor _audioMonitor = new();
+    private readonly WeChatAudioDetector _wechatAudioDetector = new();
+    private bool _wechatVoiceAlertActive;
     private readonly Dictionary<NotificationAppKind, int> _audioAlertCounts = new();
     private readonly Dictionary<NotificationAppKind, DateTime> _audioLastAlertUtc = new();
     private DateTime _nextAudioPollUtc = DateTime.MinValue;
@@ -1116,8 +1118,8 @@ public sealed class DeskController : IDisposable
             var active = _managed.FirstOrDefault(item => item.SlotIndex == selected && _windows.IsAlive(item));
             if (active is not null) _windows.Activate(active);
         }
-        var label = next < 4 ? new[] { "屏幕一", "屏幕二", "屏幕三", "屏幕四" }[next] : $"屏幕{next + 1}";
-        SetBottomStatus($"{label}（{next + 1}/{pageCount}）");
+        var label = next < 4 ? Loc.T(new[] { "屏幕一", "屏幕二", "屏幕三", "屏幕四" }[next]) : Loc.F("屏幕{0}", next + 1);
+        SetBottomStatus(Loc.F("{0}（{1}/{2}）", label, next + 1, pageCount));
         AppLog.Write($"Page: {label} index={next} pageCount={pageCount} selected={_selectedCardIndex} cards=[{CardsSummary()}]");
         _view.RefreshShell();
     }
@@ -1267,7 +1269,7 @@ public sealed class DeskController : IDisposable
         if (!outcome.Moved)
         {
             AppLog.Write($"MoveApp: rejected key={boundKey} from={sourceSlot} to={targetSlot} origin={origin} reason={outcome.Message}");
-            SetBottomStatus("无法移动应用：" + outcome.Message, 5000);
+            SetBottomStatus(Loc.T("无法移动应用：") + outcome.Message, 5000);
             return false;
         }
         if (_viewMode == "detail")
@@ -1375,7 +1377,7 @@ public sealed class DeskController : IDisposable
         catch (Exception error)
         {
             AppLog.Write("Online wallpaper error: " + error.Message);
-            SetBottomStatus("壁纸下载失败：" + error.Message, 8000);
+            SetBottomStatus(Loc.T("壁纸下载失败：") + error.Message, 8000);
         }
     }
 
@@ -1447,12 +1449,17 @@ public sealed class DeskController : IDisposable
         }
         var window = new MessageToastWindow(message, ResolveAppIconForSource(message.Source));
         _messageToastWindow = window;
+        AttachToastClosed(window);
+        window.Show();
+    }
+
+    private void AttachToastClosed(MessageToastWindow window)
+    {
         window.Closed += (_, _) =>
         {
-            _messageToastWindow = null;
+            if (ReferenceEquals(_messageToastWindow, window)) _messageToastWindow = null;
             ShowNextMessageToast();
         };
-        window.Show();
     }
 
     private static ImageSource? ResolveAppIconForSource(string? source)
@@ -1545,12 +1552,12 @@ public sealed class DeskController : IDisposable
                 return rule.EndsWith("*", StringComparison.Ordinal)
                     && label.StartsWith(rule[..^1], StringComparison.OrdinalIgnoreCase);
             });
-            SetBottomStatus("已取消静音：" + label, 4000);
+            SetBottomStatus(Loc.T("已取消静音：") + label, 4000);
         }
         else
         {
             muted.Add(label);
-            SetBottomStatus("已静音：" + label + "（仍会记录到消息中心）", 4000);
+            SetBottomStatus(Loc.T("已静音：") + label + Loc.T("（仍会记录到消息中心）"), 4000);
         }
         _settings.MutedMessageSources = MessageStore.NormalizeSources(muted);
         SettingsStore.Save(_settings);
@@ -1617,7 +1624,7 @@ public sealed class DeskController : IDisposable
         }
         else
         {
-            SetBottomStatus("已清空 " + (string.IsNullOrWhiteSpace(source) ? "该应用" : source) + " 的消息提示");
+            SetBottomStatus(Loc.F("已清空 {0} 的消息提示", string.IsNullOrWhiteSpace(source) ? Loc.T("该应用") : source));
         }
     }
 
@@ -1687,7 +1694,7 @@ public sealed class DeskController : IDisposable
             RemoveRecentHistoryKey(key);
             RefreshRecentApps();
             _view.RefreshShell();
-        SetBottomStatus($"{target.Label} 已在工作台中移除");
+        SetBottomStatus(Loc.F("{0} 已在工作台中移除", target.Label));
             return;
         }
         var dialog = new RecentAppDeleteDialog(target.Label, instances.Count);
@@ -1834,13 +1841,13 @@ public sealed class DeskController : IDisposable
                 RefreshRecentApps();
                 BuildSlots();
                 RepositionAll();
-                SetBottomStatus($"{target.Label} 的全部实例已关闭，已从工作台移除");
+                SetBottomStatus(Loc.F("{0} 的全部实例已关闭，已从工作台移除", target.Label));
                 AppLog.Write($"RecentDelete: completed key={key} requested={result.Requested.Count} posted={result.PostedOk} postFailed={result.PostFailed} cardBindingsUpdated={cardResult.Changed} activeSwitchNeeded={cardResult.NeedsApply}");
             }
             else
             {
                 var remaining = GetAppInstanceHandles(key).Count;
-                SetBottomStatus($"未能关闭 {target.Label}：仍有 {remaining} 个实例在运行，工作台与卡片保留", 7000);
+                SetBottomStatus(Loc.F("未能关闭 {0}：仍有 {1} 个实例在运行，工作台与卡片保留", target.Label, remaining), 7000);
                 AppLog.Write($"RecentDelete: failed key={key} reason={result.Failure} requested={result.Requested.Count} remaining={remaining} posted={result.PostedOk} postFailed={result.PostFailed}");
             }
         }
@@ -2740,11 +2747,11 @@ public sealed class DeskController : IDisposable
         AppLog.Write($"RecentNewInstance: key={key} launchKey={launchKey} label={launchTarget.Label} existing={before} action=launch");
         if (!TryLaunch(launchTarget, launchToken: null, allowNewInstance: true))
         {
-            SetBottomStatus($"无法创建“{launchTarget.Label}”新实例", 6000);
+            SetBottomStatus(Loc.F("无法创建“{0}”新实例", launchTarget.Label), 6000);
             AppLog.Write($"RecentNewInstance: launch-failed key={key} launchKey={launchKey}");
             return;
         }
-        SetBottomStatus($"正在创建“{launchTarget.Label}”新实例…", 4000);
+        SetBottomStatus(Loc.F("正在创建“{0}”新实例…", launchTarget.Label), 4000);
         _ = ReportNewInstanceAsync(key, launchTarget.Label, beforeHandles);
     }
 
@@ -2758,14 +2765,14 @@ public sealed class DeskController : IDisposable
             if (created != IntPtr.Zero)
             {
                 AppLog.Write($"RecentNewInstance: created key={key} before={beforeHandles.Count} after={afterHandles.Count} hwnd=0x{created.ToInt64():X}");
-                SetBottomStatus($"已创建“{label}”新实例", 4000);
+                SetBottomStatus(Loc.F("已创建“{0}”新实例", label), 4000);
                 TryAttachCreatedInstance(key, created);
                 return;
             }
         }
         var finalCount = GetAppDisplayInstanceHandles(key).Count;
         AppLog.Write($"RecentNewInstance: no-new-window key={key} before={beforeHandles.Count} after={finalCount}");
-        SetBottomStatus($"“{label}”未创建新窗口（可能不支持多实例）", 6000);
+        SetBottomStatus(Loc.F("“{0}”未创建新窗口（可能不支持多实例）", label), 6000);
     }
 
     private void TryAttachCreatedInstance(string key, IntPtr handle)
@@ -2898,7 +2905,7 @@ public sealed class DeskController : IDisposable
         if (target is null)
         {
             AppLog.Write($"AdoptCheck: result=NOT_FOUND query={query}");
-            SetBottomStatus($"接管检查：未找到应用 {query}", 6000);
+        SetBottomStatus(Loc.F("接管检查：未找到应用 {0}", query), 6000);
             return;
         }
 
@@ -2919,7 +2926,7 @@ public sealed class DeskController : IDisposable
                 highlightedForPlacement: _selectedCardIndex, origin: "adoptcheck"))
         {
             AppLog.Write($"AdoptCheck: result=PLACEMENT_REJECTED key={checkTarget.Key} label={checkTarget.Label} query={query}");
-            SetBottomStatus($"接管检查：无法为 {checkTarget.Label} 分配卡片", 7000);
+            SetBottomStatus(Loc.F("接管检查：无法为 {0} 分配卡片", checkTarget.Label), 7000);
             return;
         }
 
@@ -2970,7 +2977,7 @@ public sealed class DeskController : IDisposable
                 : null;
             var score = adoptedCandidate is null ? -1 : ApplicationWindowResolver.Score(checkTarget, adoptedCandidate);
             AppLog.Write($"AdoptCheck: result=ADOPTED query={query} key={checkTarget.Key} label={checkTarget.Label} slot={adopted.SlotIndex} page={_settings.CurrentPage} cardKey={card?.AppKey ?? ""} hwnd=0x{adopted.Handle.ToInt64():X} class={adopted.ClassName} pid={adopted.ProcessId} process={adopted.ProcessName} title={adopted.Title} customChrome={adopted.CustomChrome} cropTitlebar={adopted.CropTitlebar} cropDip={adopted.CropTitlebarDip:0.##} fitClient={adopted.FitClientToTarget} originalStyle=0x{adopted.OriginalStyle:X} resolverScore={score} elapsedMs={elapsed}");
-            SetBottomStatus($"接管检查：{checkTarget.Label} 已接管（slot {adopted.SlotIndex}）", 8000);
+        SetBottomStatus(Loc.F("接管检查：{0} 已接管（slot {1}）", checkTarget.Label, adopted.SlotIndex), 8000);
             return;
         }
 
@@ -2998,7 +3005,7 @@ public sealed class DeskController : IDisposable
         var summary = string.Join("; ", likely.Take(8).Select(candidate =>
             $"hwnd=0x{candidate.Handle.ToInt64():X} class={candidate.ClassName} pid={candidate.ProcessId} process={candidate.ProcessName} title={TruncateText(candidate.Title, 80)} aumid={candidate.AppUserModelId} score={ApplicationWindowResolver.Score(checkTarget, candidate)} managed={_managed.Any(item => item.Handle == candidate.Handle && _windows.IsAlive(item))} elevated={Native.IsWindowElevated(candidate.Handle)} new={!baselineHandles.Contains(candidate.Handle)}"));
         AppLog.Write($"AdoptCheck: result=NOT_ADOPTED query={query} key={checkTarget.Key} label={checkTarget.Label} elapsedMs={elapsed} homeSlot={home} cardKey={activeKey} slotManaged={slotManaged} switching={_modeSwitching} candidates=[{summary}]");
-        SetBottomStatus($"接管检查：{checkTarget.Label} 未被接管（详见日志）", 8000);
+        SetBottomStatus(Loc.F("接管检查：{0} 未被接管（详见日志）", checkTarget.Label), 8000);
     }
 
     private static bool ProcessMatchesTarget(WindowCandidate candidate, ModeTarget target)
@@ -3060,7 +3067,7 @@ public sealed class DeskController : IDisposable
         var report = Path.Combine(reportDir, "adopt-audit-static.tsv");
         File.WriteAllLines(report, lines, new System.Text.UTF8Encoding(false));
         AppLog.Write($"AdoptAudit: static total={apps.Count} uwp={uwp} exe={exe} shell={shell} report={report}");
-        SetBottomStatus($"静态审计：{apps.Count} 个应用（UWP {uwp} / EXE {exe} / Shell {shell}）", 8000);
+        SetBottomStatus(Loc.F("静态审计：{0} 个应用（UWP {1} / EXE {2} / Shell {3}）", apps.Count, uwp, exe, shell), 8000);
     }
 
     private static string AuditCell(string? value)
@@ -3163,7 +3170,7 @@ public sealed class DeskController : IDisposable
         var text = title.Length > 0 && body.Length > 0
             ? title + "：" + body
             : title.Length > 0 ? title : body;
-        if (text.Length == 0) text = "新通知";
+        if (text.Length == 0) text = Loc.T("新通知");
         if (text.Length > 240) text = text[..240] + "…";
         return text;
     }
@@ -3204,6 +3211,8 @@ public sealed class DeskController : IDisposable
             {
                 _lastAudioPollState = false;
                 _nextAudioPollUtc = now.AddSeconds(3);
+                _wechatAudioDetector.Reset();
+                EndWeChatVoiceAlert();
                 return;
             }
             _nextAudioPollUtc = now.AddMilliseconds(150);
@@ -3212,12 +3221,23 @@ public sealed class DeskController : IDisposable
             {
                 // 微信窗口在前台时用户正在查看对话，不应累计底部提醒次数。
                 _audioMonitor.Poll(discard: true);
+                _wechatAudioDetector.Reset();
+                EndWeChatVoiceAlert();
                 return;
             }
-            var alertPid = _audioMonitor.Poll();
-            if (alertPid > 0)
+            _audioMonitor.Poll(discard: true);
+            var audioEvent = _wechatAudioDetector.Advance(now, _audioMonitor.AnyActive);
+            if (audioEvent == WeChatAudioEvent.ShortAlert)
             {
                 RegisterWeChatAudioAlert();
+            }
+            else if (audioEvent == WeChatAudioEvent.VoiceStarted)
+            {
+                RegisterWeChatVoiceAlert();
+            }
+            else if (audioEvent == WeChatAudioEvent.VoiceEnded)
+            {
+                EndWeChatVoiceAlert();
             }
             var pollingFailed = !string.IsNullOrEmpty(_audioMonitor.LastError);
             if (pollingFailed != _lastAudioPollState)
@@ -3299,6 +3319,32 @@ public sealed class DeskController : IDisposable
         _view.RefreshShell();
     }
 
+    private void RegisterWeChatVoiceAlert()
+    {
+        if (_wechatVoiceAlertActive) return;
+        _wechatVoiceAlertActive = true;
+        var muted = IsMessageSourceMuted("微信");
+        AddOrMergeWeChatMessage("微信语音提示", merge: true);
+        if (!muted)
+        {
+            ShowWeChatVoiceToast();
+        }
+        AppLog.Write("Audio: WeChat voice alert started");
+        RefreshRecentApps();
+        _view.RefreshShell();
+    }
+
+    private void EndWeChatVoiceAlert()
+    {
+        if (!_wechatVoiceAlertActive) return;
+        _wechatVoiceAlertActive = false;
+        if (_messageToastWindow is { IsVoiceAlert: true } voiceToast)
+        {
+            try { voiceToast.Close(); } catch { }
+        }
+        AppLog.Write("Audio: WeChat voice alert ended");
+    }
+
     private void AddOrMergeWeChatMessage(string text, bool merge)
     {
         if (merge)
@@ -3351,6 +3397,7 @@ public sealed class DeskController : IDisposable
     private void ShowWeChatCornerToast()
     {
         var icon = AppCatalog.GetAppIconSource(ResolveWeChatTargetKey());
+        if (_messageToastWindow is { IsPersistent: true }) return;
         if (_messageToastWindow is not null && _messageToastWindow.IsLoaded && _messageToastWindow.IsVisible)
         {
             try
@@ -3375,19 +3422,48 @@ public sealed class DeskController : IDisposable
         };
         var window = new MessageToastWindow(message, icon);
         _messageToastWindow = window;
-        window.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_messageToastWindow, window))
-            {
-                _messageToastWindow = null;
-            }
-        };
+        AttachToastClosed(window);
         window.Show();
         window.ShowActivated = false;
         window.Topmost = true;
         window.Visibility = Visibility.Visible;
         window.UpdateLayout();
         AppLog.Write("Toast: shown WeChat corner alert visible=" + window.IsVisible + " topmost=" + window.Topmost);
+    }
+
+    private void ShowWeChatVoiceToast()
+    {
+        var icon = AppCatalog.GetAppIconSource(ResolveWeChatTargetKey());
+        if (_messageToastWindow is not null && _messageToastWindow.IsLoaded && _messageToastWindow.IsVisible)
+        {
+            try
+            {
+                _messageToastWindow.ShowVoiceAlert(icon);
+                AppLog.Write("Toast: WeChat voice alert persistent=True");
+                return;
+            }
+            catch (Exception error)
+            {
+                AppLog.Write("Toast: voice refresh failed " + error.Message);
+                try { _messageToastWindow.Close(); } catch { }
+                _messageToastWindow = null;
+            }
+        }
+        var message = new DeskMessage
+        {
+            Time = DateTime.Now,
+            Source = "微信",
+            Text = "微信语音提示",
+        };
+        var window = new MessageToastWindow(message, icon, persistent: true, voiceAlert: true);
+        _messageToastWindow = window;
+        AttachToastClosed(window);
+        window.Show();
+        window.ShowActivated = false;
+        window.Topmost = true;
+        window.Visibility = Visibility.Visible;
+        window.UpdateLayout();
+        AppLog.Write("Toast: shown WeChat voice alert persistent=True visible=" + window.IsVisible + " topmost=" + window.Topmost);
     }
 
     private static string ResolveWeChatTargetKey()
@@ -3442,7 +3518,7 @@ public sealed class DeskController : IDisposable
             return;
         }
         SettingsStore.Save(_settings);
-        SetBottomStatus("卡片宽度：" + string.Join(" / ", _state.ColumnSpans) + " 列（12 列网格）", 5000);
+        SetBottomStatus(Loc.F("卡片宽度：{0} 列（12 列网格）", string.Join(" / ", _state.ColumnSpans)), 5000);
         _view.RefreshShell();
     }
 
@@ -3469,7 +3545,7 @@ public sealed class DeskController : IDisposable
         _state.ColumnSpans = even;
         SettingsStore.Save(_settings);
         RepositionAll();
-        SetBottomStatus("已均分卡片：" + string.Join(" / ", even) + " 列");
+        SetBottomStatus(Loc.F("已均分卡片：{0} 列", string.Join(" / ", even)));
         _view.RefreshShell();
     }
 
@@ -3568,11 +3644,16 @@ public sealed class DeskController : IDisposable
         UpdateVisibleLayout(applyVisibility: true);
         SettingsStore.Save(_settings);
         _view.RefreshShell();
-        _ = ApplyConfigurationAsync($"正在切换到{mode.Label}模式…", $"已切换到{mode.Label}模式");
+        var modeLabel = Loc.T(mode.Label);
+        _ = ApplyConfigurationAsync(
+            Loc.F("正在切换到{0}模式…", modeLabel),
+            Loc.F("已切换到{0}模式", modeLabel));
     }
 
     private async Task ApplyConfigurationAsync(string workingStatus, string doneStatus, bool activateSelected = false, int launchSlot = LaunchAllSlots)
     {
+        workingStatus = Loc.T(workingStatus);
+        doneStatus = Loc.T(doneStatus);
         if (_modeSwitching || _exiting)
         {
             return;
@@ -3821,17 +3902,19 @@ public sealed class DeskController : IDisposable
                 if (AppCatalog.IsTaskManagerTarget(missingTarget)
                     && Process.GetProcessesByName("Taskmgr").Any(process => Native.IsProcessAboveSelfPrivilege(process.Id)))
                 {
-                    return missingTarget.Label + "（管理员权限，无法嵌入）";
+                    return Loc.T(missingTarget.Label) + Loc.T("（管理员权限，无法嵌入）");
                 }
-                return missingTarget.Label;
+                return Loc.T(missingTarget.Label);
             }).Where(label => label is not null).ToArray();
-            SetBottomStatus(missingLabels.Length == 0 ? doneStatus : $"{doneStatus}，未找到：{string.Join("、", missingLabels)}", 8000);
+            SetBottomStatus(missingLabels.Length == 0
+                ? doneStatus
+                : Loc.F("{0}，未找到：{1}", doneStatus, string.Join(Loc.IsEnglish ? ", " : "、", missingLabels)), 8000);
             AppLog.Write($"ApplyConfig: completed {doneStatus} elapsedMs={applyWatch.ElapsedMilliseconds} launched=[{string.Join(",", launchedSlots)}] waited=[{string.Join(",", waitSlots)}]");
         }
         catch (Exception error)
         {
             AppLog.Write("ApplyConfig error: " + error);
-            SetBottomStatus($"更新卡片失败：{error.Message}", 8000);
+            SetBottomStatus(Loc.F("更新卡片失败：{0}", error.Message), 8000);
         }
         finally
         {
@@ -4080,7 +4163,7 @@ public sealed class DeskController : IDisposable
             }
             var target = AppCatalog.Get(key);
             AppLog.Write($"CardClose: slot={slotIndex} app={key} label={target?.Label ?? key} boundCount={card.BoundCount()}");
-            SetBottomStatus($"正在关闭 {target?.Label ?? key}…");
+            SetBottomStatus(Loc.F("正在关闭 {0}…", target?.Label ?? key));
             // Single-app card: close the app, then RemoveDeletedAppFromCards clears
             // the binding and the empty card collapses. Multi-app card: close only
             // the displayed/top app and keep the card with its remaining apps.
@@ -4203,12 +4286,12 @@ public sealed class DeskController : IDisposable
         }
         var current = card.AppKey ?? "";
         var dialog = new AppPickerWindow(
-            $"卡片应用 · 卡片 {index + 1}",
+            Loc.F("卡片应用 · 卡片 {0}", index + 1),
             current,
             Array.Empty<string>(),
             allowEmpty: false,
             restrictKeys: bound,
-            subtitle: $"当前卡片绑定 {bound.Count} 个应用，点击切换；移动应用请点目标卡片右上角 +");
+            subtitle: Loc.F("当前卡片绑定 {0} 个应用，点击切换；移动应用请点目标卡片右上角 +", bound.Count));
         _appPicker = dialog;
         AppLog.Write($"CardAppsOpen: slot={index} current={current} bound=[{string.Join(",", bound)}]");
         ShowPickerDialog(dialog, result =>
@@ -4264,20 +4347,20 @@ public sealed class DeskController : IDisposable
                 if (boundTarget is null) continue;
                 usedOwnersByIdentity.TryAdd(
                     AppCatalog.AppIdentityKey(boundTarget),
-                    $"卡片 {cardIndex + 1}");
+                    Loc.F("卡片 {0}", cardIndex + 1));
             }
         }
         var canMoveIn = sourceIndex >= 0 && sourceIndex < _settings.Cards.Count
             && _settings.Cards[sourceIndex].BoundCount() < CardPlacementPlanner.AppsPerCard;
         var current = sourceIndex >= 0 && sourceIndex < _settings.Cards.Count ? _settings.Cards[sourceIndex].AppKey : "";
         var title = adding
-            ? $"添加应用 · 卡片 {sourceIndex + 1}"
-            : $"切换应用 · 卡片 {sourceIndex + 1}";
+            ? Loc.F("添加应用 · 卡片 {0}", sourceIndex + 1)
+            : Loc.F("切换应用 · 卡片 {0}", sourceIndex + 1);
         var subtitle = canMoveIn
-            ? "标有“从卡片 N 移入”的应用会从原卡片移动到本卡并切换为当前应用"
+            ? Loc.T("标有“从卡片 N 移入”的应用会从原卡片移动到本卡并切换为当前应用")
             : adding
-                ? "本卡已有 3 个应用：其他卡片应用暂不可移入，新应用会按容量规则放置"
-                : "本卡已有 3 个应用：其他卡片应用暂不可移入";
+                ? Loc.T("本卡已有 3 个应用：其他卡片应用暂不可移入，新应用会按容量规则放置")
+                : Loc.T("本卡已有 3 个应用：其他卡片应用暂不可移入");
         var dialog = new AppPickerWindow(
             title,
             current,
@@ -4330,7 +4413,7 @@ public sealed class DeskController : IDisposable
         }
         var target = AppCatalog.Get(key);
         AppLog.Write($"CardClose: slot={index} app={key} label={target?.Label ?? key} boundCount={card.BoundCount()} entry=closeapp");
-        SetBottomStatus($"正在关闭 {target?.Label ?? key}…");
+            SetBottomStatus(Loc.F("正在关闭 {0}…", target?.Label ?? key));
         // Route the command/legacy close entry through the same transaction as
         // the card header: wait for exit, then commit binding removal; on
         // timeout keep the card binding so the app can be reopened.
@@ -4418,7 +4501,7 @@ public sealed class DeskController : IDisposable
         if (failedKey.Length > 0)
         {
             var label = AppCatalog.Get(failedKey)?.Label ?? failedKey;
-            SetBottomStatus($"未能关闭卡片：{label} 仍在运行（{failure}），卡片已保留", 8000);
+            SetBottomStatus(Loc.F("未能关闭卡片：{0} 仍在运行（{1}），卡片已保留", label, failure), 8000);
             AppLog.Write($"CardRemove: failed slot={expectedIndex} key={failedKey} reason={failure} action=keep-card");
             _removingRecentKey = null;
             RefreshRecentApps();
@@ -4505,7 +4588,9 @@ public sealed class DeskController : IDisposable
         RepositionAll();
         var activeTarget = AppCatalog.Get(removed.AppKey);
         var closedCount = Math.Max(1, removed.BoundApps?.Count ?? 0);
-        SetBottomStatus(activeTarget is null ? "已关闭" : $"已关闭：{activeTarget.Label}" + (closedCount > 1 ? $" 等 {closedCount} 个应用" : ""), 8000);
+        SetBottomStatus(activeTarget is null
+            ? Loc.T("已关闭")
+            : Loc.F("已关闭：{0}", activeTarget.Label) + (closedCount > 1 ? Loc.F(" 等 {0} 个应用", closedCount) : ""), 8000);
         _view.RefreshShell();
     }
 
@@ -4549,6 +4634,8 @@ public sealed class DeskController : IDisposable
                 if (accepted && !_exiting && result is not null)
                 {
                     var previousAdmin = _settings.RunAsAdministrator;
+                    var previousTheme = _settings.Theme;
+                    var previousLanguage = _settings.Language;
                 _settings = result;
                 _settings.Normalize();
                 ApplyExcludedProcesses();
@@ -4570,7 +4657,11 @@ public sealed class DeskController : IDisposable
                     HotkeysChanged?.Invoke();
                     AppLog.Write("Hotkeys: settings applied");
                     var adminChanged = previousAdmin != _settings.RunAsAdministrator;
-                    SetBottomStatus(adminChanged
+                    var uiPreferencesChanged = !string.Equals(previousTheme, _settings.Theme, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(previousLanguage, _settings.Language, StringComparison.OrdinalIgnoreCase);
+                    SetBottomStatus(uiPreferencesChanged
+                        ? "外观/语言设置已保存，重启 CardDesk 后生效"
+                        : adminChanged
                         ? (_settings.RunAsAdministrator
                             ? "设置已保存：下次启动将以管理员身份运行（会弹出 UAC）"
                             : "设置已保存：下次启动将普通启动")
@@ -4950,7 +5041,25 @@ public sealed class DeskController : IDisposable
                     + " lastError=" + _audioMonitor.LastError
                     + " lastPeakMilli=" + _audioMonitor.LastPeakMilli.ToString(CultureInfo.InvariantCulture)
                     + " alertCount=" + _audioAlertCounts.GetValueOrDefault(NotificationAppKind.WeChat).ToString(CultureInfo.InvariantCulture)
+                    + " anyActive=" + _audioMonitor.AnyActive
+                    + " voiceActive=" + _wechatAudioDetector.IsVoiceActive
+                    + " voiceAlert=" + _wechatVoiceAlertActive
                     + " sessions=" + _audioMonitor.LastSessionStatus);
+            }
+            else if (command == "voicetoast:on")
+            {
+                RegisterWeChatVoiceAlert();
+                AppLog.Write("Test: simulated WeChat voice alert start");
+            }
+            else if (command == "voicetoast:off")
+            {
+                EndWeChatVoiceAlert();
+                AppLog.Write("Test: simulated WeChat voice alert end");
+            }
+            else if (command == "toastinfo")
+            {
+                var toast = _messageToastWindow;
+                AppLog.Write($"ToastInfo: present={toast is not null} visible={(toast?.IsVisible ?? false)} persistent={(toast?.IsPersistent ?? false)} voice={(toast?.IsVoiceAlert ?? false)} voiceAlertActive={_wechatVoiceAlertActive} queued={_messageQueue.Count}");
             }
             else if (command == "messages")
             {
@@ -5048,7 +5157,7 @@ public sealed class DeskController : IDisposable
                     {
                         File.Copy(SettingsStore.FilePath, copy, overwrite: true);
                         AppLog.Write("Settings: manual backup " + copy);
-                        SetBottomStatus("已备份当前配置：" + Path.GetFileName(copy), 6000);
+        SetBottomStatus(Loc.T("已备份当前配置：") + Path.GetFileName(copy), 6000);
                     }
                 }
                 catch (Exception error)
@@ -5180,7 +5289,7 @@ public sealed class DeskController : IDisposable
                     var action = HotkeyCatalog.Find(actionId);
                     if (action is null)
                     {
-                        SetBottomStatus("未知快捷键动作：" + actionId);
+                        SetBottomStatus(Loc.T("未知快捷键动作：") + actionId);
                     }
                     else
                     {
@@ -5191,7 +5300,7 @@ public sealed class DeskController : IDisposable
                             if (!HotkeyGesture.TryParse(rawGesture, out var parsedGesture, out var gestureError) || parsedGesture is null)
                             {
                                 valid = false;
-                                SetBottomStatus("快捷键无效：" + gestureError);
+                        SetBottomStatus(Loc.T("快捷键无效：") + gestureError);
                                 AppLog.Warn("Hotkeys: invalid action=" + actionId + " raw=" + rawGesture + " error=" + gestureError);
                             }
                             else
@@ -5201,7 +5310,7 @@ public sealed class DeskController : IDisposable
                                 if (conflict.Length > 0)
                                 {
                                     valid = false;
-                                    SetBottomStatus(canonical + " 已被「" + conflict + "」使用");
+                            SetBottomStatus(Loc.F("{0} 已被「{1}」使用", canonical, conflict));
                                     AppLog.Warn("Hotkeys: conflict action=" + actionId + " gesture=" + canonical + " with=" + conflict);
                                 }
                             }
@@ -5214,8 +5323,8 @@ public sealed class DeskController : IDisposable
                             HotkeysChanged?.Invoke();
                             AppLog.Write("Hotkeys: updated " + actionId + "=" + (canonical.Length == 0 ? "(disabled)" : canonical));
                             SetBottomStatus(canonical.Length == 0
-                                ? "已禁用快捷键：" + action.Label
-                                : "已设置快捷键 " + action.Label + "：" + canonical, 5000);
+                                ? Loc.F("已禁用快捷键：{0}", Loc.T(action.Label))
+                                : Loc.F("已设置快捷键 {0}：{1}", Loc.T(action.Label), canonical), 5000);
                         }
                     }
                 }
@@ -5288,14 +5397,16 @@ public sealed class DeskController : IDisposable
                 _state.CycleModeEnabled = _settings.CycleModeEnabled;
                 _state.CycleIntervalMinutes = _settings.CycleIntervalMinutes;
                 SettingsStore.Save(_settings);
-                SetBottomStatus(_settings.CycleModeEnabled ? $"循环模式已开启 · {_settings.CycleIntervalMinutes} 分钟" : "循环模式已关闭");
+                SetBottomStatus(_settings.CycleModeEnabled
+                    ? Loc.F("循环模式已开启 · {0} 分钟", _settings.CycleIntervalMinutes)
+                    : Loc.T("循环模式已关闭"));
                 _view.RefreshShell();
             }
             else if (command.StartsWith("volume:", StringComparison.Ordinal) && int.TryParse(command.Substring("volume:".Length), out var volumeValue))
             {
                 volumeValue = Math.Clamp(volumeValue, 0, 100);
                 CoreAudioService.SetVolume(volumeValue / 100f);
-                SetBottomStatus("音量：" + volumeValue + "%");
+                SetBottomStatus(Loc.T("音量：") + volumeValue + "%");
                 AppLog.Write("Volume: " + volumeValue);
             }
             else if (command == "mute")
@@ -5343,7 +5454,7 @@ public sealed class DeskController : IDisposable
                     _state.ColumnSpans = parsed;
                     SettingsStore.Save(_settings);
                     RepositionAll();
-                    SetBottomStatus("卡片宽度：" + string.Join(" / ", parsed) + " 列（12 列网格）");
+        SetBottomStatus(Loc.F("卡片宽度：{0} 列（12 列网格）", string.Join(" / ", parsed)));
                     _view.RefreshShell();
                 }
             }
@@ -5567,28 +5678,28 @@ public sealed class DeskController : IDisposable
                 Icon = definition.Icon,
                 Value = "",
                 Accent = Color.FromRgb(159, 179, 200),
-                Tooltip = definition.Title,
+                Tooltip = Loc.T(definition.Title),
             };
             switch (setting.Id)
             {
                 case "battery":
                     item.Value = _batteryPercent >= 0 ? _batteryPercent + "%" : "—";
-                    item.Tooltip = "电量：" + _batteryText;
+                    item.Tooltip = Loc.T("电量：") + _batteryText;
                     item.Accent = _batteryPercent >= 0 && _batteryPercent <= 20 ? Color.FromRgb(248, 113, 113) : Color.FromRgb(74, 222, 128);
                     break;
                 case "cpu":
                     item.Value = _cpuText;
-                    item.Tooltip = "CPU 占用：" + _cpuText;
+                    item.Tooltip = Loc.T("CPU 占用：") + _cpuText;
                     item.Accent = Color.FromRgb(255, 180, 84);
                     break;
                 case "memory":
                     item.Value = _memoryText;
-                    item.Tooltip = "内存占用：" + _memoryText;
+                    item.Tooltip = Loc.T("内存占用：") + _memoryText;
                     item.Accent = Color.FromRgb(77, 163, 255);
                     break;
                 case "agent":
                     item.Value = "";
-                    item.Tooltip = "Agent：" + _dshSnapshot.AgentStatus;
+                    item.Tooltip = Loc.T("Agent：") + Loc.T(_dshSnapshot.AgentStatus);
                     item.Accent = _dshSnapshot.AgentStatus switch
                     {
                         "工作中" => Color.FromRgb(74, 222, 128),
@@ -5599,17 +5710,17 @@ public sealed class DeskController : IDisposable
                     break;
                 case "tokens":
                     item.Value = _dshSnapshot.TotalTokens > 0 ? FormatTokens(_dshSnapshot.TotalTokens) : "—";
-                    item.Tooltip = "Token 用量：" + item.Value;
+                    item.Tooltip = Loc.T("Token 用量：") + item.Value;
                     item.Accent = Color.FromRgb(181, 156, 255);
                     break;
                 case "clock":
                     item.Value = _state.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
-                    item.Tooltip = "时间：" + item.Value;
+                    item.Tooltip = Loc.T("时间：") + item.Value;
                     item.Accent = Color.FromRgb(77, 163, 255);
                     break;
                 case "network":
                     item.Value = "";
-                    item.Tooltip = "网络：" + _networkText;
+                    item.Tooltip = Loc.T("网络：") + Loc.T(_networkText);
                     item.Accent = _networkText == "在线" ? Color.FromRgb(74, 222, 128) : Color.FromRgb(248, 113, 113);
                     break;
                 default:
@@ -5797,6 +5908,7 @@ public sealed class DeskController : IDisposable
 
     private void SetBottomStatus(string text, int milliseconds = 6000)
     {
+        text = Loc.T(text);
         _state.BottomStatus = text;
         _bottomStatusUntil = DateTime.Now.AddMilliseconds(milliseconds);
         _view.RefreshShell();
@@ -5851,12 +5963,12 @@ public sealed class DeskController : IDisposable
             AppLog.Write("SelfCheck: report written version=" + input.Version + " pid=" + input.ProcessId
                 + " managed=" + input.ManagedWindows + " gestures=" + input.GesturesStarted
                 + " recoveryWindows=" + input.RecoveryWindowCount + " logBytes=" + input.LogBytes);
-            SetBottomStatus("自检报告已生成：" + SelfCheckService.FilePath, 6000);
+            SetBottomStatus(Loc.T("自检报告已生成：") + SelfCheckService.FilePath, 6000);
         }
         catch (Exception error)
         {
             AppLog.Warn("SelfCheck: failed " + error.Message);
-            SetBottomStatus("自检失败：" + error.Message, 6000);
+            SetBottomStatus(Loc.T("自检失败：") + error.Message, 6000);
         }
     }
 
@@ -5905,7 +6017,7 @@ public sealed class DeskController : IDisposable
         _state.PetEnabled = true;
         _state.PetSourceLabel = _desktopPet.SourceLabel;
         _state.PetState = _desktopPet.ActiveState;
-        _state.PetStatusText = _desktopPet.IsSpeaking ? "本地陪伴中" : "本机状态 · 0 token";
+        _state.PetStatusText = _desktopPet.IsSpeaking ? Loc.T("本地陪伴中") : Loc.T("本机状态 · 0 token");
         AppLog.Write("DesktopPet: initialized source=" + _desktopPet.SourceLabel + " available=" + _desktopPet.IsAvailable
             + " assets=" + (string.IsNullOrWhiteSpace(_settings.PetAssetDirectory) ? "(auto)" : _settings.PetAssetDirectory)
             + " peeks=" + (string.IsNullOrWhiteSpace(_settings.PetPeekDirectory) ? "(auto)" : _settings.PetPeekDirectory));
@@ -5951,12 +6063,12 @@ public sealed class DeskController : IDisposable
         if (label.Length > CustomScenarioModes.MaxLabelLength) label = label[..CustomScenarioModes.MaxLabelLength];
         if (_settings.CustomModes.Count >= CustomScenarioModes.MaxCount)
         {
-            SetBottomStatus("最多保存 " + CustomScenarioModes.MaxCount + " 个自定义情景");
+            SetBottomStatus(Loc.F("最多保存 {0} 个自定义情景", CustomScenarioModes.MaxCount));
             return;
         }
         if (_settings.CustomModes.Any(mode => string.Equals(mode.Label, label, StringComparison.OrdinalIgnoreCase)))
         {
-            SetBottomStatus("已有同名情景：" + label);
+            SetBottomStatus(Loc.T("已有同名情景：") + label);
             return;
         }
         var keys = _settings.Cards.Take(3)
@@ -5979,7 +6091,7 @@ public sealed class DeskController : IDisposable
         SyncScenarioModes();
         SettingsStore.Save(_settings);
         AppLog.Write("ScenarioModes: added id=" + mode.Id + " label=" + mode.Label + " apps=" + string.Join(",", mode.AppKeys));
-        SetBottomStatus("已添加情景「" + label + "」", 5000);
+        SetBottomStatus(Loc.F("已添加情景「{0}」", label), 5000);
         _view.RefreshShell();
     }
 
@@ -5993,7 +6105,7 @@ public sealed class DeskController : IDisposable
             || string.Equals(mode.Label, target, StringComparison.OrdinalIgnoreCase));
         if (removed == 0)
         {
-            SetBottomStatus("未找到自定义情景：" + target);
+            SetBottomStatus(Loc.F("未找到自定义情景：{0}", target));
             return;
         }
         _settings.Normalize();
@@ -6002,7 +6114,7 @@ public sealed class DeskController : IDisposable
         _state.CurrentMode = _settings.CurrentMode;
         _state.ModeLabel = GetModeLabel(_settings.CurrentMode);
         AppLog.Write("ScenarioModes: removed " + target + " active=" + _settings.CurrentMode);
-        SetBottomStatus("已移除情景「" + target + "」", 5000);
+        SetBottomStatus(Loc.F("已移除情景「{0}」", target), 5000);
         _view.RefreshShell();
     }
 
@@ -6118,7 +6230,7 @@ public sealed class DeskController : IDisposable
     private void OnPetPokeRequested()
     {
         var next = _desktopPet.IsSpeaking ? " playful" : " welcome";
-        SetBottomStatus("鲸鱼娘在等你切换卡片" + next, 1800);
+        SetBottomStatus(Loc.T("鲸鱼娘在等你切换卡片") + next, 1800);
         TriggerPetWalkIfChanged();
     }
 
@@ -6205,7 +6317,7 @@ public sealed class DeskController : IDisposable
             : PetLayoutEngine.Compute(rects, highlightedColumn, petCardSelected);
         _state.PetPeekLabel = placement.Peek.ToString();
         _state.PetState = _desktopPet.ActiveState;
-        _state.PetStatusText = _desktopPet.SourceLabel + (petCardSelected ? " · 正常陪伴" : " · 边缘偷看");
+        _state.PetStatusText = _desktopPet.SourceLabel + (petCardSelected ? Loc.T(" · 正常陪伴") : Loc.T(" · 边缘偷看"));
         _state.PetSourceLabel = _desktopPet.SourceLabel;
         _state.PetCardIndex = petCardIndex;
         _state.PetDebugSummary = $"card={petCardIndex} col={highlightedColumn} side={placement.Peek} anim={_petWalkInProgress} state={_desktopPet.ActiveState} frame={_desktopPet.FrameIndex} source={_desktopPet.SourceLabel}";
@@ -6435,7 +6547,7 @@ public sealed class DeskController : IDisposable
                 OpenSettings();
                 break;
             default:
-                SetBottomStatus("这个系统托盘项暂未配置动作：" + item.Title);
+            SetBottomStatus(Loc.T("这个系统托盘项暂未配置动作：") + item.Title);
                 break;
         }
     }
@@ -6539,7 +6651,7 @@ public sealed class DeskController : IDisposable
         catch (Exception error)
         {
             AppLog.Write("OpenTarget error: " + error.Message);
-            SetBottomStatus("无法打开：" + error.Message);
+            SetBottomStatus(Loc.T("无法打开：") + error.Message);
         }
     }
 
@@ -6572,14 +6684,14 @@ public sealed class DeskController : IDisposable
         var tray = new System.Windows.Forms.NotifyIcon
         {
             Icon = System.Drawing.SystemIcons.Application,
-            Text = "车机桌面 CardDesk",
+            Text = Loc.T("车机桌面 CardDesk"),
             Visible = true,
         };
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("打开设置", null, (_, _) => Application.Current.Dispatcher.Invoke(OpenSettings));
-        menu.Items.Add("重置网格", null, (_, _) => Application.Current.Dispatcher.Invoke(ResetGrid));
+        menu.Items.Add(Loc.T("打开设置"), null, (_, _) => Application.Current.Dispatcher.Invoke(OpenSettings));
+        menu.Items.Add(Loc.T("重置网格"), null, (_, _) => Application.Current.Dispatcher.Invoke(ResetGrid));
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add("还原桌面并退出", null, (_, _) => Application.Current.Dispatcher.Invoke(Exit));
+        menu.Items.Add(Loc.T("还原桌面并退出"), null, (_, _) => Application.Current.Dispatcher.Invoke(Exit));
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => Application.Current.Dispatcher.Invoke(OpenSettings);
         return tray;

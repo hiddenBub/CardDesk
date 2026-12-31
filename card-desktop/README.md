@@ -4,6 +4,7 @@
 
 ## 最新调整（覆盖后文的旧说明）
 
+- **1.4.0（外观/语言/语音提示）**：设置窗口新增“外观与语言”，可在深色/浅色、简体中文/English 间选择，保存后重启 CardDesk 生效；主题与语言覆盖 CardDesk 自绘的主壳、各弹窗、菜单与提示，托管应用自身内容不翻译。微信音频会话持续活跃约 2.5 秒时识别为语音提示，在消息历史和顶部显示持久“微信语音提示” Toast，语音结束后关闭；短暂提示音仍按原短 Toast 处理。规则测试增至 112 项（新增 VOICE-01..04），详细验证见 [tests/wechat-voice-and-i18n-1.4.0.md](tests/wechat-voice-and-i18n-1.4.0.md)。
 - 顶部 **切换应用 / 关闭应用 / 关闭卡片 / 添加卡片 / 布局 · 三屏** 按钮已移除。卡片标题栏提供 **切换应用、添加卡片、关闭卡片**；切换应用会把旧应用最小化到后台。历史文案称“关闭卡片会真正关闭应用”，但当前实现只是发送异步 `WM_CLOSE` 并立即移除卡片跟踪，不能保证应用已退出或有失败回滚，详见 [docs/03-close-lifecycle.md](./docs/03-close-lifecycle.md)。
 - 分屏布局（三屏/两屏/单屏）移到 **设置 → 分屏布局**。
 - 顶部和底部条已缩窄为 **58 / 84 DIP**，并保持透明悬浮；不再绘制整条不透明背景。
@@ -121,7 +122,7 @@
 
 - **还原桌面**：按 `Ctrl+Alt+Q`，或打开顶部右侧托盘下拉 → **还原桌面并退出**。
 - **取消/启用自启动**：运行 `CardDesk.exe --remove-autostart` / `CardDesk.exe --install-autostart`。
-- **安装/升级（1.3.5，按用户、无需管理员）**：解压 `CardDesk-1.3.5-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
+- **安装/升级（1.4.0，按用户、无需管理员）**：解压 `CardDesk-1.4.0-win-x64.zip`，双击 `Install-CardDesk.cmd` 或运行 `Install-CardDesk.ps1`（`-Autostart` 启用开机自启，`-InstallDir` 可改目录）。安装器会先校验 SHA-256，并更新当前用户的开始菜单快捷方式、自启动项与“应用和功能”卸载登记。
 - **卸载**：在“设置 → 应用 → 已安装的应用”中选择 CardDesk 卸载，或运行安装目录的 `Uninstall-CardDesk.cmd` / `Uninstall-CardDesk.ps1`。卸载会先让 CardDesk 正常退出并还原被接管的窗口与任务栏、清理自启动/快捷方式/程序文件，默认保留 `%LOCALAPPDATA%\CardDesk` 用户数据；`-RemoveUserData` 才会删除数据。
 - 详细说明见 [docs/09-delivery-and-security.md](docs/09-delivery-and-security.md)，验证记录见 [tests/delivery-m5.md](tests/delivery-m5.md)。
 
@@ -141,6 +142,7 @@
 应用移动（1.3.3）：在目标卡片右上角点 **+**，选择标有“从卡片 N 移入”的应用即可把该应用从原卡片移入本卡并设为当前应用；目标卡已满（3 个应用）时其他卡片应用不可移入，桌宠固定在中央卡。跨页时请先翻到目标页再操作；标题会显示真实卡片编号。详见 [tests/app-move-1.3.3.md](tests/app-move-1.3.3.md)。
 拖拽移动（1.3.4）：按住卡片标题栏左侧的应用图标，拖到当前页另一张卡片松手即可移动该卡片的当前应用；目标已满时描边变红并在松手后拒绝。单击图标仍聚焦卡片，拖出卡片或拖回源卡取消。顶部按钮精简为：卡片应用列表（卡内已绑定应用切换）、+（添加/从其他卡片移入/完整搜索）、关闭；原“切换应用”按钮因与“添加应用”都打开同一个完整选择器而被移除，`Ctrl+Alt+F` 热键与空卡点击仍可打开完整选择器。详见 [tests/drag-move-1.3.4.md](tests/drag-move-1.3.4.md)。
 桌宠聚焦偷看（1.3.5）：C1 或 C3 卡片聚焦/展开时，桌宠改为显示在展开卡片顶部居中，并使用与 C2 顶部偷看相同的 `top.png` 偷看图，不再停在旧三栏布局的侧边位置；C2 顶部为桌宠时仍居中陪伴；详情全屏模式隐藏偷看浮窗。三栏桌面下的左右侧偷看保持不变。详见 [tests/pet-focus-peek-1.3.5.md](tests/pet-focus-peek-1.3.5.md)。
+微信语音与全界面主题/语言（1.4.0）：设置中可选深色/浅色和简体中文/English，保存后重启生效；CardDesk 自绘界面、窗口、菜单、状态与提示均使用所选主题/语言（第三方应用名与托盘项文本沿用系统/应用原文）。微信不在前台且音频持续活跃约 2.5 秒时，消息记录并显示持久“微信语音提示” Toast，安静约 3 秒后关闭；短提示音仍显示约 5 秒的普通 Toast。详见 [tests/wechat-voice-and-i18n-1.4.0.md](tests/wechat-voice-and-i18n-1.4.0.md)。
 ## 说明与限制
 
 - 主画布使用非分层 WPF 窗口；详情模式通过窗口区域裁剪，只显示顶部/底部按钮，其他区域露出应用。设置关闭后无论保存还是取消都会强制重绘。
@@ -176,7 +178,7 @@ dotnet publish .\card-desktop\CardDesk.csproj -c Release -o .\card-desktop\dist
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Build-Package.ps1
-powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.3.5-win-x64
+powershell -ExecutionPolicy Bypass -File .\card-desktop\packaging\Test-PackageInstall.ps1 -PackageDir .\artifacts\CardDesk-1.4.0-win-x64
 ```
 
 `.github/workflows/ci.yml` 在 windows-latest 上执行 Release 构建（warnings as errors）、规则测试、manifest 提权检查、打包和安装器沙盒测试，并上传 ZIP 产物。

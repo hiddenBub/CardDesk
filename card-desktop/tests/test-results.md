@@ -881,3 +881,12 @@
 - 实机（测试构建 pid 23488，v1.3.5）：`focus:0`（C1）后 `DesktopPetState: card=1 col=0 side=Top anim=False ... peek=Top`，截图确认桌宠在展开卡片顶部居中并显示顶部正面偷看图；`focus:2`（C3）后同样 `side=Top peek=Top` 与顶部居中截图；`return` 恢复三栏。
 - 最终：恢复测试前配置后升级安装 1.3.5（pid 17028，普通权限，11 项热键）；发布包 artifacts/CardDesk-1.3.5-win-x64.zip（14,614,794 字节，SHA256 C0111EA289D1666503E3C1D671626B44CE8078C358A9780FA713BBF5ADB74B02）；ZIP 沙盒 PKG-01..10 ALL PASS；负载/安装版/dist DLL 哈希一致 C57DBF81F804AD9A5CF68E8E6854F3DF48CD83553806DE4F0501A85CE625572B；HC-01..12 ALL PASS；0 警告；规则测试 108/108。
 - 文档：新增 tests/pet-focus-peek-1.3.5.md；README.md、card-desktop/README.md、docs/09-delivery-and-security.md、tests/delivery-m5.md、tests/hotkeys-1.3.md、tests/catalog-scroll-1.3.1.md、tests/app-switch-latency-1.3.2.md、tests/app-move-1.3.3.md、tests/drag-move-1.3.4.md 更新版本/链接。
+
+## 2026-12-30 R68：CardDesk 1.4.0 微信语音提示 + 全界面明暗色/中英文
+- 语音：新增 `WeChatAudioDetector`，按微信音频会话持续时间分流——持续活跃约 2500 ms 为语音，安静约 3000 ms 结束；短音在安静约 700 ms 后仍走普通短提醒。语音开始时消息历史写入/合并“微信语音提示”，未静音则显示不自动消失的持久 Toast；语音结束或微信回到前台时关闭。静音来源仍只记录不提示。规则测试新增 `VOICE-01..04`。
+- 语音实机验证边界：`voicetoast:on` 后立即与 7 秒后 `toastinfo` 均 `present=True visible=True persistent=True voice=True voiceAlertActive=True`，`voicetoast:off` 后全部 false；未实际拨打/接听微信语音通话，也未用真实长时间微信媒体验证误判范围。
+- 主题/语言：`SettingsWindow` 新增“外观与语言”（深色/浅色、简体中文/English）；`Program.Main` 在窗口创建前加载 `settings.json` 的 `Theme/Language`，保存后需重启。`UiTheme` 覆盖自绘主壳、各弹窗、Toast、托盘、遮罩、HUD、桌宠与托管窗口标题栏；`Localization` 覆盖 CardDesk 自有静态/动态文案、计数、状态、错误和托盘 WinForms 菜单。第三方应用名/托盘项由 Windows/应用提供，保留原文。
+- 视觉验证：临时设置 `light/en-US` 后截图检查主界面、设置上/中/下段、消息中心、应用选择器、应用目录、托盘弹层、最近应用删除对话框、悬浮状态提示和语音 Toast；补齐了设置本地路径说明、`1 message`、单数实例说明和选择器副标题换行。通过设置 UI 选择 Dark + Simplified Chinese 保存，验证 `settings.json` 变为 `dark/zh-CN`、底部提示重启，重启后确认深色中文界面生效；随后恢复测试前配置与消息。
+- 稳定性修复：`TrayFlyoutWindow.OnDeactivated` 在关闭过程中再次 `Close()` 会抛未处理异常；加入 `_closing/IsVisible` 守卫后 `closetray` 复测进程存活、无异常日志。
+- 最终验证：Release 0 警告、规则测试 112/112、ZIP 沙盒 PKG-01..10 ALL PASS、HC-01..12 ALL PASS；发布包 `artifacts/CardDesk-1.4.0-win-x64.zip`（14,631,424 字节，SHA256 `CBBC0E5D3CCA1A652B42DDD49298E36F2236DDF4BBBCEADAEF7D836FA0904EF1`）；安装版/dist/负载 DLL 哈希一致 `9100D1D4F0AA37CC826BACA629AB1D15522FA48321D1560F16A086EAB8C7784B`；最终安装 pid 36716（普通权限，1.4.0.0），自启动项指向安装目录，用户原 6 卡配置与空消息集恢复，`theme=dark`、`language=zh-CN`。
+- 文档：新增 `tests/wechat-voice-and-i18n-1.4.0.md`；更新根 README、`card-desktop/README.md`、`docs/09-delivery-and-security.md` 与历史验证文档的当前版本指针。

@@ -923,11 +923,12 @@ public sealed class WindowManager
                 return;
             }
         }
-        if (previous == 1)
+        var target = UiTheme.IsLight ? 0 : 1;
+        if (previous == target)
         {
             return;
         }
-        if (Native.TrySetDarkTitlebar(managed.Handle, attribute, 1))
+        if (Native.TrySetDarkTitlebar(managed.Handle, attribute, target))
         {
             managed.DarkTitlebarChanged = true;
             managed.DarkTitlebarAttribute = attribute;

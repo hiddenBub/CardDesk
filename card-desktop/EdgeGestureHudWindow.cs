@@ -154,7 +154,7 @@ public sealed class EdgeGestureHudWindow : Window
         grid.Children.Add(track);
 
         lane.Child = grid;
-        lane.ToolTip = label;
+        lane.ToolTip = Loc.T(label);
     }
 
     private static ImageSource BuildIcon(bool isBrightness)
@@ -247,7 +247,7 @@ public sealed class EdgeGestureHudWindow : Window
 
     private static SolidColorBrush Freeze(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(UiTheme.MapColor(color));
         brush.Freeze();
         return brush;
     }

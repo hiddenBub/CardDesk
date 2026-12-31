@@ -70,7 +70,7 @@ public sealed class CardCornerMaskWindow : Window
 
     private sealed class MaskCanvas : FrameworkElement
     {
-        private static readonly Brush MaskBrush = Freeze(new SolidColorBrush(Color.FromRgb(13, 22, 30)));
+        private static readonly Brush MaskBrush = UiTheme.Brush(13, 22, 30);
 
         public IReadOnlyList<(Rect Card, double ContentBottom)> Masks { get; set; } = Array.Empty<(Rect, double)>();
 

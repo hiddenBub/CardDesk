@@ -62,15 +62,15 @@ public static class SystemMetrics
             var raw = power.BatteryLifePercent;
             if (float.IsNaN(raw) || raw < 0f || raw > 1.01f)
             {
-                return "外接电源";
+                return Loc.T("外接电源");
             }
             percent = (int)Math.Round(raw * 100f);
             var charging = (power.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.Charging) != 0;
             if (online || charging)
             {
-                return $"{percent}% · 供电";
+                return Loc.F("{0}% · 供电", percent);
             }
-            return $"{percent}% · 电池";
+            return Loc.F("{0}% · 电池", percent);
         }
         catch
         {

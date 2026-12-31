@@ -635,6 +635,49 @@ Check("MOVE-07 a duplicate binding repairs ownership into the full destination w
     moveDup.Moved && moveDupCards[0].BoundApps.SequenceEqual(new[] { "b" }) && moveDupCards[0].AppKey == "b"
     && moveDupCards[1].BoundApps.SequenceEqual(new[] { "a", "x", "y" }) && moveDupCards[1].AppKey == "a");
 
+// WeChat voice-call vs short message-sound classification.
+var audioStart = new DateTime(2026, 12, 30, 19, 0, 0, DateTimeKind.Utc);
+var shortDetector = new WeChatAudioDetector();
+shortDetector.Advance(audioStart, true);
+shortDetector.Advance(audioStart.AddMilliseconds(200), true);
+shortDetector.Advance(audioStart.AddMilliseconds(300), false);
+var shortEarly = shortDetector.Advance(audioStart.AddMilliseconds(850), false);
+var shortResult = shortDetector.Advance(audioStart.AddMilliseconds(950), false);
+Check("VOICE-01 a short WeChat sound is a message alert, not a voice call",
+    shortEarly == WeChatAudioEvent.None && shortResult == WeChatAudioEvent.ShortAlert && !shortDetector.IsVoiceActive);
+var voiceDetector = new WeChatAudioDetector();
+var voiceStarted = WeChatAudioEvent.None;
+var shortDuringVoice = WeChatAudioEvent.None;
+for (var i = 0; i <= 25; i++)
+{
+    var evt = voiceDetector.Advance(audioStart.AddMilliseconds(i * 100), true);
+    if (evt == WeChatAudioEvent.VoiceStarted) voiceStarted = evt;
+    if (evt == WeChatAudioEvent.ShortAlert) shortDuringVoice = evt;
+}
+var voiceStillActive = voiceDetector.Advance(audioStart.AddMilliseconds(2600), false);
+var voiceBeforeGrace = voiceDetector.Advance(audioStart.AddMilliseconds(5400), false);
+var voiceEnded = voiceDetector.Advance(audioStart.AddMilliseconds(5500), false);
+Check("VOICE-02 sustained WeChat audio becomes voice and ends after the long idle grace",
+    voiceStarted == WeChatAudioEvent.VoiceStarted && shortDuringVoice == WeChatAudioEvent.None
+    && voiceDetector is not null && voiceStillActive == WeChatAudioEvent.None
+    && voiceBeforeGrace == WeChatAudioEvent.None && voiceEnded == WeChatAudioEvent.VoiceEnded
+    && !voiceDetector.IsVoiceActive);
+var gapDetector = new WeChatAudioDetector();
+var gapEvents = new List<WeChatAudioEvent>();
+foreach (var ms in new[] { 0, 100, 250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2250, 2500 })
+{
+    gapEvents.Add(gapDetector.Advance(audioStart.AddMilliseconds(ms), true));
+}
+Check("VOICE-03 tiny polling gaps do not restart the voice threshold",
+    gapEvents.Contains(WeChatAudioEvent.VoiceStarted) && !gapEvents.Contains(WeChatAudioEvent.ShortAlert));
+var resetDetector = new WeChatAudioDetector();
+resetDetector.Advance(audioStart, true);
+for (var i = 1; i <= 25; i++) resetDetector.Advance(audioStart.AddMilliseconds(i * 100), true);
+resetDetector.Reset();
+Check("VOICE-04 reset clears an active voice episode without a stale end event",
+    !resetDetector.IsVoiceActive && !resetDetector.HasEpisode
+    && resetDetector.Advance(audioStart.AddMilliseconds(6000), false) == WeChatAudioEvent.None);
+
 Console.WriteLine($"RULE TESTS: {passed} passed, {failures.Count} failed");
 if (failures.Count > 0) { Console.WriteLine("FAILED: " + string.Join(", ", failures)); return 1; }
 return 0;

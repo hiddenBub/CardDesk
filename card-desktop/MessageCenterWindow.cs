@@ -44,6 +44,7 @@ public sealed class MessageCenterWindow : Window
         FontSize = 13;
         Content = BuildContent();
         Rebuild();
+        Loc.Apply(this);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -118,9 +119,15 @@ public sealed class MessageCenterWindow : Window
         _list.Children.Clear();
         var messages = _itemsProvider();
         var mutedCount = messages.Count(message => message.Muted);
-        _countLabel.Text = messages.Count == 0
-            ? "暂无消息"
-            : $"共 {messages.Count} 条消息" + (mutedCount > 0 ? $"（其中 {mutedCount} 条为静音到达）" : "");
+        var totalText = Loc.IsEnglish
+            ? (messages.Count == 1 ? "1 message" : Loc.F("共 {0} 条消息", messages.Count))
+            : Loc.F("共 {0} 条消息", messages.Count);
+        var mutedText = mutedCount <= 0
+            ? ""
+            : Loc.IsEnglish && mutedCount == 1
+                ? " (1 arrived muted)"
+                : Loc.F("（其中 {0} 条为静音到达）", mutedCount);
+        _countLabel.Text = messages.Count == 0 ? Loc.T("暂无消息") : totalText + mutedText;
         if (messages.Count == 0)
         {
             _list.Children.Add(new TextBlock
@@ -131,6 +138,7 @@ public sealed class MessageCenterWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(4, 20, 4, 20),
             });
+            Loc.Apply(this);
             return;
         }
         foreach (var message in messages)
@@ -182,6 +190,7 @@ public sealed class MessageCenterWindow : Window
             row.Child = stack;
             _list.Children.Add(row);
         }
+        Loc.Apply(this);
     }
 
     private void OnMessageRowActivated(DeskMessage message)
@@ -237,8 +246,6 @@ public sealed class MessageCenterWindow : Window
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return UiTheme.Brush(r, g, b);
     }
 }

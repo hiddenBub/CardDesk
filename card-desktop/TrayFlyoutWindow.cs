@@ -17,7 +17,7 @@ public sealed class TrayFlyoutWindow : Window
     private static readonly SolidColorBrush TextPrimary = Brush(242, 246, 250);
     private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
     private static readonly SolidColorBrush Accent = Brush(255, 138, 61);
-    private static readonly SolidColorBrush DarkInk = Brush(27, 18, 11);
+    private static readonly SolidColorBrush DarkInk = UiTheme.RawBrush(27, 18, 11);
 
     private readonly Func<IReadOnlyList<TrayItem>> _itemsProvider;
     private readonly Action<string> _invoke;
@@ -26,6 +26,7 @@ public sealed class TrayFlyoutWindow : Window
     private readonly StackPanel _list = new();
     private readonly ScrollViewer _scroll = new();
     private DateTime _activatedAt = DateTime.MinValue;
+    private bool _closing;
 
     public TrayFlyoutWindow(
         Func<IReadOnlyList<TrayItem>> itemsProvider,
@@ -55,6 +56,9 @@ public sealed class TrayFlyoutWindow : Window
 
         Content = BuildContent();
         Rebuild();
+        Loc.Apply(this);
+        Loaded += (_, _) => Loc.Apply(this);
+        Closing += (_, _) => _closing = true;
     }
 
     protected override void OnActivated(EventArgs e)
@@ -66,9 +70,13 @@ public sealed class TrayFlyoutWindow : Window
     protected override void OnDeactivated(EventArgs e)
     {
         base.OnDeactivated(e);
+        if (_closing || !IsVisible) return;
         if (_activatedAt != DateTime.MinValue && (DateTime.UtcNow - _activatedAt).TotalMilliseconds > 250)
         {
-            Close();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_closing && IsVisible) Close();
+            }));
         }
     }
 
@@ -172,12 +180,14 @@ public sealed class TrayFlyoutWindow : Window
                 Foreground = TextSecondary,
                 Margin = new Thickness(8, 16, 8, 16),
             });
+            Loc.Apply(this);
             return;
         }
         foreach (var item in items)
         {
             _list.Children.Add(BuildRow(item));
         }
+        Loc.Apply(this);
         Dispatcher.BeginInvoke(new Action(() => _scroll.ScrollToVerticalOffset(offset)));
     }
 
@@ -314,8 +324,6 @@ public sealed class TrayFlyoutWindow : Window
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return UiTheme.Brush(r, g, b);
     }
 }

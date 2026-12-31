@@ -150,7 +150,7 @@ public sealed class DeskView : FrameworkElement
     private static readonly SolidColorBrush Accent = MakeBrush(255, 138, 61);
     private static readonly SolidColorBrush AccentStrong = MakeBrush(255, 107, 44);
     private static readonly SolidColorBrush White = MakeBrush(255, 255, 255);
-    private static readonly SolidColorBrush DarkInk = MakeBrush(27, 18, 11);
+    private static readonly SolidColorBrush DarkInk = MakeRawBrush(27, 18, 11);
     private static readonly SolidColorBrush CardFill = MakeBrush(17, 26, 35);
     private static readonly SolidColorBrush CardStroke = MakeBrush(38, 56, 71);
     private static readonly SolidColorBrush PillFill = MakeBrush(16, 26, 35);
@@ -285,7 +285,7 @@ public sealed class DeskView : FrameworkElement
             else if (key.StartsWith("page:", StringComparison.Ordinal)
                 && int.TryParse(key.Substring("page:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out var pageIndex))
             {
-                text = $"切换到屏幕 {pageIndex + 1}";
+                text = Loc.F("切换到屏幕 {0}", pageIndex + 1);
             }
             else if (key.StartsWith("card:", StringComparison.Ordinal)) text = State.ViewMode == "focus" ? "返回三屏卡片布局" : "点击卡片聚焦";
             else if (key.StartsWith("layout:", StringComparison.Ordinal)) text = "切换分屏布局";
@@ -301,14 +301,18 @@ public sealed class DeskView : FrameworkElement
                 var recentKey = key.Substring("removerecent:".Length);
                 var recent = State.RecentApps?.FirstOrDefault(item => item.Key == recentKey);
                 var title = recent is not null && !string.IsNullOrWhiteSpace(recent.Title) ? recent.Title : recentKey;
-                text = recent?.IsClosing == true ? $"正在关闭“{title}”…" : $"关闭并移除“{title}”（关闭所有实例）";
+                text = recent?.IsClosing == true
+                    ? Loc.F("正在关闭“{0}”…", title)
+                    : Loc.F("关闭并移除“{0}”（关闭所有实例）", title);
             }
             else if (key.StartsWith("recent:", StringComparison.Ordinal))
             {
                 var recentKey = key.Substring("recent:".Length);
                 var recent = State.RecentApps?.FirstOrDefault(item => item.Key == recentKey);
                 var recentTitle = recent is not null && !string.IsNullOrWhiteSpace(recent.Title) ? recent.Title : recentKey;
-                text = _recentEditMode ? $"{recentTitle} · 点击空白处退出编辑" : $"{recentTitle} · 右键新建实例 · 长按 2 秒可删除";
+                text = _recentEditMode
+                    ? Loc.F("{0} · 点击空白处退出编辑", recentTitle)
+                    : Loc.F("{0} · 右键新建实例 · 长按 2 秒可删除", recentTitle);
             }
         }
         _pendingTooltip = text;
@@ -466,7 +470,9 @@ public sealed class DeskView : FrameworkElement
                 var labelBrush = action.Enabled ? TextPrimary : TextMuted;
                 DrawIcon(dc, action.Icon, action.Rect.Left + 9, action.Rect.Top + 10, 15, iconBrush);
                 DrawText(dc, action.Label, action.Rect.Left + 29, action.Rect.Top + 9, 11.5, SemiBoldTypeface, labelBrush, action.Rect.Width - 34);
-                RegisterTopHit(action.Rect, action.Key, action.Key == "top:page" ? $"切换页面（第 {State.CurrentPage + 1}/{State.PageCount} 屏）" : action.Label);
+                RegisterTopHit(action.Rect, action.Key, action.Key == "top:page"
+                    ? Loc.F("切换页面（第 {0}/{1} 屏）", State.CurrentPage + 1, State.PageCount)
+                    : Loc.T(action.Label));
             }
             toolbarEnd = toolbar.EndX;
         }
@@ -751,7 +757,7 @@ public sealed class DeskView : FrameworkElement
             dc.DrawRoundedRectangle(hovered ? PillHover : PillFill, hovered ? AccentPen : MakePen(PillStroke, 1), statusRect, 14, 14);
             dc.DrawEllipse(State.UnreadMessages > 0 ? Accent : TextMuted, null, new Point(statusRect.Left + 18, statusRect.Top + 21), 4.5, 4.5);
             var messageText = State.MessageCount > 0
-                ? (State.UnreadMessages > 0 ? $"{State.UnreadMessages} 条未读 · {State.LatestMessage}" : State.LatestMessage)
+                ? (State.UnreadMessages > 0 ? Loc.F("{0} 条未读 · {1}", State.UnreadMessages, Loc.T(State.LatestMessage)) : Loc.T(State.LatestMessage))
                 : "暂无消息";
             var text = string.IsNullOrWhiteSpace(State.BottomStatus) ? messageText : State.BottomStatus;
             DrawText(dc, text, statusRect.Left + 32, statusRect.Top + 11, 12, RegularTypeface, TextPrimary, statusRect.Width - 44);
@@ -835,6 +841,7 @@ public sealed class DeskView : FrameworkElement
 
     private void DrawCardTitle(DrawingContext dc, string text, double x, double y, double maxWidth, int cardIndex)
     {
+        text = Loc.T(text);
         var formatted = MakeText(text, 12.5, SemiBoldTypeface, TextPrimary);
         formatted.MaxTextWidth = 100000;
         formatted.MaxLineCount = 1;
@@ -972,7 +979,7 @@ public sealed class DeskView : FrameworkElement
 
     private double GetModeButtonWidth(ScenarioMode mode)
     {
-        var textWidth = MeasureWidth(mode.Label ?? "", 13, SemiBoldTypeface);
+        var textWidth = MeasureWidth(Loc.T(mode.Label ?? ""), 13, SemiBoldTypeface);
         return Math.Max(ModeButtonWidth, 40 + textWidth + 14);
     }
 
@@ -1012,7 +1019,7 @@ public sealed class DeskView : FrameworkElement
                      (Id: "one", Label: "单屏"),
                  })
         {
-            var width = 12 + MeasureWidth(item.Label, 12.5, SemiBoldTypeface) + 12;
+            var width = 12 + MeasureWidth(Loc.T(item.Label), 12.5, SemiBoldTypeface) + 12;
             result.Add((item.Id, item.Label, new Rect(x, y, width, BottomControlHeight)));
             x += width + 8;
         }
@@ -1032,13 +1039,13 @@ public sealed class DeskView : FrameworkElement
     private Rect GetWallpaperRect(double startX)
     {
         var y = ActualHeight - DeskGeometry.BottomBarHeight + BottomControlYOffset;
-        var width = 12 + MeasureWidth("壁纸", 12.5, SemiBoldTypeface) + 12;
+        var width = 12 + MeasureWidth(Loc.T("壁纸"), 12.5, SemiBoldTypeface) + 12;
         return new Rect(startX, y, width, BottomControlHeight);
     }
 
     private Rect GetDetailTopReturnRect()
     {
-        var width = 9 + 15 + 6 + MeasureWidth("返回桌面", 11.5, SemiBoldTypeface) + 10;
+        var width = 9 + 15 + 6 + MeasureWidth(Loc.T("返回桌面"), 11.5, SemiBoldTypeface) + 10;
         return new Rect(CardToolbarStartX, 18, width, TopActionHeight);
     }
 
@@ -1760,8 +1767,8 @@ public sealed class DeskView : FrameworkElement
         var sourceSlot = State.Slots[drag.SourceIndex];
         var title = string.IsNullOrWhiteSpace(sourceSlot?.Title) ? "应用" : sourceSlot!.Title;
         var label = drag.TargetIndex >= 0 && drag.TargetIndex != drag.SourceIndex
-            ? $"移动到卡片 {drag.TargetIndex + 1}：{title}"
-            : $"拖动应用：{title}";
+            ? Loc.F("移动到卡片 {0}：{1}", drag.TargetIndex + 1, title)
+            : Loc.F("拖动应用：{0}", title);
         var width = Math.Clamp(MeasureWidth(label, 12, SemiBoldTypeface) + 56, 120, 270);
         var x = Math.Clamp(drag.CurrentPoint.X + 16, 8, Math.Max(8, ActualWidth - width - 8));
         var y = Math.Clamp(drag.CurrentPoint.Y + 18, 8, Math.Max(8, ActualHeight - 56));
@@ -1780,6 +1787,7 @@ public sealed class DeskView : FrameworkElement
 
     private void DrawText(DrawingContext dc, string text, double x, double y, double fontSize, Typeface typeface, Brush brush, double maxWidth = double.PositiveInfinity, TextAlignment alignment = TextAlignment.Left)
     {
+        text = Loc.T(text);
         var formatted = MakeText(text, fontSize, typeface, brush, maxWidth, alignment);
         dc.DrawText(formatted, new Point(x, y));
     }
@@ -2026,6 +2034,11 @@ public sealed class DeskView : FrameworkElement
 
     private static SolidColorBrush MakeBrush(byte r, byte g, byte b, byte a = 255)
     {
+        return UiTheme.Brush(r, g, b, a);
+    }
+
+    private static SolidColorBrush MakeRawBrush(byte r, byte g, byte b, byte a = 255)
+    {
         var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         brush.Freeze();
         return brush;
@@ -2040,14 +2053,14 @@ public sealed class DeskView : FrameworkElement
 
     private static SolidColorBrush MakeSolidBrush(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(UiTheme.MapColor(color));
         brush.Freeze();
         return brush;
     }
 
     private static LinearGradientBrush MakeLinear(Point start, Point end, Color from, Color to)
     {
-        var brush = new LinearGradientBrush(from, to, start, end);
+        var brush = new LinearGradientBrush(UiTheme.MapColor(from), UiTheme.MapColor(to), start, end);
         brush.Freeze();
         return brush;
     }
@@ -2061,8 +2074,9 @@ public sealed class DeskView : FrameworkElement
             RadiusX = 0.5,
             RadiusY = 0.5,
         };
-        brush.GradientStops.Add(new GradientStop(color, 0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1));
+        var mapped = UiTheme.MapColor(color);
+        brush.GradientStops.Add(new GradientStop(mapped, 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, mapped.R, mapped.G, mapped.B), 1));
         brush.Freeze();
         return brush;
     }

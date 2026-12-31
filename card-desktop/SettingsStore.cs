@@ -140,4 +140,22 @@ public static class SettingsStore
             return false;
         }
     }
+
+    public static (string Theme, string Language) LoadUiPreferences()
+    {
+        try
+        {
+            var loaded = TryLoadFile(FilePath);
+            if (loaded is not null)
+            {
+                return (
+                    string.Equals((loaded.Theme ?? "").Trim(), "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark",
+                    string.Equals((loaded.Language ?? "").Trim(), "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "zh-CN");
+            }
+        }
+        catch
+        {
+        }
+        return ("dark", "zh-CN");
+    }
 }

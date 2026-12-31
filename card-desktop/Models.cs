@@ -293,6 +293,10 @@ public sealed class DeskSettings
     public List<string> PinnedTrayIds { get; set; } = new() { "volume", "clash" };
     public string CurrentMode { get; set; } = "default";
     public string Layout { get; set; } = "three";
+    /// <summary>UI theme selected at startup: dark or light.</summary>
+    public string Theme { get; set; } = "dark";
+    /// <summary>UI language selected at startup: zh-CN or en-US.</summary>
+    public string Language { get; set; } = "zh-CN";
     public int[] ThreeSpans { get; set; } = new[] { 4, 4, 4 };
     public int[] TwoSpans { get; set; } = new[] { 6, 6 };
     public string WallpaperPath { get; set; } = "";
@@ -333,6 +337,8 @@ public sealed class DeskSettings
             PinnedTrayIds = (PinnedTrayIds ?? new()).ToList(),
             CurrentMode = CurrentMode,
             Layout = Layout,
+            Theme = Theme,
+            Language = Language,
             ThreeSpans = (ThreeSpans ?? new[] { 4, 4, 4 }).ToArray(),
             TwoSpans = (TwoSpans ?? new[] { 6, 6 }).ToArray(),
             WallpaperPath = WallpaperPath ?? "",
@@ -442,6 +448,8 @@ public sealed class DeskSettings
         {
             Layout = "three";
         }
+        Theme = string.Equals((Theme ?? "").Trim(), "light", StringComparison.OrdinalIgnoreCase) ? "light" : "dark";
+        Language = string.Equals((Language ?? "").Trim(), "en-US", StringComparison.OrdinalIgnoreCase) ? "en-US" : "zh-CN";
 
         var threeCount = 3;
         if (ThreeSpans is null

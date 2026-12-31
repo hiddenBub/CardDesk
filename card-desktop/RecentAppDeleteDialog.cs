@@ -54,16 +54,19 @@ public sealed class RecentAppDeleteDialog : Window
         var body = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         body.Children.Add(new TextBlock
         {
-            Text = $"关闭并移除“{appTitle}”？",
+            Text = Loc.F("关闭并移除“{0}”？", Loc.T(appTitle)),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = Brush(255, 196, 145),
             Margin = new Thickness(0, 0, 0, 7),
         });
+        var instanceDetail = Loc.IsEnglish && InstanceCount == 1
+            ? Loc.T("将关闭该应用的 1 个运行实例。全部退出后会同时从工作台移除，并移除卡片中的该应用绑定；空出的卡片会自动收起。")
+            : Loc.F("将关闭该应用的 {0} 个运行实例。全部退出后会同时从工作台移除，并移除卡片中的该应用绑定；空出的卡片会自动收起。", Math.Max(1, instanceCount));
         body.Children.Add(new TextBlock
         {
-            Text = $"将关闭该应用的 {Math.Max(1, instanceCount)} 个运行实例。全部退出后会同时从工作台移除，并移除卡片中的该应用绑定；空出的卡片会自动收起。",
+            Text = instanceDetail,
             TextWrapping = TextWrapping.Wrap,
             Foreground = Brush(198, 213, 225),
             LineHeight = 21,
@@ -96,6 +99,8 @@ public sealed class RecentAppDeleteDialog : Window
         Grid.SetRow(actions, 2);
         root.Children.Add(actions);
         Content = panel;
+        Loc.Apply(this);
+        Loaded += (_, _) => Loc.Apply(this);
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -118,9 +123,7 @@ public sealed class RecentAppDeleteDialog : Window
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return UiTheme.Brush(r, g, b);
     }
 
     private static Button PillButton(string text, bool destructive)

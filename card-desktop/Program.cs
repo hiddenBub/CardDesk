@@ -143,6 +143,9 @@ public static class Program
         AppLog.Write("Main: starting");
         AppLog.Write("Main: CardDesk v" + AppVersion);
         SettingsStore.EnsureStartupBackup();
+        var uiPreferences = SettingsStore.LoadUiPreferences();
+        UiTheme.Initialize(uiPreferences.Theme);
+        Loc.SetLanguage(uiPreferences.Language);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         UiTheme.Apply(app);
         app.DispatcherUnhandledException += (_, eventArgs) =>

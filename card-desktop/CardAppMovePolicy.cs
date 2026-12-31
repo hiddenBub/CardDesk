@@ -29,28 +29,28 @@ public static class CardAppMovePolicy
         int appLimit = CardPlacementPlanner.AppsPerCard)
     {
         if (sourceSlot < 0 || sourceSlot >= cards.Count)
-            return Fail(sourceSlot, appKey, "源卡片不存在");
+            return Fail(sourceSlot, appKey, Loc.T("源卡片不存在"));
         if (targetSlot < 0 || targetSlot >= cards.Count)
-            return Fail(sourceSlot, appKey, "目标卡片不存在");
+            return Fail(sourceSlot, appKey, Loc.T("目标卡片不存在"));
         if (sourceSlot == targetSlot)
-            return Fail(sourceSlot, appKey, "应用已经在这张卡片中");
+            return Fail(sourceSlot, appKey, Loc.T("应用已经在这张卡片中"));
 
         var normalized = (appKey ?? "").Trim().ToLowerInvariant();
         if (normalized.Length == 0)
-            return Fail(sourceSlot, appKey, "应用标识为空");
+            return Fail(sourceSlot, appKey, Loc.T("应用标识为空"));
         var source = cards[sourceSlot];
         var destination = cards[targetSlot];
         var boundKey = source.BoundApps?.FirstOrDefault(item =>
             string.Equals(item, normalized, StringComparison.OrdinalIgnoreCase));
         if (boundKey is null)
-            return Fail(sourceSlot, appKey, "应用不在源卡片中");
+            return Fail(sourceSlot, appKey, Loc.T("应用不在源卡片中"));
         if (string.Equals(boundKey, DesktopPetService.AppKey, StringComparison.OrdinalIgnoreCase))
-            return Fail(sourceSlot, boundKey, "桌宠固定在中央卡，不能移动");
+            return Fail(sourceSlot, boundKey, Loc.T("桌宠固定在中央卡，不能移动"));
 
         var existing = destination.BoundApps?.FirstOrDefault(item =>
             string.Equals(item, boundKey, StringComparison.OrdinalIgnoreCase));
         if (existing is null && (destination.BoundApps?.Count ?? 0) >= appLimit)
-            return Fail(sourceSlot, boundKey, $"目标卡片已满（最多 {appLimit} 个应用）");
+            return Fail(sourceSlot, boundKey, Loc.F("目标卡片已满（最多 {0} 个应用）", appLimit));
 
         source.BoundApps!.RemoveAll(item =>
             string.Equals(item, boundKey, StringComparison.OrdinalIgnoreCase));

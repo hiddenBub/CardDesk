@@ -51,7 +51,7 @@ public sealed class DesktopPetPeekWindow : Window, IDisposable
         _image.Stretch = Stretch.Uniform;
         _label = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(215, 15, 25, 35)),
+            Background = UiTheme.Brush(15, 25, 35, 215),
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(7, 2, 7, 3),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -119,12 +119,12 @@ public sealed class DesktopPetPeekWindow : Window, IDisposable
             {
                 Text = info.Side switch
                 {
-                    PetPeekSide.Left => "左偷看",
-                    PetPeekSide.Right => "右偷看",
-                    PetPeekSide.Top => "顶部偷看",
-                    _ => "底部偷看",
+                    PetPeekSide.Left => Loc.T("左偷看"),
+                    PetPeekSide.Right => Loc.T("右偷看"),
+                    PetPeekSide.Top => Loc.T("顶部偷看"),
+                    _ => Loc.T("底部偷看"),
                 },
-                Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250)),
+                Foreground = UiTheme.Brush(242, 246, 250),
                 FontSize = 9.5,
                 FontWeight = FontWeights.SemiBold,
             };

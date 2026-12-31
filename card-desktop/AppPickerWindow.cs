@@ -74,6 +74,8 @@ public sealed class AppPickerWindow : Window
         FontSize = 13;
         Content = BuildContent(title, currentKey, usedKeys, allowEmpty, restrictKeys, subtitle,
             usedOwnersByIdentity, allowMoveUsed, pinnedIdentities);
+        Loc.Apply(this);
+        Loaded += (_, _) => Loc.Apply(this);
         Closing += (_, _) => _closing = true;
         Deactivated += (_, _) =>
         {
@@ -86,9 +88,10 @@ public sealed class AppPickerWindow : Window
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
-            if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, 1))
+            var mode = UiTheme.IsLight ? 0 : 1;
+            if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, mode))
             {
-                Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, 1);
+                Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, mode);
             }
         };
     }
@@ -132,6 +135,7 @@ public sealed class AppPickerWindow : Window
             FontSize = 11.5,
             Foreground = TextSecondary,
             Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
         });
         Grid.SetRow(header, 0);
         root.Children.Add(header);
@@ -371,10 +375,10 @@ public sealed class AppPickerWindow : Window
         public bool Pinned { get; init; }
         public string OwnerLabel { get; init; } = "";
         public string Initial => Empty || string.IsNullOrEmpty(Target?.Label) ? "空" : Target!.Label.Substring(0, 1);
-        public string Title => Empty ? "设为空闲卡片（不启动应用）" : Target?.Label ?? "";
+        public string Title => Empty ? Loc.T("设为空闲卡片（不启动应用）") : Target?.Label ?? "";
         public string Subtitle => Empty ? "" : UsedByOther
-            ? (Pinned ? "固定在原卡片，不能移入" : MoveAllowed ? $"从{OwnerLabel}移入" : "已用于其他卡片")
-            : Visual.Category + (Current ? " · 当前应用" : "");
+            ? (Pinned ? Loc.T("固定在原卡片，不能移入") : MoveAllowed ? Loc.F("从{0}移入", OwnerLabel) : Loc.T("已用于其他卡片"))
+            : Loc.T(Visual.Category) + (Current ? Loc.T(" · 当前应用") : "");
         public string Marker => Empty ? "设为空闲卡片（不启动应用）" : "";
         public ImageSource? Icon => Empty || Target is null ? null : AppCatalog.GetAppIconSource(Target.Key);
     }
@@ -397,8 +401,8 @@ public sealed class AppPickerWindow : Window
         root.SetValue(Border.PaddingProperty, new Thickness(10, 0, 10, 0));
         root.SetValue(Border.HeightProperty, 54.0);
         root.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
-        root.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(17, 27, 36)));
-        root.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(36, 54, 69)));
+        root.SetValue(Border.BackgroundProperty, UiTheme.Brush(17, 27, 36));
+        root.SetValue(Border.BorderBrushProperty, UiTheme.Brush(36, 54, 69));
         root.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         var grid = new FrameworkElementFactory(typeof(StackPanel));
         grid.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
@@ -502,8 +506,6 @@ public sealed class AppPickerWindow : Window
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return UiTheme.Brush(r, g, b);
     }
 }

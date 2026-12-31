@@ -26,6 +26,8 @@ public sealed class AudioActivityMonitor : IDisposable
     public int LastPeakMilli { get; private set; }
     public string LastSessionStatus { get; private set; } = "";
     public string LastError { get; private set; } = "";
+    /// <summary>True when at least one watched session was active on the last poll.</summary>
+    public bool AnyActive { get; private set; }
 
     public void SetWatchedPids(IEnumerable<int> pids)
     {
@@ -57,13 +59,25 @@ public sealed class AudioActivityMonitor : IDisposable
     /// </summary>
     public int Poll(bool discard = false)
     {
-        if (_disposed || _watchedPids.Count == 0) return 0;
+        if (_disposed || _watchedPids.Count == 0)
+        {
+            AnyActive = false;
+            return 0;
+        }
         var now = DateTime.UtcNow;
-        if (now < _deviceRetryAfterUtc) return 0;
+        if (now < _deviceRetryAfterUtc)
+        {
+            AnyActive = false;
+            return 0;
+        }
         try
         {
             EnsureDevice();
-            if (_device is null) return 0;
+            if (_device is null)
+            {
+                AnyActive = false;
+                return 0;
+            }
             var sessions = _device.AudioSessionManager.Sessions;
             var activeNow = new HashSet<int>();
             var statusParts = new List<string>();
@@ -98,6 +112,7 @@ public sealed class AudioActivityMonitor : IDisposable
                 }
             }
             LastSessionStatus = string.Join("|", statusParts);
+            AnyActive = activeNow.Count > 0;
             foreach (var pid in new List<int>(_activeByPid.Keys))
             {
                 if (!activeNow.Contains(pid)) _activeByPid[pid] = false;
@@ -122,6 +137,7 @@ public sealed class AudioActivityMonitor : IDisposable
             LastError = error.Message;
             _deviceRetryAfterUtc = now.AddSeconds(3);
             ResetDevice();
+            AnyActive = false;
             return 0;
         }
     }
@@ -149,6 +165,7 @@ public sealed class AudioActivityMonitor : IDisposable
         try { _enumerator?.Dispose(); } catch { }
         _enumerator = null;
         _activeByPid.Clear();
+        AnyActive = false;
     }
 
     public void Dispose()

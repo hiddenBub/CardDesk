@@ -33,12 +33,12 @@ public sealed class HoverTooltipWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         _text.FontFamily = new FontFamily("Microsoft YaHei UI");
         _text.FontSize = 12;
-        _text.Foreground = new SolidColorBrush(Color.FromRgb(242, 246, 250));
+        _text.Foreground = UiTheme.Brush(242, 246, 250);
         _text.TextWrapping = TextWrapping.NoWrap;
         Content = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(246, 10, 18, 26)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(48, 68, 86)),
+            Background = new SolidColorBrush(UiTheme.MapColor(Color.FromArgb(246, 10, 18, 26))),
+            BorderBrush = UiTheme.Brush(48, 68, 86),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(11, 7, 11, 8),
@@ -57,7 +57,7 @@ public sealed class HoverTooltipWindow : Window
 
     public void ShowText(string text, Point anchor)
     {
-        _text.Text = text;
+        _text.Text = Loc.T(text);
         Opacity = 0;
         if (!IsVisible)
         {

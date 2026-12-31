@@ -19,7 +19,7 @@ public sealed class SettingsWindow : Window
     private static readonly SolidColorBrush TextPrimary = Brush(242, 246, 250);
     private static readonly SolidColorBrush TextSecondary = Brush(147, 168, 186);
     private static readonly SolidColorBrush Accent = Brush(255, 138, 61);
-    private static readonly SolidColorBrush DarkInk = Brush(27, 18, 11);
+    private static readonly SolidColorBrush DarkInk = UiTheme.RawBrush(27, 18, 11);
 
     private readonly DeskSettings _draft;
     private readonly Dictionary<string, CheckBox> _checks = new();
@@ -28,6 +28,10 @@ public sealed class SettingsWindow : Window
     private readonly Dictionary<string, Button> _layoutButtons = new();
     private readonly CheckBox _cycleModeCheck;
     private readonly CheckBox _runAsAdministratorCheck;
+    private RadioButton _themeDarkButton = null!;
+    private RadioButton _themeLightButton = null!;
+    private RadioButton _languageChineseButton = null!;
+    private RadioButton _languageEnglishButton = null!;
     private readonly TextBox _cycleIntervalBox;
     private TextBlock _wallpaperLabel = null!;
     private TextBlock _onlineStatus = null!;
@@ -85,6 +89,8 @@ public sealed class SettingsWindow : Window
         FontSize = 13;
 
         Content = BuildContent();
+        Loc.Apply(this);
+        Loaded += (_, _) => Loc.Apply(this);
         Closing += (_, _) => _closing = true;
         Deactivated += (_, _) =>
         {
@@ -98,9 +104,10 @@ public sealed class SettingsWindow : Window
         SourceInitialized += (_, _) =>
         {
             var handle = new WindowInteropHelper(this).Handle;
-            if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, 1))
+            var mode = UiTheme.IsLight ? 0 : 1;
+            if (!Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE, mode))
             {
-                Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, 1);
+                Native.TrySetDarkTitlebar(handle, Native.DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, mode);
             }
         };
     }
@@ -130,7 +137,7 @@ public sealed class SettingsWindow : Window
         });
         header.Children.Add(new TextBlock
         {
-            Text = "CardDesk v" + Program.AppVersion + " · 配置自动备份已启用",
+            Text = "CardDesk v" + Program.AppVersion + Loc.T(" · 配置自动备份已启用"),
             FontSize = 11,
             Foreground = TextSecondary,
             Margin = new Thickness(0, 5, 0, 0),
@@ -146,6 +153,29 @@ public sealed class SettingsWindow : Window
             Padding = new Thickness(0, 0, 6, 0),
         };
         var body = new StackPanel();
+        body.Children.Add(SectionTitle("外观与语言"));
+        body.Children.Add(new TextBlock
+        {
+            Text = "重启 CardDesk 后生效",
+            FontSize = 11,
+            Foreground = TextSecondary,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8),
+        });
+        var themeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        themeRow.Children.Add(new TextBlock { Text = "主题", Width = 64, VerticalAlignment = VerticalAlignment.Center, Foreground = TextPrimary });
+        _themeDarkButton = new RadioButton { Content = "深色", GroupName = "CardDeskTheme", IsChecked = _draft.Theme != "light", Foreground = TextPrimary, Margin = new Thickness(0, 0, 20, 0) };
+        _themeLightButton = new RadioButton { Content = "浅色", GroupName = "CardDeskTheme", IsChecked = _draft.Theme == "light", Foreground = TextPrimary };
+        themeRow.Children.Add(_themeDarkButton);
+        themeRow.Children.Add(_themeLightButton);
+        body.Children.Add(themeRow);
+        var languageRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        languageRow.Children.Add(new TextBlock { Text = "语言", Width = 64, VerticalAlignment = VerticalAlignment.Center, Foreground = TextPrimary });
+        _languageChineseButton = new RadioButton { Content = "简体中文", GroupName = "CardDeskLanguage", IsChecked = _draft.Language != "en-US", Foreground = TextPrimary, Margin = new Thickness(0, 0, 20, 0) };
+        _languageEnglishButton = new RadioButton { Content = "English", GroupName = "CardDeskLanguage", IsChecked = _draft.Language == "en-US", Foreground = TextPrimary };
+        languageRow.Children.Add(_languageChineseButton);
+        languageRow.Children.Add(_languageEnglishButton);
+        body.Children.Add(languageRow);
         body.Children.Add(SectionTitle("系统控制"));
         body.Children.Add(new TextBlock
         {
@@ -528,7 +558,7 @@ public sealed class SettingsWindow : Window
 
         body.Children.Add(new TextBlock
         {
-            Text = "设置保存在本机：" + SettingsStore.FilePath,
+            Text = Loc.T("设置保存在本机：") + SettingsStore.FilePath,
             FontSize = 10.5,
             Foreground = TextSecondary,
             TextWrapping = TextWrapping.Wrap,
@@ -679,6 +709,10 @@ public sealed class SettingsWindow : Window
         _cycleModeCheck.IsChecked = _draft.CycleModeEnabled;
         _cycleIntervalBox.Text = _draft.CycleIntervalMinutes.ToString();
         _runAsAdministratorCheck.IsChecked = _draft.RunAsAdministrator;
+        _themeDarkButton.IsChecked = _draft.Theme != "light";
+        _themeLightButton.IsChecked = _draft.Theme == "light";
+        _languageChineseButton.IsChecked = _draft.Language != "en-US";
+        _languageEnglishButton.IsChecked = _draft.Language == "en-US";
         _excludedProcessesBox.Text = string.Join(", ", _draft.ExcludedProcesses ?? new List<string>());
         _mutedSourcesBox.Text = string.Join(", ", _draft.MutedMessageSources ?? new List<string>());
         _petAssetDirectoryBox.Text = _draft.PetAssetDirectory ?? "";
@@ -691,6 +725,7 @@ public sealed class SettingsWindow : Window
             RefreshHotkeyBox(action.Id);
         }
         _hotkeyStatus.Text = "";
+        Loc.Apply(this);
     }
 
     private void RestoreDefaults()
@@ -709,6 +744,8 @@ public sealed class SettingsWindow : Window
         _draft.PetPeekDirectory = "";
         _draft.CustomModes = new List<CustomScenarioMode>();
         _draft.Hotkeys = HotkeyCatalog.CreateDefaults();
+        _draft.Theme = "dark";
+        _draft.Language = "zh-CN";
         _draft.CurrentPage = 0;
         SyncControls();
         _customModeStatus.Text = "";
@@ -732,12 +769,12 @@ public sealed class SettingsWindow : Window
         var value = DraftHotkey(actionId);
         if (capturing)
         {
-            box.Text = value.Length == 0 ? "请按下组合键…" : value;
+            box.Text = value.Length == 0 ? Loc.T("请按下组合键…") : value;
             box.Foreground = value.Length == 0 ? Accent : TextPrimary;
             box.BorderBrush = Accent;
             return;
         }
-        box.Text = value.Length == 0 ? "未设置（点击后按键）" : value;
+        box.Text = value.Length == 0 ? Loc.T("未设置（点击后按键）") : value;
         box.Foreground = value.Length == 0 ? TextSecondary : TextPrimary;
         box.BorderBrush = StrokeBrush;
     }
@@ -747,7 +784,7 @@ public sealed class SettingsWindow : Window
         _capturingHotkeyId = actionId;
         RefreshHotkeyBox(actionId);
         var label = HotkeyCatalog.Find(actionId)?.Label ?? actionId;
-        _hotkeyStatus.Text = "正在录制「" + label + "」：按下 Ctrl/Alt 组合键；Esc/Delete 禁用；不支持 Win 键。";
+        _hotkeyStatus.Text = Loc.F("正在录制「{0}」：按下 Ctrl/Alt 组合键；Esc/Delete 禁用；不支持 Win 键。", label);
     }
 
     private void EndHotkeyCapture(string actionId)
@@ -768,7 +805,7 @@ public sealed class SettingsWindow : Window
         {
             _draft.Hotkeys[actionId] = "";
             RefreshHotkeyBox(actionId);
-            _hotkeyStatus.Text = "已禁用「" + label + "」，保存设置后生效";
+        _hotkeyStatus.Text = Loc.F("已禁用「{0}」，保存设置后生效", label);
             return;
         }
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift
@@ -782,7 +819,7 @@ public sealed class SettingsWindow : Window
         var shift = (modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
         if (!HotkeyGesture.TryFormat(ctrl, alt, shift, virtualKey, out var gesture, out var error) || gesture is null)
         {
-            _hotkeyStatus.Text = error;
+        _hotkeyStatus.Text = Loc.T(error);
             return;
         }
         var canonical = gesture.Canonical;
@@ -791,13 +828,13 @@ public sealed class SettingsWindow : Window
             if (string.Equals(other.Id, actionId, StringComparison.OrdinalIgnoreCase)) continue;
             if (string.Equals(DraftHotkey(other.Id), canonical, StringComparison.OrdinalIgnoreCase))
             {
-                _hotkeyStatus.Text = canonical + " 已被「" + other.Label + "」使用，未修改本次录制";
+            _hotkeyStatus.Text = Loc.F("{0} 已被「{1}」使用，未修改本次录制", canonical, other.Label);
                 return;
             }
         }
         _draft.Hotkeys[actionId] = canonical;
         RefreshHotkeyBox(actionId);
-        _hotkeyStatus.Text = "已将「" + label + "」设置为 " + canonical + "（保存设置后生效）";
+        _hotkeyStatus.Text = Loc.F("已将「{0}」设置为 {1}（保存设置后生效）", label, canonical);
     }
 
     private void ResetHotkeysToDefaults()
@@ -808,7 +845,7 @@ public sealed class SettingsWindow : Window
         {
             RefreshHotkeyBox(action.Id);
         }
-        _hotkeyStatus.Text = "已恢复默认快捷键，保存设置后生效";
+        _hotkeyStatus.Text = Loc.T("已恢复默认快捷键，保存设置后生效");
     }
 
     private void RefreshCustomModesPanel()
@@ -825,6 +862,7 @@ public sealed class SettingsWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 6),
             });
+            Loc.Apply(this);
             return;
         }
         foreach (var mode in modes)
@@ -858,6 +896,7 @@ public sealed class SettingsWindow : Window
             row.Children.Add(remove);
             _customModesPanel.Children.Add(row);
         }
+        Loc.Apply(this);
     }
 
     private void AddCustomModeFromDraft()
@@ -865,7 +904,7 @@ public sealed class SettingsWindow : Window
         var name = (_customModeNameBox.Text ?? "").Trim();
         if (name.Length == 0)
         {
-            _customModeStatus.Text = "请先输入情景名称";
+            _customModeStatus.Text = Loc.T("请先输入情景名称");
             return;
         }
         if (name.Length > CustomScenarioModes.MaxLabelLength) name = name[..CustomScenarioModes.MaxLabelLength];
@@ -873,12 +912,12 @@ public sealed class SettingsWindow : Window
         _draft.CustomModes = modes;
         if (modes.Count >= CustomScenarioModes.MaxCount)
         {
-            _customModeStatus.Text = "最多保存 " + CustomScenarioModes.MaxCount + " 个自定义情景，请先删除不用的情景";
+            _customModeStatus.Text = Loc.F("最多保存 {0} 个自定义情景，请先删除不用的情景", CustomScenarioModes.MaxCount);
             return;
         }
         if (modes.Any(mode => string.Equals(mode.Label, name, StringComparison.OrdinalIgnoreCase)))
         {
-            _customModeStatus.Text = "已有同名情景：" + name;
+            _customModeStatus.Text = Loc.T("已有同名情景：") + name;
             return;
         }
         var keys = _draft.Cards.Take(3)
@@ -887,7 +926,7 @@ public sealed class SettingsWindow : Window
         if (keys.Count < 3 || keys.Any(key => key.Length == 0)
             || keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3)
         {
-            _customModeStatus.Text = "当前桌面的三张卡片需要都已绑定不同应用";
+            _customModeStatus.Text = Loc.T("当前桌面的三张卡片需要都已绑定不同应用");
             return;
         }
         modes.Add(new CustomScenarioMode
@@ -898,7 +937,7 @@ public sealed class SettingsWindow : Window
         });
         _customModeNameBox.Text = "";
         RefreshCustomModesPanel();
-        _customModeStatus.Text = "已添加「" + name + "」：保存设置后出现在底部情景栏";
+        _customModeStatus.Text = Loc.F("已添加「{0}」：保存设置后出现在底部情景栏", name);
     }
 
     private void RemoveCustomMode(string id)
@@ -907,15 +946,15 @@ public sealed class SettingsWindow : Window
         var removed = _draft.CustomModes.RemoveAll(mode => string.Equals(mode.Id, id, StringComparison.OrdinalIgnoreCase));
         if (removed == 0) return;
         RefreshCustomModesPanel();
-        _customModeStatus.Text = "已删除情景：保存设置后生效";
+        _customModeStatus.Text = Loc.T("已删除情景：保存设置后生效");
     }
 
     private void ChooseWallpaper()
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "选择壁纸",
-            Filter = "图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif|所有文件|*.*",
+            Title = Loc.T("选择壁纸"),
+            Filter = Loc.T("图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif|所有文件|*.*"),
             CheckFileExists = true,
             Multiselect = false,
         };
@@ -978,12 +1017,12 @@ public sealed class SettingsWindow : Window
 
     private void ChoosePetAssetDirectory()
     {
-        ChoosePetDirectory("选择桌宠素材目录", _petAssetDirectoryBox);
+        ChoosePetDirectory(Loc.T("选择桌宠素材目录"), _petAssetDirectoryBox);
     }
 
     private void ChoosePetPeekDirectory()
     {
-        ChoosePetDirectory("选择偷看图片目录", _petPeekDirectoryBox);
+        ChoosePetDirectory(Loc.T("选择偷看图片目录"), _petPeekDirectoryBox);
     }
 
     private void ChoosePetDirectory(string title, TextBox target)
@@ -1010,7 +1049,7 @@ public sealed class SettingsWindow : Window
     private void UpdateWallpaperLabel()
     {
         _wallpaperLabel.Text = string.IsNullOrWhiteSpace(_draft.WallpaperPath)
-            ? "未设置壁纸（使用默认深色渐变背景）"
+            ? Loc.T("未设置壁纸（使用默认深色渐变背景）")
             : _draft.WallpaperPath;
     }
 
@@ -1041,20 +1080,20 @@ public sealed class SettingsWindow : Window
         _picsumButton.IsEnabled = false;
         _wallhavenButton.IsEnabled = false;
         _onlineStatus.Text = provider == "picsum"
-            ? "正在从 Lorem Picsum 下载…"
+            ? Loc.T("正在从 Lorem Picsum 下载…")
             : provider == "unsplash"
-                ? "正在从 Unsplash 下载…"
-                : "正在从 Wallhaven 下载…";
+                ? Loc.T("正在从 Unsplash 下载…")
+                : Loc.T("正在从 Wallhaven 下载…");
         try
         {
             var path = await WallpaperProviderService.DownloadRandomAsync(provider);
             _draft.WallpaperPath = path;
             UpdateWallpaperLabel();
-            _onlineStatus.Text = "在线壁纸已下载并选用，点击“保存并应用”后生效。";
+            _onlineStatus.Text = Loc.T("在线壁纸已下载并选用，点击“保存并应用”后生效。");
         }
         catch (Exception error)
         {
-            _onlineStatus.Text = "下载失败：" + error.Message;
+            _onlineStatus.Text = Loc.T("下载失败：") + error.Message;
         }
         finally
         {
@@ -1072,7 +1111,7 @@ public sealed class SettingsWindow : Window
             _volumeSlider.Value = Math.Round(CoreAudioService.GetVolume() * 100);
             _syncingVolume = false;
             _volumeLabel.Text = ((int)Math.Round(_volumeSlider.Value)) + "%";
-            _muteButton.Content = CoreAudioService.IsMuted() ? "取消静音" : "静音";
+            _muteButton.Content = CoreAudioService.IsMuted() ? Loc.T("取消静音") : Loc.T("静音");
         }
         catch
         {
@@ -1095,7 +1134,7 @@ public sealed class SettingsWindow : Window
     private void ToggleMute()
     {
         CoreAudioService.ToggleMute();
-        _muteButton.Content = CoreAudioService.IsMuted() ? "取消静音" : "静音";
+        _muteButton.Content = CoreAudioService.IsMuted() ? Loc.T("取消静音") : Loc.T("静音");
     }
 
     private void LoadNetwork()
@@ -1113,11 +1152,11 @@ public sealed class SettingsWindow : Window
     {
         if (_wifiProfiles.SelectedItem is not string profile || string.IsNullOrWhiteSpace(profile))
         {
-            _networkStatus.Text = "未选择已保存的 Wi-Fi";
+            _networkStatus.Text = Loc.T("未选择已保存的 Wi-Fi");
             return;
         }
         _wifiConnectButton.IsEnabled = false;
-        _networkStatus.Text = "正在连接：" + profile;
+        _networkStatus.Text = Loc.T("正在连接：") + profile;
         NetworkService.Connect(profile);
         await System.Threading.Tasks.Task.Delay(2000);
         _networkStatus.Text = NetworkService.GetSummary();
@@ -1136,6 +1175,8 @@ public sealed class SettingsWindow : Window
         _draft.Normalize();
         _draft.CycleModeEnabled = _cycleModeCheck.IsChecked == true;
         _draft.RunAsAdministrator = _runAsAdministratorCheck.IsChecked == true;
+        _draft.Theme = _themeLightButton.IsChecked == true ? "light" : "dark";
+        _draft.Language = _languageEnglishButton.IsChecked == true ? "en-US" : "zh-CN";
         _draft.ExcludedProcesses = (_excludedProcessesBox.Text ?? "")
             .Split(new[] { ',', '，', ';', '；', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(item => item.Trim().ToLowerInvariant())
@@ -1164,7 +1205,7 @@ public sealed class SettingsWindow : Window
 
     private static string SideLabel(Side side)
     {
-        return side == Side.Left ? "左侧" : "右侧";
+        return side == Side.Left ? Loc.T("左侧") : Loc.T("右侧");
     }
 
     private static Button BuildButton(string text, Action onClick, bool accent)
@@ -1215,8 +1256,6 @@ public sealed class SettingsWindow : Window
 
     private static SolidColorBrush Brush(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        return UiTheme.Brush(r, g, b);
     }
 }

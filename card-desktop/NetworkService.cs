@@ -14,7 +14,7 @@ public static class NetworkService
         {
             if (!SystemMetrics.NetworkOnline())
             {
-                return "离线";
+                return Loc.T("离线");
             }
             var text = RunNetsh("wlan show interfaces");
             var ssid = FindValue(text, "SSID");
@@ -25,16 +25,16 @@ public static class NetworkService
                 {
                     signal = FindValue(text, "信号");
                 }
-                return string.IsNullOrWhiteSpace(signal) ? "Wi-Fi：" + ssid : $"Wi-Fi：{ssid} · 信号 {signal}";
+        return Loc.T("Wi-Fi：") + ssid + (string.IsNullOrWhiteSpace(signal) ? "" : Loc.F(" · 信号 {0}", signal));
             }
             var active = NetworkInterface.GetAllNetworkInterfaces()
                 .FirstOrDefault(item => item.OperationalStatus == OperationalStatus.Up
                                         && item.NetworkInterfaceType != NetworkInterfaceType.Loopback);
-            return active is null ? "在线" : "在线：" + active.Name;
+            return active is null ? Loc.T("在线") : Loc.T("在线：") + active.Name;
         }
         catch
         {
-            return SystemMetrics.NetworkOnline() ? "在线" : "离线";
+            return SystemMetrics.NetworkOnline() ? Loc.T("在线") : Loc.T("离线");
         }
     }
 
@@ -67,11 +67,11 @@ public static class NetworkService
     {
         if (string.IsNullOrWhiteSpace(profile))
         {
-            return "未选择 Wi-Fi 配置";
+        return Loc.T("未选择 Wi-Fi 配置");
         }
         var safe = profile.Replace("\"", "");
         var output = RunNetsh($"wlan connect name=\"{safe}\"");
-        return string.IsNullOrWhiteSpace(output) ? "已发送连接请求：" + safe : output.Trim();
+        return string.IsNullOrWhiteSpace(output) ? Loc.T("已发送连接请求：") + safe : output.Trim();
     }
 
     private static string RunNetsh(string arguments)
