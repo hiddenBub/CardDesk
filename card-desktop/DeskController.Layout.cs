@@ -100,13 +100,26 @@ public sealed partial class DeskController
         _state.CurrentLayout = _settings.Layout;
         var pageCount = Math.Max(1, (_settings.Cards.Count + 2) / 3);
         _settings.CurrentPage = Math.Clamp(_settings.CurrentPage, 0, pageCount - 1);
+        var newPage = _settings.CurrentPage;
+        var pageOverlayStarted = false;
+        if (applyVisibility && _viewMode == "desktop" && previousViewMode == "desktop" && newPage != previousPage)
+        {
+            pageOverlayStarted = TryStartPageOverlay(previousPage, newPage);
+        }
         _state.CurrentPage = _settings.CurrentPage;
         if (_viewMode == "desktop")
         {
             if (!_exiting && _state.CurrentPage != previousPage)
             {
                 _pageSlidePendingDirection = _state.CurrentPage > previousPage ? 1 : -1;
-                SchedulePageSlideFlush();
+                if (pageOverlayStarted)
+                {
+                    _pageSlidePendingDirection = 0;
+                }
+                else
+                {
+                    SchedulePageSlideFlush();
+                }
             }
         }
         else
@@ -146,11 +159,16 @@ public sealed partial class DeskController
         if (applyVisibility)
         {
             ApplyViewVisibility();
-            // Start immediately on the calling stack so the very first native
-            // window move already carries the slide offset. Deferring this to a
-            // Dispatcher callback can let the new page flash at its final position
-            // first when a heavy native window is being activated.
-            FlushPageSlide();
+            if (pageOverlayStarted)
+            {
+                SchedulePageOverlaySlide(_state.CurrentPage > previousPage ? 1 : -1);
+            }
+            else
+            {
+                // Start immediately on the calling stack so the very first native
+                // window move already carries the slide offset.
+                FlushPageSlide();
+            }
         }
     }
 

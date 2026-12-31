@@ -39,6 +39,8 @@ public sealed partial class DeskController
     {
         _windowGuardTimer?.Stop();
         _windowGuardTimer = null;
+        CloseCardPrismOverlay();
+        ClosePageTransitionOverlay();
         CancelPageSlide();
         _pageSlideTimer = null;
         _commandTimer?.Stop();

@@ -206,6 +206,11 @@ public sealed partial class DeskController
                 SetBottomStatus("正在切换应用，请稍后再试");
                 return;
             }
+            var prismStarted = false;
+            if (_viewMode == "desktop")
+            {
+                prismStarted = TryStartCardPrismAnimation(homeSlot, card.AppKey, normalized);
+            }
             if (_viewMode == "detail") ExitToDesktop("three");
             card.ActivateBoundApp(normalized);
             _selectedCardIndex = homeSlot;
@@ -217,7 +222,11 @@ public sealed partial class DeskController
             SettingsStore.Save(_settings);
             _view.RefreshShell();
             AppLog.Write($"BoundActivate: key={normalized} homeSlot={homeSlot} topChanged=true selected={_selectedCardIndex} page={_settings.CurrentPage} view={_viewMode} cards=[{CardsSummary()}]");
-            _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
+            var applyTask = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
+            if (prismStarted)
+            {
+                TrackCardPrismSwitch(applyTask);
+            }
             return;
         }
 

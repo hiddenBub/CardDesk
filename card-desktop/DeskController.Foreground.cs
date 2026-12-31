@@ -142,8 +142,10 @@ public sealed partial class DeskController
             }
             return true;
         }
+        var prismStarted = false;
         if (topChanged)
         {
+            prismStarted = TryStartCardPrismAnimation(homeSlot, card.AppKey, normalized);
             card.ActivateBoundApp(normalized);
         }
         _selectedCardIndex = homeSlot;
@@ -158,7 +160,11 @@ public sealed partial class DeskController
         SettingsStore.Save(_settings);
         _view.RefreshShell();
         AppLog.Write($"ForegroundApp: hwnd=0x{foreground.ToInt64():X} slot={homeSlot + 1} key={normalized} topChanged={topChanged} instanceChanged={instanceChanged} -> pull-to-card");
-        _ = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
+        var applyTask = ApplyConfigurationAsync("正在切换应用…", "应用已切换", activateSelected: true, launchSlot: homeSlot);
+        if (prismStarted)
+        {
+            TrackCardPrismSwitch(applyTask);
+        }
         return true;
     }
 
