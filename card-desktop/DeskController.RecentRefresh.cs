@@ -29,7 +29,7 @@ public sealed partial class DeskController
     private void RefreshRecentAppsThrottled()
     {
         var nowPeriodic = DateTime.UtcNow;
-        if ((nowPeriodic - _lastRecentPeriodicUtc).TotalSeconds < 4) return;
+        if ((nowPeriodic - _lastRecentPeriodicUtc).TotalSeconds < 30) return;
         _lastRecentPeriodicUtc = nowPeriodic;
         var candidatesStart = Stopwatch.GetTimestamp();
         var visibleOrTracked = _windows.GetCandidates(includeMinimized: true);

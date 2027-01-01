@@ -64,7 +64,11 @@ public sealed partial class DeskController
         BuildSlots();
         RenderStats.BuildSlotsTicks += Stopwatch.GetTimestamp() - sectionStart;
         sectionStart = Stopwatch.GetTimestamp();
-        RepositionAll();
+        if ((DateTime.UtcNow - _lastTickRepositionUtc).TotalSeconds >= 15)
+        {
+            _lastTickRepositionUtc = DateTime.UtcNow;
+            RepositionAll();
+        }
         RenderStats.RepositionTicks += Stopwatch.GetTimestamp() - sectionStart;
         if (!_taskbarHidden)
         {
@@ -76,6 +80,19 @@ public sealed partial class DeskController
             _state.BottomStatus = "";
         }
         RefreshRecentAppsThrottled();
+        if ((DateTime.UtcNow - _lastMemoryTrimUtc).TotalSeconds >= 300
+            && _viewMode == "desktop"
+            && _cardPrismOverlay is null
+            && _pageTransitionOverlay is null
+            && _settingsWindow is null
+            && _appPicker is null
+            && _appCatalogWindow is null
+            && _messageCenterWindow is null)
+        {
+            _lastMemoryTrimUtc = DateTime.UtcNow;
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+            MemoryTrim.TrimWorkingSet();
+        }
         _view.RefreshShell();
         RenderStats.OnTickTicks += Stopwatch.GetTimestamp() - tickStart;
     }

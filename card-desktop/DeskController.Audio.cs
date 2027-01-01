@@ -15,12 +15,12 @@ public sealed partial class DeskController
 {
     private void MonitorAppMessages()
     {
-        if ((DateTime.UtcNow - _lastTitleMonitorUtc).TotalSeconds < 2)
+        if ((DateTime.UtcNow - _lastTitleMonitorUtc).TotalSeconds < 10)
         {
             return;
         }
         _lastTitleMonitorUtc = DateTime.UtcNow;
-        var candidates = _windows.GetCandidates(includeMinimized: false);
+        var candidates = GetTickCandidates().Where(candidate => !Native.IsIconic(candidate.Handle)).ToList();
         var alive = new HashSet<IntPtr>();
         foreach (var candidate in candidates)
         {
@@ -55,6 +55,12 @@ public sealed partial class DeskController
 
     private void MonitorNotifications()
     {
+        var now = DateTime.UtcNow;
+        if ((now - _lastNotificationPollUtc).TotalSeconds < 5)
+        {
+            return;
+        }
+        _lastNotificationPollUtc = now;
         var snapshot = _notificationService.Poll();
         if (snapshot is null) return;
         if (!string.Equals(_lastNotificationStatus, snapshot.Status, StringComparison.Ordinal))
@@ -117,28 +123,35 @@ public sealed partial class DeskController
     {
         var now = DateTime.UtcNow;
         if (now < _nextAudioPollUtc) return;
-        _nextAudioPollUtc = now.AddMilliseconds(100);
-        var processes = new List<System.Diagnostics.Process>();
+        _nextAudioPollUtc = now.AddMilliseconds(1600);
         try
         {
-            processes.AddRange(Process.GetProcessesByName("Weixin"));
-            processes.AddRange(Process.GetProcessesByName("WeChat"));
-            var pids = new List<int>();
-            var signatureParts = new List<string>();
-            foreach (var process in processes)
+            if (_lastAudioProcessScanUtc == DateTime.MinValue
+                || (now - _lastAudioProcessScanUtc).TotalSeconds >= 5)
             {
-                try
+                _lastAudioProcessScanUtc = now;
+                _cachedWeChatPids.Clear();
+                foreach (var processName in new[] { "Weixin", "WeChat" })
                 {
-                    if (!process.HasExited)
+                    foreach (var process in Process.GetProcessesByName(processName))
                     {
-                        pids.Add(process.Id);
-                        signatureParts.Add(process.Id.ToString(CultureInfo.InvariantCulture));
+                        try
+                        {
+                            if (!process.HasExited && !_cachedWeChatPids.Contains(process.Id))
+                            {
+                                _cachedWeChatPids.Add(process.Id);
+                            }
+                        }
+                        catch { }
+                        finally
+                        {
+                            try { process.Dispose(); } catch { }
+                        }
                     }
                 }
-                catch { }
             }
-            signatureParts.Sort(StringComparer.Ordinal);
-            var signature = string.Join(",", signatureParts);
+            var pids = new List<int>(_cachedWeChatPids);
+            var signature = string.Join(",", _cachedWeChatPids.OrderBy(id => id));
             if (!string.Equals(signature, _lastAudioWatchedSignature, StringComparison.Ordinal))
             {
                 _lastAudioWatchedSignature = signature;
@@ -154,7 +167,6 @@ public sealed partial class DeskController
                 EndWeChatVoiceAlert();
                 return;
             }
-            _nextAudioPollUtc = now.AddMilliseconds(150);
             var foreground = IsWeChatForeground(pids);
             if (foreground)
             {
@@ -247,13 +259,6 @@ public sealed partial class DeskController
             if (++_lastAudioErrorCount <= 5)
             {
                 AppLog.Write("Audio: monitor error=" + error.Message);
-            }
-        }
-        finally
-        {
-            foreach (var process in processes)
-            {
-                try { process.Dispose(); } catch { }
             }
         }
     }

@@ -113,6 +113,10 @@ public sealed partial class DeskController
         {
             return false;
         }
+        if (_backdropHandle != IntPtr.Zero && !Native.IsWindowVisible(_backdropHandle))
+        {
+            Native.ShowWindow(_backdropHandle, Native.SW_SHOWNOACTIVATE);
+        }
         CloseCardPrismOverlay();
         var snapshot = CaptureDipRegion(rect, 0.75);
         var count = bound.Count;
@@ -158,6 +162,21 @@ public sealed partial class DeskController
                 {
                     _cardPrismOverlay = null;
                 }
+                _view.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    // The topmost overlay can temporarily disturb the owned
+                    // desktop window's z-order. Re-show and re-anchor it so a
+                    // switch can never leave the desktop wallpaper exposed.
+                    if (_backdropHandle != IntPtr.Zero)
+                    {
+                        if (!Native.IsWindowVisible(_backdropHandle))
+                        {
+                            Native.ShowWindow(_backdropHandle, Native.SW_SHOWNOACTIVATE);
+                        }
+                        RestoreBackdropOrder();
+                    }
+                    _view.InvalidateVisual();
+                }));
                 AppLog.Write($"CardPrism: closed slot={slot + 1} old={oldKey} new={newKey}");
             };
             AppLog.Write($"CardPrism: start slot={slot + 1} old={oldKey} new={newKey} faces={count} targetOffset={targetOffset} rotation={rotation} snapshot={snapshot is not null}");

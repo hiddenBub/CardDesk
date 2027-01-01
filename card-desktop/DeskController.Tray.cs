@@ -15,7 +15,7 @@ public sealed partial class DeskController
 {
     private void RefreshTrayItems(bool force = false)
     {
-        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 15)
+        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 120)
         {
             return;
         }

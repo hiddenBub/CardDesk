@@ -286,7 +286,7 @@ public sealed partial class DeskController : IDisposable
             }
         };
         _windowGuardTimer.Start();
-        _petTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(120) };
+        _petTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(180) };
         _petTimer.Tick += (_, _) => RefreshPetVisual();
         _petTimer.Start();
         _ = ApplyConfigurationAsync("正在载入卡片…", "车机桌面已就绪");
@@ -772,6 +772,7 @@ public sealed partial class DeskController : IDisposable
             return;
         }
 
+        var wasSelected = slotIndex == _selectedCardIndex;
         _selectedCardIndex = Math.Clamp(slotIndex, 0, _settings.Cards.Count - 1);
         _state.SelectedCardIndex = _selectedCardIndex;
         if (IsPetCardCard(_settings.Cards[slotIndex]))
@@ -781,6 +782,14 @@ public sealed partial class DeskController : IDisposable
             BuildSlots();
             RefreshPetVisual(force: true);
             _view.RefreshShell();
+            return;
+        }
+        if (!wasSelected && _viewMode == "desktop")
+        {
+            // A first click on another card only selects/highlights it and
+            // brings its current app to the foreground. Entering focus is
+            // reserved for clicking the already-selected card.
+            SelectCard(slotIndex);
             return;
         }
         if (managed is not null)
@@ -1228,7 +1237,13 @@ public sealed partial class DeskController : IDisposable
         {
             return;
         }
-        var candidates = _windows.GetCandidates(includeMinimized: true)
+        var now = DateTime.UtcNow;
+        if ((now - _lastAdoptScanUtc).TotalSeconds < 10)
+        {
+            return;
+        }
+        _lastAdoptScanUtc = now;
+        var candidates = GetTickCandidates()
             .Where(candidate => !Native.IsWindowAboveSelfPrivilege(candidate.Handle))
             .ToList();
         if (candidates.Count == 0)

@@ -104,7 +104,7 @@ public sealed class CardPrismOverlayHost
         {
             // Keep the final face visible briefly so the real window paints
             // underneath instead of flashing white when the overlay is removed.
-            _closeDelayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            _closeDelayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(320) };
             _closeDelayTimer.Tick += (_, _) =>
             {
                 _closeDelayTimer?.Stop();

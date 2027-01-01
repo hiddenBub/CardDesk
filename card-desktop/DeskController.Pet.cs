@@ -325,6 +325,7 @@ public sealed partial class DeskController
         _state.PetCardIndex = petCardIndex;
         _state.PetDebugSummary = $"card={petCardIndex} col={highlightedColumn} side={placement.Peek} anim={_petWalkInProgress} state={_desktopPet.ActiveState} frame={_desktopPet.FrameIndex} source={_desktopPet.SourceLabel}";
         var signature = HashCode.Combine(placement.Visible, placement.Peek, placement.Rect.Left, placement.Rect.Top, placement.Rect.Width, placement.CardIndex, _petWalkInProgress, placement.Animating);
+        var wasInside = _state.PetPlacement?.Side == PetPeekSide.Inside;
         var placementInfo = _state.PetPlacement ?? new PetPlacementInfo();
         placementInfo.Visible = placement.Visible;
         placementInfo.Animating = placement.Animating;
@@ -353,10 +354,11 @@ public sealed partial class DeskController
         {
             try { _petPeekWindow?.HidePeek(); } catch { }
         }
-        if (force || signature != _petLastPlacementSignature || _state.PetState != _petLastStatus)
+        var needsInvalidate = force || signature != _petLastPlacementSignature || _state.PetState != _petLastStatus;
+        _petLastPlacementSignature = signature;
+        _petLastStatus = _state.PetState;
+        if (needsInvalidate && ((placement.Visible && placement.Peek == PetPeekSide.Inside) || wasInside))
         {
-            _petLastPlacementSignature = signature;
-            _petLastStatus = _state.PetState;
             _view.InvalidatePet();
         }
         if (_viewMode == "desktop" && _selectedCardIndex != _lastPetSelectedIndex)
