@@ -15,6 +15,7 @@ public sealed class AudioActivityMonitor : IDisposable
 {
     private readonly HashSet<int> _watchedPids = new();
     private readonly Dictionary<int, bool> _activeByPid = new();
+    private readonly HashSet<int> _activeScratch = new();
     private MMDeviceEnumerator? _enumerator;
     private MMDevice? _device;
     private DateTime _deviceRetryAfterUtc = DateTime.MinValue;
@@ -79,8 +80,11 @@ public sealed class AudioActivityMonitor : IDisposable
                 return 0;
             }
             var sessions = _device.AudioSessionManager.Sessions;
-            var activeNow = new HashSet<int>();
-            var statusParts = new List<string>();
+            var activeNow = _activeScratch;
+            activeNow.Clear();
+            // The alert path calls Poll(discard:true) and only needs AnyActive.
+            // Skip peak/status formatting and its COM property reads there.
+            var statusParts = discard ? null : new List<string>();
             for (var i = 0; i < sessions.Count; i++)
             {
                 var session = sessions[i];
@@ -90,15 +94,21 @@ public sealed class AudioActivityMonitor : IDisposable
                     var pid = checked((int)session.GetProcessID);
                     if (!_watchedPids.Contains(pid)) continue;
                     var isActive = session.State == AudioSessionState.AudioSessionStateActive;
-                    statusParts.Add(pid.ToString() + ":" + session.State.ToString().Replace("AudioSessionState", "") + ":" + session.AudioMeterInformation.MasterPeakValue.ToString("F3"));
+                    if (statusParts is not null)
+                    {
+                        statusParts.Add(pid.ToString() + ":" + session.State.ToString().Replace("AudioSessionState", "") + ":" + session.AudioMeterInformation.MasterPeakValue.ToString("F3"));
+                    }
                     if (isActive)
                     {
                         activeNow.Add(pid);
                         if (!_activeByPid.GetValueOrDefault(pid))
                         {
                             _activeByPid[pid] = true;
-                            var peak = session.AudioMeterInformation.MasterPeakValue;
-                            LastPeakMilli = (int)Math.Round(peak * 1000);
+                            if (!discard)
+                            {
+                                var peak = session.AudioMeterInformation.MasterPeakValue;
+                                LastPeakMilli = (int)Math.Round(peak * 1000);
+                            }
                         }
                     }
                 }
@@ -111,7 +121,7 @@ public sealed class AudioActivityMonitor : IDisposable
                     try { session?.Dispose(); } catch { }
                 }
             }
-            LastSessionStatus = string.Join("|", statusParts);
+            if (statusParts is not null) LastSessionStatus = string.Join("|", statusParts);
             AnyActive = activeNow.Count > 0;
             foreach (var pid in new List<int>(_activeByPid.Keys))
             {

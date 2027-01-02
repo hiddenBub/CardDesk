@@ -14,13 +14,13 @@ namespace CardDesk;
 /// </summary>
 public sealed class PageTransitionOverlayWindow : Window
 {
-    private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock = new();
     private readonly double _startLeft;
     private readonly double _distance;
     private readonly int _direction;
     private readonly double _durationMs;
     private bool _started;
+    private bool _closed;
 
     public PageTransitionOverlayWindow(Rect contentRect, ImageSource snapshot, int direction, double durationMs = 420)
     {
@@ -43,25 +43,12 @@ public sealed class PageTransitionOverlayWindow : Window
         _direction = direction >= 0 ? 1 : -1;
         _durationMs = durationMs;
         Content = new Image { Source = snapshot, Stretch = Stretch.Fill };
-        _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
-        _timer.Tick += (_, _) =>
-        {
-            var progress = Math.Clamp(_clock.Elapsed.TotalMilliseconds / _durationMs, 0, 1);
-            var eased = progress < 0.5
-                ? 4 * progress * progress * progress
-                : 1 - Math.Pow(-2 * progress + 2, 3) / 2;
-            Left = _startLeft - _direction * _distance * eased;
-            if (progress >= 1)
-            {
-                _timer.Stop();
-                AppLog.Write("PageOverlay: slide complete");
-                Close();
-            }
-        };
         Loaded += (_, _) => AppLog.Write("PageOverlay: ready");
         Closed += (_, _) =>
         {
-            _timer.Stop();
+            _started = false;
+            _closed = true;
+            CompositionTarget.Rendering -= OnRendering;
             Content = null;
             AppLog.Write("PageOverlay: closed");
         };
@@ -78,10 +65,26 @@ public sealed class PageTransitionOverlayWindow : Window
 
     public void StartSlide()
     {
-        if (_started) return;
+        if (_started || _closed) return;
         _started = true;
         _clock.Restart();
-        _timer.Start();
+        CompositionTarget.Rendering -= OnRendering;
+        CompositionTarget.Rendering += OnRendering;
         AppLog.Write("PageOverlay: slide start");
+    }
+
+    private void OnRendering(object? sender, EventArgs e)
+    {
+        if (!_started || _closed) return;
+        var progress = Math.Clamp(_clock.Elapsed.TotalMilliseconds / _durationMs, 0, 1);
+        var eased = progress < 0.5
+            ? 4 * progress * progress * progress
+            : 1 - Math.Pow(-2 * progress + 2, 3) / 2;
+        Left = _startLeft - _direction * _distance * eased;
+        if (progress < 1) return;
+        _started = false;
+        CompositionTarget.Rendering -= OnRendering;
+        AppLog.Write("PageOverlay: slide complete");
+        Close();
     }
 }

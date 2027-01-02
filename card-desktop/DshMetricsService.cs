@@ -28,6 +28,13 @@ public sealed class DshMetricsService
     private const long MaxInlineParseBytes = 16L * 1024 * 1024;
 
     private readonly Decompressor _decompressor = new();
+    private const int MaxDecompressedBufferBytes = 64 * 1024 * 1024;
+    // Session frames can declare a large final size while the file is still
+    // being appended. Unwrap(span) allocates for that declared size (~160MB
+    // for the active session even though only ~6MB is available), causing a
+    // short-lived LOH spike on every parse. Keep one reusable destination and
+    // grow it only when the actual decompressed payload outgrows it.
+    private byte[] _decompressedBuffer = new byte[8 * 1024 * 1024];
     private DateTime _lastAttemptUtc = DateTime.MinValue;
     private DateTime _lastDirectoryScanUtc = DateTime.MinValue;
     private DateTime _lastParseAttemptUtc = DateTime.MinValue;
@@ -38,6 +45,7 @@ public sealed class DshMetricsService
     private string _skippedLargeFile = "";
     private string _lastError = "";
     private bool _pendingParse;
+    private DateTime _lastParseLogUtc = DateTime.MinValue;
 
     public DshSnapshot Snapshot { get; private set; } = new();
 
@@ -165,15 +173,25 @@ public sealed class DshMetricsService
 
             _lastParseAttemptUtc = now;
             var compressed = File.ReadAllBytes(latest.FullName);
-            var decompressed = _decompressor.Unwrap(compressed);
+            var decompressed = UnwrapIntoReusableBuffer(compressed);
             var parseStart = Stopwatch.GetTimestamp();
-            var snapshot = ParseJsonl(decompressed.ToArray());
+            var previousStatus = Snapshot.AgentStatus;
+            var snapshot = ParseJsonl(decompressed);
             snapshot.SessionFile = latest.FullName;
             snapshot.UpdatedAt = DateTime.Now;
             Snapshot = snapshot;
             _pendingParse = false;
             var parseMs = (Stopwatch.GetTimestamp() - parseStart) * 1000.0 / Stopwatch.Frequency;
-            AppLog.Write($"DshMetrics: parsed compressed={compressed.Length / 1024}KB decompressed={decompressed.Length / 1024}KB took={parseMs:0}ms status={snapshot.AgentStatus}");
+            // Log the first parse, every status transition, and otherwise at
+            // most once a minute: a busy session is re-parsed often and
+            // identical normal lines would only add IO and log churn.
+            if (_lastParseLogUtc == DateTime.MinValue
+                || !string.Equals(previousStatus, snapshot.AgentStatus, StringComparison.Ordinal)
+                || (now - _lastParseLogUtc).TotalSeconds >= 60)
+            {
+                _lastParseLogUtc = now;
+                AppLog.Write($"DshMetrics: parsed compressed={compressed.Length / 1024}KB decompressed={decompressed.Length / 1024}KB took={parseMs:0}ms status={snapshot.AgentStatus} tokens={snapshot.TotalTokens} messages={snapshot.AssistantMessages}");
+            }
         }
         catch (ZstdException error)
         {
@@ -203,6 +221,23 @@ public sealed class DshMetricsService
         {
             LogErrorOnce(error);
         }
+    }
+
+    private ReadOnlySpan<byte> UnwrapIntoReusableBuffer(byte[] compressed)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            if (_decompressor.TryUnwrap(compressed, _decompressedBuffer.AsSpan(), out var written))
+            {
+                return _decompressedBuffer.AsSpan(0, Math.Max(0, written));
+            }
+            if (_decompressedBuffer.Length >= MaxDecompressedBufferBytes) break;
+            var next = (int)Math.Min(MaxDecompressedBufferBytes, (long)_decompressedBuffer.Length * 2);
+            _decompressedBuffer = GC.AllocateUninitializedArray<byte>(next);
+        }
+        // Corrupt data still goes through the normal throwing path; unusually
+        // large payloads above the reusable cap keep the previous fallback.
+        return _decompressor.Unwrap(compressed);
     }
 
     private void LogErrorOnce(Exception error)
@@ -235,7 +270,15 @@ public sealed class DshMetricsService
     /// Parses an uncompressed DSH JSONL session log from raw UTF-8 bytes, one
     /// line at a time, tolerating CRLF, a leading BOM and malformed lines.
     /// </summary>
-    public static DshSnapshot ParseJsonl(byte[] utf8)
+    public static DshSnapshot ParseJsonl(byte[] utf8) => ParseJsonl(new ReadOnlySpan<byte>(utf8));
+
+    /// <summary>
+    /// Low-allocation parser for an uncompressed DSH JSONL session log held as
+    /// UTF-8 bytes. Each line is streamed with <see cref="Utf8JsonReader"/>:
+    /// no per-line DOM, no whole-file string, and property order does not
+    /// matter because a line is only applied after it has been read in full.
+    /// </summary>
+    public static DshSnapshot ParseJsonl(ReadOnlySpan<byte> utf8)
     {
         long totalTokens = 0, inputTokens = 0, outputTokens = 0, cacheReadTokens = 0;
         var assistantMessages = 0;
@@ -246,11 +289,15 @@ public sealed class DshMetricsService
         var workspace = "";
         var sessionId = "";
 
-        var lineStart = 0;
-        for (var index = 0; index <= utf8.Length; index++)
+        var offset = 0;
+        while (offset < utf8.Length)
         {
-            if (index != utf8.Length && utf8[index] != (byte)'\n') continue;
-            var lineEnd = index;
+            var newlineIndex = utf8.Slice(offset).IndexOf((byte)'\n');
+            var lineEnd = newlineIndex < 0 ? utf8.Length : offset + newlineIndex;
+            var lineStart = offset;
+            // Advance the cursor before any continue so every skip path moves
+            // on to the next line.
+            offset = newlineIndex < 0 ? utf8.Length : lineEnd + 1;
             if (lineEnd > lineStart && utf8[lineEnd - 1] == (byte)'\r') lineEnd--;
             if (lineStart == 0 && lineEnd >= 3
                 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF)
@@ -258,62 +305,97 @@ public sealed class DshMetricsService
                 lineStart += 3;
             }
             var lineLength = lineEnd - lineStart;
-            if (lineLength <= 0)
-            {
-                lineStart = index + 1;
-                continue;
-            }
-            // Advance the cursor before parsing so every continue path inside
-            // the try block skips the current line instead of re-reading it.
-            var line = new ReadOnlyMemory<byte>(utf8, lineStart, lineLength);
-            lineStart = index + 1;
+            if (lineLength <= 0) continue;
+
             try
             {
-                using var document = JsonDocument.Parse(line);
-                var root = document.RootElement;
-                if (!root.TryGetProperty("type", out var typeElement))
+                var reader = new Utf8JsonReader(utf8.Slice(lineStart, lineLength), isFinalBlock: true, state: default);
+                if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
                 {
+                    // A non-object JSON value carries none of the fields below.
                     continue;
                 }
-                var type = typeElement.GetString() ?? "";
-                var seq = root.TryGetProperty("seq", out var seqElement) && seqElement.TryGetInt32(out var parsedSeq)
-                    ? parsedSeq
-                    : -1;
-                switch (type)
+
+                var kind = DshLineKind.None;
+                var seq = -1;
+                string? lineWorkspace = null;
+                string? lineSessionId = null;
+                long lineTotalTokens = 0, lineInputTokens = 0, lineOutputTokens = 0, lineCacheReadTokens = 0;
+
+                while (reader.Read())
                 {
-                    case "session":
-                        if (root.TryGetProperty("cwd", out var cwdElement))
+                    if (reader.TokenType == JsonTokenType.EndObject)
+                    {
+                        // Reject trailing content after the root object, as
+                        // JsonDocument.Parse did, so a corrupt line is skipped.
+                        while (reader.Read())
                         {
-                            workspace = cwdElement.GetString() ?? "";
-                        }
-                        if (root.TryGetProperty("id", out var idElement))
-                        {
-                            sessionId = idElement.GetString() ?? "";
                         }
                         break;
-                    case "turn/start":
+                    }
+                    if (reader.TokenType != JsonTokenType.PropertyName) break;
+
+                    if (reader.ValueTextEquals("type"u8))
+                    {
+                        if (!reader.Read()) break;
+                        kind = ClassifyLine(ref reader);
+                    }
+                    else if (reader.ValueTextEquals("seq"u8))
+                    {
+                        if (!reader.Read()) break;
+                        seq = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var parsedSeq)
+                            ? parsedSeq
+                            : -1;
+                        SkipValue(ref reader);
+                    }
+                    else if (reader.ValueTextEquals("cwd"u8))
+                    {
+                        if (!reader.Read()) break;
+                        lineWorkspace = ReadStringOrEmpty(ref reader);
+                    }
+                    else if (reader.ValueTextEquals("id"u8))
+                    {
+                        if (!reader.Read()) break;
+                        lineSessionId = ReadStringOrEmpty(ref reader);
+                    }
+                    else if (reader.ValueTextEquals("data"u8))
+                    {
+                        if (!reader.Read()) break;
+                        ReadUsage(ref reader, ref lineTotalTokens, ref lineInputTokens, ref lineOutputTokens, ref lineCacheReadTokens);
+                    }
+                    else
+                    {
+                        if (!reader.Read()) break;
+                        SkipValue(ref reader);
+                    }
+                }
+
+                // Apply only after the whole line parsed cleanly: usage may
+                // precede "type", and a malformed tail must discard the line.
+                switch (kind)
+                {
+                    case DshLineKind.Session:
+                        if (lineWorkspace is not null) workspace = lineWorkspace;
+                        if (lineSessionId is not null) sessionId = lineSessionId;
+                        break;
+                    case DshLineKind.TurnStart:
                         lastTurnStart = seq;
                         break;
-                    case "turn/end":
+                    case DshLineKind.TurnEnd:
                         lastTurnEnd = seq;
                         break;
-                    case "approval/asked":
+                    case DshLineKind.ApprovalAsked:
                         lastApprovalAsked = seq;
                         break;
-                    case "approval/decided":
+                    case DshLineKind.ApprovalDecided:
                         lastApprovalDecided = seq;
                         break;
-                    case "assistant/message":
+                    case DshLineKind.AssistantMessage:
                         assistantMessages++;
-                        if (root.TryGetProperty("data", out var dataElement)
-                            && dataElement.TryGetProperty("usage", out var usageElement)
-                            && usageElement.ValueKind == JsonValueKind.Object)
-                        {
-                            totalTokens += ReadLong(usageElement, "totalTokens");
-                            inputTokens += ReadLong(usageElement, "inputTokens");
-                            outputTokens += ReadLong(usageElement, "outputTokens");
-                            cacheReadTokens += ReadLong(usageElement, "cacheReadTokens");
-                        }
+                        totalTokens += lineTotalTokens;
+                        inputTokens += lineInputTokens;
+                        outputTokens += lineOutputTokens;
+                        cacheReadTokens += lineCacheReadTokens;
                         break;
                 }
             }
@@ -339,12 +421,141 @@ public sealed class DshMetricsService
         };
     }
 
-    private static long ReadLong(JsonElement element, string property)
+    private enum DshLineKind
     {
-        if (element.TryGetProperty(property, out var value) && value.TryGetInt64(out var number))
+        None,
+        Session,
+        TurnStart,
+        TurnEnd,
+        ApprovalAsked,
+        ApprovalDecided,
+        AssistantMessage,
+    }
+
+    private static DshLineKind ClassifyLine(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.String)
         {
-            return number;
+            // Non-string "type" values match no known event; consume any
+            // container so the caller's loop stays aligned.
+            SkipValue(ref reader);
+            return DshLineKind.None;
         }
-        return 0;
+        if (reader.ValueTextEquals("session"u8)) return DshLineKind.Session;
+        if (reader.ValueTextEquals("turn/start"u8)) return DshLineKind.TurnStart;
+        if (reader.ValueTextEquals("turn/end"u8)) return DshLineKind.TurnEnd;
+        if (reader.ValueTextEquals("approval/asked"u8)) return DshLineKind.ApprovalAsked;
+        if (reader.ValueTextEquals("approval/decided"u8)) return DshLineKind.ApprovalDecided;
+        if (reader.ValueTextEquals("assistant/message"u8)) return DshLineKind.AssistantMessage;
+        return DshLineKind.None;
+    }
+
+    /// <summary>
+    /// Reads data.usage into the line-local fields. The reader must sit on the
+    /// value of the top-level "data" property; nested objects are skipped by
+    /// depth so lookalike "usage" fields inside them are never counted.
+    /// </summary>
+    private static void ReadUsage(ref Utf8JsonReader reader, ref long totalTokens, ref long inputTokens, ref long outputTokens, ref long cacheReadTokens)
+    {
+        totalTokens = 0;
+        inputTokens = 0;
+        outputTokens = 0;
+        cacheReadTokens = 0;
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            SkipValue(ref reader);
+            return;
+        }
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject) return;
+            if (reader.TokenType != JsonTokenType.PropertyName) return;
+            if (reader.ValueTextEquals("usage"u8))
+            {
+                if (!reader.Read()) return;
+                ReadUsageObject(ref reader, ref totalTokens, ref inputTokens, ref outputTokens, ref cacheReadTokens);
+            }
+            else
+            {
+                if (!reader.Read()) return;
+                SkipValue(ref reader);
+            }
+        }
+    }
+
+    private static void ReadUsageObject(ref Utf8JsonReader reader, ref long totalTokens, ref long inputTokens, ref long outputTokens, ref long cacheReadTokens)
+    {
+        totalTokens = 0;
+        inputTokens = 0;
+        outputTokens = 0;
+        cacheReadTokens = 0;
+        if (reader.TokenType != JsonTokenType.StartObject)
+        {
+            SkipValue(ref reader);
+            return;
+        }
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject) return;
+            if (reader.TokenType != JsonTokenType.PropertyName) return;
+            if (reader.ValueTextEquals("totalTokens"u8))
+            {
+                if (!reader.Read()) return;
+                totalTokens = ReadInt64(ref reader);
+            }
+            else if (reader.ValueTextEquals("inputTokens"u8))
+            {
+                if (!reader.Read()) return;
+                inputTokens = ReadInt64(ref reader);
+            }
+            else if (reader.ValueTextEquals("outputTokens"u8))
+            {
+                if (!reader.Read()) return;
+                outputTokens = ReadInt64(ref reader);
+            }
+            else if (reader.ValueTextEquals("cacheReadTokens"u8))
+            {
+                if (!reader.Read()) return;
+                cacheReadTokens = ReadInt64(ref reader);
+            }
+            else
+            {
+                if (!reader.Read()) return;
+                SkipValue(ref reader);
+            }
+        }
+    }
+
+    private static long ReadInt64(ref Utf8JsonReader reader)
+    {
+        var value = reader.TokenType == JsonTokenType.Number && reader.TryGetInt64(out var number) ? number : 0;
+        // Strings, nulls and booleans are already consumed; containers are not.
+        SkipValue(ref reader);
+        return value;
+    }
+
+    private static string ReadStringOrEmpty(ref Utf8JsonReader reader)
+    {
+        var value = reader.TokenType == JsonTokenType.String ? reader.GetString() ?? "" : "";
+        SkipValue(ref reader);
+        return value;
+    }
+
+    /// <summary>
+    /// Skips the current value when it is a container. Scalar tokens (and
+    /// null) are already consumed by the preceding Read, so they are no-ops.
+    /// </summary>
+    private static void SkipValue(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject && reader.TokenType != JsonTokenType.StartArray)
+        {
+            return;
+        }
+        // CurrentDepth falls back to the container's own depth only once its
+        // matching EndObject/EndArray has been read.
+        var depth = reader.CurrentDepth;
+        while (reader.Read() && reader.CurrentDepth > depth)
+        {
+        }
     }
 }

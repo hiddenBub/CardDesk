@@ -52,6 +52,8 @@ public sealed class ManagedWindow
     public int NaturalHeight { get; set; }
     public Native.RECT ClipRect { get; set; }
     public int ClipRadius { get; set; }
+    /// <summary>Active peer window whose region was copied while this window is warm-parked.</summary>
+    public IntPtr ClippedToPeer;
 }
 
 public sealed class WindowManager
@@ -529,7 +531,11 @@ public sealed class WindowManager
         // native-framed windows (e.g. PowerShell/Notepad) so switching an app in
         // one card never leaves an unclipped window edge or stale rounded mask.
         var needRegion = managed.ClipToCard || (managed.CustomChrome && managed.CropTitlebar);
-        var regionStateOk = needRegion ? false : !managed.HasCropRegion;
+        // A crop/clip region is deterministic from the target rect. If the
+        // window already sits at that rect with a region for the same clip mode,
+        // rebuilding both every periodic reposition pass only causes flicker
+        // and wasted SetWindowPos/SetWindowRgn work.
+        var regionStateOk = managed.HasCropRegion == needRegion;
         if (regionStateOk && Native.GetWindowRect(managed.Handle, out var current)
             && Math.Abs(current.Left - target.Left) <= 1
             && Math.Abs(current.Top - target.Top) <= 1
@@ -719,6 +725,7 @@ public sealed class WindowManager
             Native.SetWindowRgn(hWnd, IntPtr.Zero, true);
             managed.HasCropRegion = false;
         }
+        managed.ClippedToPeer = IntPtr.Zero;
         if (managed.CustomChrome)
         {
             Native.SetWindowLongPtr(hWnd, Native.GWL_STYLE, new IntPtr(managed.OriginalStyle));
@@ -801,6 +808,7 @@ public sealed class WindowManager
     {
         var hWnd = managed.Handle;
         if (!Native.IsWindow(hWnd)) return;
+        ClearPeerRegion(managed);
         if (Native.IsIconic(hWnd))
         {
             Native.ShowWindow(hWnd, Native.SW_RESTORE);
@@ -810,6 +818,76 @@ public sealed class WindowManager
             Native.ShowWindow(hWnd, Native.SW_SHOW);
         }
         managed.IsMinimized = false;
+    }
+
+    /// <summary>
+    /// While a window is warm-parked behind its active card peer, copy the
+    /// active window's region onto it. The outgoing Qt/Chromium frame (for
+    /// example Weixin's rounded white top edge) must not show through the
+    /// header strip the incoming app leaves uncovered. The parked surface keeps
+    /// rendering at the same on-screen position, so switching back is still
+    /// warm (no repaint/reload), then PositionManaged restores the normal region.
+    /// </summary>
+    public void ClipToPeer(ManagedWindow warm, ManagedWindow active)
+    {
+        if (!Native.IsWindow(warm.Handle) || !Native.IsWindow(active.Handle)) return;
+        if (warm.ClippedToPeer == active.Handle && warm.HasCropRegion) return;
+        var peerRegion = Native.CreateRectRgn(0, 0, 0, 0);
+        if (peerRegion == IntPtr.Zero) return;
+        try
+        {
+            // GetWindowRgn: 0 = error / no region set, 1 = empty region,
+            // 2 = simple region (also what a rect yields), 3 = complex region.
+            // When no region is set the peer occupies its whole rect, so clip
+            // the warm window to that rect.
+            var kind = Native.GetWindowRgn(active.Handle, peerRegion);
+            if (kind == 0)
+            {
+                if (!Native.GetWindowRect(active.Handle, out var peerRect)) return;
+                var width = peerRect.Right - peerRect.Left;
+                var height = peerRect.Bottom - peerRect.Top;
+                // Shift by the warm window's rect so region coordinates local.
+                if (!Native.GetWindowRect(warm.Handle, out var warmRect)) return;
+                Native.DeleteObject(peerRegion);
+                peerRegion = Native.CreateRectRgn(
+                    peerRect.Left - warmRect.Left, peerRect.Top - warmRect.Top,
+                    peerRect.Left - warmRect.Left + width, peerRect.Top - warmRect.Top + height);
+            }
+            else if (kind == 1)
+            {
+                // Empty region: hide the warm window visually by moving it off.
+                ParkOffscreen(warm);
+                return;
+            }
+            if (peerRegion != IntPtr.Zero)
+            {
+                // SetWindowRgn takes ownership of the region on success.
+                if (Native.SetWindowRgn(warm.Handle, peerRegion, true) != 0)
+                {
+                    warm.ClippedToPeer = active.Handle;
+                    warm.HasCropRegion = true;
+                }
+                else
+                {
+                    Native.DeleteObject(peerRegion);
+                }
+            }
+        }
+        catch
+        {
+            Native.DeleteObject(peerRegion);
+        }
+    }
+
+    private static void ClearPeerRegion(ManagedWindow managed)
+    {
+        if (managed.ClippedToPeer == IntPtr.Zero) return;
+        managed.ClippedToPeer = IntPtr.Zero;
+        if (Native.IsWindow(managed.Handle))
+        {
+            Native.SetWindowRgn(managed.Handle, IntPtr.Zero, true);
+        }
+        managed.HasCropRegion = false;
     }
 
     public void Activate(ManagedWindow managed)

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\CardDesk.csproj" />
+    <ProjectReference Include="..\..\CardDesk.csproj"
+                      AdditionalProperties="CardDeskSkipNotificationHelper=true" />
   </ItemGroup>
 </Project>

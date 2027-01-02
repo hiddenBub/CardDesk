@@ -15,13 +15,21 @@ public sealed partial class DeskController
     /// </summary>
     private bool TryStartPageOverlay(int previousPage, int newPage)
     {
-        if (_exiting || _viewMode != "desktop" || _view.ActualWidth < 10 || _view.ActualHeight < 10)
+        if (_exiting || _viewMode != "desktop" || _view.ActualWidth < 10 || _view.ActualHeight < 10
+            || _settingsWindow is not null || _appPicker is not null || _appCatalogWindow is not null
+            || _messageCenterWindow is not null || _recentDeleteDialog is not null)
         {
             return false;
         }
-        ClosePageTransitionOverlay();
+        if (_pageTransitionOverlay is not null)
+        {
+            // Never snapshot while an older topmost overlay may still be on
+            // screen; close it and let the lightweight fallback slide run.
+            ClosePageTransitionOverlay();
+            return false;
+        }
         var content = DeskGeometry.MiddleAreaRect(_view.ActualWidth, _view.ActualHeight);
-        var snapshot = CaptureDipRegion(content, 0.5);
+        var snapshot = CaptureDipRegion(content, 0.75);
         if (snapshot is null)
         {
             return false;
@@ -37,6 +45,24 @@ public sealed partial class DeskController
                 {
                     _pageTransitionOverlay = null;
                 }
+                _view.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_exiting) return;
+                    // Only re-anchor when the guard actually sees the backdrop
+                    // above an app. Unconditionally calling
+                    // SetWindowPos(HWND_BOTTOM) as the topmost transition window
+                    // closes makes DWM drop the opaque backdrop for one frame,
+                    // exposing the desktop/wallpaper as a flash.
+                    if (_backdropHandle != IntPtr.Zero)
+                    {
+                        if (!Native.IsWindowVisible(_backdropHandle))
+                        {
+                            Native.ShowWindow(_backdropHandle, Native.SW_SHOWNOACTIVATE);
+                        }
+                        EnsureBackdropBehindApps();
+                    }
+                    PlayPendingSelectionAnimation();
+                }));
             };
             AppLog.Write($"PageOverlay: shown oldPage={previousPage + 1} newPage={newPage + 1} direction={direction}");
             return true;
@@ -58,8 +84,11 @@ public sealed partial class DeskController
         }
         _view.Dispatcher.BeginInvoke(new Action(() =>
         {
-            host.StartSlideAfterPrewarm(140);
-        }), DispatcherPriority.Background);
+            // Render priority runs as soon as the new page layout is queued,
+            // instead of waiting behind idle/background work. A short prewarm
+            // gives WPF a frame to paint the target beneath the sheet.
+            host.StartSlideAfterPrewarm(40);
+        }), DispatcherPriority.Render);
     }
 
     private void ClosePageTransitionOverlay()

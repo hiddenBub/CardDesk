@@ -12,6 +12,8 @@
 
 它保留进程但失去 `_managed` 的逐 Tick metadata；绑定归属可能仍存在（新模型）或已不在任何卡（旧测试命令/模式替换残留）。**没有关闭确认**。
 
+> **R39（1.4.7）切应用改为暖停放**：普通卡片内切应用时，旧应用不再立即 `ParkOffscreen`，而是留在当前卡片原位、被新应用遮挡（`_warmParked` + `_warmParkBodies` + `_backgroundParked`）；切回时直接 `reuse-parked` 复用已附加窗口，避免 Chromium/WebView2 离屏或重新 Attach 样式后恢复白屏重载。`SynchronizeWarmParkedWindows` 按卡片在布局中的 DIP 区域判断暖停放是否仍对应当前槽位（窗口外框含各外壳不同的隐形内边距，不能用外框比较），focus/detail/翻页/分栏等使卡片区域变化时仍冷停放。详见 [tests/flash-fix-1.4.7.md](../tests/flash-fix-1.4.7.md)。
+
 ### B. 视图不可见（focus/detail/单屏/两屏只看部分卡）→ `_viewHidden`
 
 `ApplyViewVisibility` 是每 Tick 都执行的状态协调器：

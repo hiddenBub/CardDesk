@@ -10,8 +10,8 @@ namespace CardDesk;
 
 /// <summary>
 /// 微信音频分析采集：只保留短时频谱特征，不保存原始音频。
-/// 优先使用 Windows 10 20348+ 的进程树回采；旧系统退回默认设备的系统回环，
-/// 此时只有至少一个被监控微信会话处于 Active 才把回环帧送入分析器。
+/// 只在至少一个被监控微信会话处于 Active（或语音提示正在判定）时启动默认
+/// 设备的系统回环；会话安静时立即释放采集设备，避免空闲常驻采集与内存抖动。
 /// </summary>
 public sealed class WeChatAudioCaptureService : IDisposable
 {
@@ -42,8 +42,9 @@ public sealed class WeChatAudioCaptureService : IDisposable
             if (_disposed || _capture is not null || DateTime.UtcNow < _nextRestartUtc) return;
             try
             {
-                // Windows 10 19045 的进程树回采能力在部分更新中才提供；本机老版本走回环门控。
-                IsProcessTreeCapture = Environment.OSVersion.Version.Build >= 20348;
+                // 这里始终使用系统回环，由调用方按微信音频会话门控启动；
+                // 不要仅凭系统版本宣称已启用进程树回采。
+                IsProcessTreeCapture = false;
                 _device = new MMDeviceEnumerator().GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                 _capture = new WasapiLoopbackCapture(_device);
                 _sampleRate = _capture.WaveFormat.SampleRate;
@@ -57,7 +58,7 @@ public sealed class WeChatAudioCaptureService : IDisposable
                 _capture.DataAvailable += OnDataAvailable;
                 _capture.RecordingStopped += OnRecordingStopped;
                 _capture.StartRecording();
-                CaptureMode = IsProcessTreeCapture ? "进程树回采（系统支持）" : "系统回环 + 微信会话门控";
+                CaptureMode = "系统回环 + 微信会话门控";
                 LastError = "";
             }
             catch (Exception error)
@@ -104,6 +105,10 @@ public sealed class WeChatAudioCaptureService : IDisposable
         lock (_sync)
         {
             if (e.Exception is not null) LastError = e.Exception.Message;
+            // Suspend() detaches the capture before stopping it; the stop
+            // callback must not overwrite its short restart delay or dispose
+            // the capture a second time.
+            if (_capture is null) return;
             StopCore();
             _nextRestartUtc = DateTime.UtcNow.AddSeconds(3);
         }
@@ -115,6 +120,14 @@ public sealed class WeChatAudioCaptureService : IDisposable
     /// </summary>
     public WeChatAudioAnalysis? Poll(bool gateActive)
     {
+        if (!gateActive)
+        {
+            // Do not keep an idle WASAPI loopback capture alive. The previous
+            // implementation started the capture here even when the gate was
+            // closed, continuously copying all system audio while idle.
+            Suspend();
+            return null;
+        }
         lock (_sync)
         {
             if (_disposed) return null;
@@ -122,11 +135,6 @@ public sealed class WeChatAudioCaptureService : IDisposable
             if (_capture is null || _buffer is null) return null;
             var available = _buffer.BufferedBytes;
             if (available <= 0) return null;
-            if (!gateActive)
-            {
-                _buffer.ClearBuffer();
-                return null;
-            }
             var expected = Math.Max(4096, _sampleRate * _channels * _bytesPerSample * 600 / 1000);
             if (available < expected) return null;
             var bytes = new byte[available];
@@ -139,6 +147,39 @@ public sealed class WeChatAudioCaptureService : IDisposable
             Frames.Add(analysis);
             if (Frames.Count > 8) Frames.RemoveAt(0);
             return analysis;
+        }
+    }
+
+    /// <summary>
+    /// Releases the loopback capture when there is no gated WeChat audio.
+    /// Detach under the lock, then stop/dispose outside it so the capture
+    /// thread's Stop event cannot deadlock waiting for the same lock.
+    /// </summary>
+    public void Suspend()
+    {
+        WasapiLoopbackCapture? capture;
+        MMDevice? device;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            capture = _capture;
+            device = _device;
+            _capture = null;
+            _device = null;
+            _buffer = null;
+            _lastFrameUtc = DateTime.MinValue;
+            Frames.Clear();
+            LatestAnalysis = null;
+        }
+        if (capture is null) return;
+        try { capture.StopRecording(); } catch { }
+        try { capture.Dispose(); } catch { }
+        try { device?.Dispose(); } catch { }
+        lock (_sync)
+        {
+            // A short delay absorbs the normal Active/Inactive transition of a
+            // single notification sound without flapping the audio device.
+            _nextRestartUtc = DateTime.UtcNow.AddMilliseconds(250);
         }
     }
 

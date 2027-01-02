@@ -25,7 +25,9 @@ public sealed partial class DeskController
         {
             _recentAppKeys.RemoveRange(30, _recentAppKeys.Count - 30);
         }
-        RefreshRecentApps();
+        // Updating the active icon is O(recent items). A full candidate scan
+        // here used to block card selection/animation for hundreds of ms.
+        UpdateRecentActiveState();
     }
 
     private void OnRecentAppDeleteRequested(string key)

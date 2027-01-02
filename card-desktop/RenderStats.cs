@@ -39,6 +39,7 @@ public static class RenderStats
     public static long NotifyTicks;
 
     private static long _resetTimestamp = Stopwatch.GetTimestamp();
+    private static long _resetAllocBase = GC.GetTotalAllocatedBytes(false);
 
     public static void Render() => RenderCount++;
 
@@ -58,6 +59,7 @@ public static class RenderStats
         sb.Append($" | tickSections: reposition={Average(RepositionTicks, TickCount):0.000}ms slots={Average(BuildSlotsTicks, TickCount):0.000}ms metadata={Average(MetadataTicks, TickCount):0.000}ms metrics={Average(MetricsTicks, TickCount):0.000}ms tray={Average(TrayTicks, TickCount):0.000}ms notify={Average(NotifyTicks, TickCount):0.000}ms");
         sb.Append($" | dshBg={DshUpdateCount} (avg {Average(DshUpdateTicks, DshUpdateCount):0.000}ms)");
         sb.Append($" | ws={process.WorkingSet64 / 1048576.0:0.0}MB private={process.PrivateMemorySize64 / 1048576.0:0.0}MB managed={GC.GetTotalMemory(false) / 1048576.0:0.0}MB alloc={GC.GetTotalAllocatedBytes(false) / 1048576.0:0.0}MB pause={GC.GetTotalPauseDuration().TotalMilliseconds:0.0}ms gc0={GC.CollectionCount(0)} gc1={GC.CollectionCount(1)} gc2={GC.CollectionCount(2)}");
+        sb.Append($" allocInterval={(GC.GetTotalAllocatedBytes(false) - _resetAllocBase) / 1048576.0:0.0}MB");
         process.Dispose();
         return sb.ToString();
     }
@@ -88,6 +90,7 @@ public static class RenderStats
         TrayTicks = 0;
         NotifyTicks = 0;
         _resetTimestamp = Stopwatch.GetTimestamp();
+        _resetAllocBase = GC.GetTotalAllocatedBytes(false);
     }
 
     private static double Average(long ticks, long count)

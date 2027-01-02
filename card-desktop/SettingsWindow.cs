@@ -66,7 +66,6 @@ public sealed class SettingsWindow : Window
     private bool _allowClose;
     private bool _closeAnimationStarted;
     private bool _openAnimationStarted;
-    private bool _contentSwapped;
 
     public DeskSettings? Result { get; private set; }
     public bool RestartAsAdministrator { get; private set; }
@@ -123,7 +122,7 @@ public sealed class SettingsWindow : Window
         if (root is Grid grid)
         {
             _animatedRoot = grid;
-            _animatedRoot.Opacity = 0.85;
+            _animatedRoot.Opacity = 0;
             _animatedRoot.RenderTransformOrigin = new Point(0.5, 0.5);
             _contentScale = new ScaleTransform(0.92, 0.92);
             _contentTranslate = new TranslateTransform(0, 24);
@@ -132,23 +131,18 @@ public sealed class SettingsWindow : Window
             group.Children.Add(_contentTranslate);
             _animatedRoot.RenderTransform = group;
         }
-        // First show a cheap opaque placeholder so DWM never has to present an
-        // unpainted content area while the large settings visual tree renders.
-        // The real root is attached after the first frame and then animated in.
-        Content = new Border { Background = BackgroundBrush };
+        // Attach the real tree once, before the first frame. Swapping Content
+        // after ContentRendered forced a complete re-measure/re-template of the
+        // 680x760 settings tree and left the window blank for 0.8-1.9s.
+        Content = root;
         Loc.Apply(this);
         Loaded += (_, _) => Loc.Apply(this);
         ContentRendered += (_, _) =>
         {
-            if (_animatedRoot is not null && !_contentSwapped)
+            if (!_openAnimationStarted)
             {
-                _contentSwapped = true;
-                Content = _animatedRoot;
-                Loc.Apply(this);
-                Dispatcher.BeginInvoke(new Action(PlayOpenAnimation), DispatcherPriority.Background);
-                return;
+                Dispatcher.BeginInvoke(new Action(PlayOpenAnimation), DispatcherPriority.Render);
             }
-            PlayOpenAnimation();
         };
         Closing += OnClosingAnimated;
         Deactivated += (_, _) =>
@@ -173,7 +167,7 @@ public sealed class SettingsWindow : Window
 
     private void PlayOpenAnimation()
     {
-        if (_openAnimationStarted)
+        if (_openAnimationStarted || _closing || _closeAnimationStarted)
         {
             return;
         }
@@ -185,7 +179,7 @@ public sealed class SettingsWindow : Window
         AppLog.Write("Settings: open animation start");
         var duration = TimeSpan.FromMilliseconds(300);
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var fade = new DoubleAnimation(0.85, 1, duration) { EasingFunction = ease };
+        var fade = new DoubleAnimation(0, 1, duration) { EasingFunction = ease };
         fade.Completed += (_, _) => AppLog.Write("Settings: open animation complete");
         _animatedRoot.BeginAnimation(UIElement.OpacityProperty, fade);
         _contentScale.BeginAnimation(ScaleTransform.ScaleXProperty,

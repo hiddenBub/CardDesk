@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
@@ -111,6 +112,8 @@ public sealed partial class DeskController
             // Selecting a card (including from the recent dock) brings that card's
             // actual application window to the foreground instead of only changing
             // the colored border behind another overlapping window.
+            _expectedActivationHandle = managed.Handle;
+            _expectedActivationUntilUtc = DateTime.UtcNow.AddSeconds(6);
             _windows.Activate(managed);
         }
         RefreshPetVisual(force: true);
@@ -181,15 +184,26 @@ public sealed partial class DeskController
         }
         var applyWatch = Stopwatch.StartNew();
         _modeSwitching = true;
+        _lastActivatedHandleRaw = 0;
         AppLog.Write($"ApplyConfig: begin cards={_settings.Cards.Count} mode={_settings.CurrentMode}");
         _state.BottomStatus = workingStatus;
         _bottomStatusUntil = DateTime.MinValue;
         _view.RefreshShell();
         try
         {
+            // Let the UI thread paint the switched-in card (and process user
+            // input) before the heavy window scan, settings write and layout
+            // pass start. Previously all of this ran synchronously inside the
+            // button-click / command handling and froze input right after a
+            // switch. A yield resumes on the WPF dispatcher at normal priority.
+            await Task.Yield();
             var cards = _settings.Cards;
             var targets = cards.Select(card => AppCatalog.Get(card.AppKey)).ToArray();
-            var candidates = _windows.GetCandidates(includeMinimized: true);
+            // Enumerate top-level windows once and derive both the visible/
+            // tracked working set and the hidden-hostable superset locally.
+            InvalidateCandidateCache();
+            var allCandidates = GetAllCandidatesCached();
+            var candidates = GetTrackedCandidatesCached();
             var handles = new IntPtr[cards.Count];
             for (var i = 0; i < cards.Count; i++)
             {
@@ -198,8 +212,7 @@ public sealed partial class DeskController
                     handles[i] = FindTargetCandidate(targets[i]!, candidates, handles);
                 }
             }
-            var hiddenCandidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
-            var hiddenHostable = hiddenCandidates.Where(item => !Native.IsWindowAboveSelfPrivilege(item.Handle)).ToList();
+            var hiddenHostable = allCandidates.Where(item => !Native.IsWindowAboveSelfPrivilege(item.Handle)).ToList();
             for (var i = 0; i < cards.Count; i++)
             {
                 if (targets[i] is null || handles[i] != IntPtr.Zero) continue;
@@ -285,7 +298,8 @@ public sealed partial class DeskController
                 while (DateTime.UtcNow < deadline)
                 {
                     await Task.Delay(200);
-                    candidates = _windows.GetCandidates(includeMinimized: true);
+                    InvalidateCandidateCache();
+                    candidates = GetTrackedCandidatesCached();
                     RefreshLaunchCandidates(candidates);
                     for (var i = 0; i < cards.Count; i++)
                     {
@@ -328,6 +342,21 @@ public sealed partial class DeskController
                     continue;
                 }
                 var existing = _managed.FirstOrDefault(item => item.Handle == handles[i]);
+                if (existing is null && _backgroundParked.TryGetValue(handles[i], out var reused))
+                {
+                    // Reuse the already-attached window wrapper instead of
+                    // re-applying chrome/region on a warm-parked WebView2/Qt
+                    // surface. Re-attaching could trigger a white repaint flash.
+                    _backgroundParked.Remove(handles[i]);
+                    _backgroundMinimized.Remove(handles[i]);
+                    _warmParked.Remove(handles[i]);
+                    _warmParkBodies.Remove(handles[i]);
+                    reused.SlotIndex = i;
+                    reused.IsMinimized = false;
+                    _managed.Add(reused);
+                    existing = reused;
+                    AppLog.Write($"ApplyConfig: reuse-parked key={targets[i]?.Key} hwnd=0x{reused.Handle.ToInt64():X} slot={i}");
+                }
                 if (existing is not null)
                 {
                     existing.SlotIndex = i;
@@ -337,6 +366,7 @@ public sealed partial class DeskController
                     }
                     _backgroundMinimized.Remove(existing.Handle);
                     _backgroundParked.Remove(existing.Handle);
+                    _warmParkBodies.Remove(existing.Handle);
                     continue;
                 }
                 var candidate = candidates.FirstOrDefault(item => item.Handle == handles[i]);
@@ -364,10 +394,37 @@ public sealed partial class DeskController
                 foreach (var managed in oldManagedToPark)
                 {
                     if (!_windows.IsAlive(managed)) continue;
-                    _windows.ParkOffscreen(managed);
+                    var slot = managed.SlotIndex;
+                    var hasIncomingWindow = slot >= 0 && slot < handles.Length && handles[slot] != IntPtr.Zero;
+                    var warm = hasIncomingWindow
+                        && (_viewMode == "desktop" || _viewMode == "focus")
+                        && Native.IsWindowVisible(managed.Handle)
+                        && !Native.IsIconic(managed.Handle);
+                    if (warm)
+                    {
+                        // Keep the outgoing app at the same on-screen rect behind
+                        // the incoming app. Moving a Chromium/WebView2 window
+                        // offscreen makes it suspend and repaint blank white when
+                        // restored, which is the flash seen on switching back.
+                        _warmParked.Add(managed.Handle);
+                        if (TryGetWarmParkBody(managed, out var parkedBody))
+                        {
+                            _warmParkBodies[managed.Handle] = parkedBody;
+                        }
+                        else
+                        {
+                            _warmParkBodies.Remove(managed.Handle);
+                        }
+                    }
+                    else
+                    {
+                        _windows.ParkOffscreen(managed);
+                        _warmParked.Remove(managed.Handle);
+                        _warmParkBodies.Remove(managed.Handle);
+                    }
                     _backgroundMinimized.Add(managed.Handle);
                     _backgroundParked[managed.Handle] = managed;
-                    AppLog.Write($"ApplyConfig: park-old hwnd=0x{managed.Handle.ToInt64():X} slot={managed.SlotIndex}");
+                    AppLog.Write($"ApplyConfig: {(warm ? "warm-park" : "park-old")} hwnd=0x{managed.Handle.ToInt64():X} slot={managed.SlotIndex}");
                 }
             }
 
@@ -376,7 +433,7 @@ public sealed partial class DeskController
                 .Select(key => AppCatalog.Get(key))
                 .Where(target => target is not null)
                 .ToList();
-            var visibleOthers = _windows.GetCandidates(includeMinimized: true);
+            var visibleOthers = candidates;
             foreach (var candidate in visibleOthers)
             {
                 if (handles.Contains(candidate.Handle) || _managed.Any(item => item.Handle == candidate.Handle))
@@ -462,7 +519,11 @@ public sealed partial class DeskController
                 var activeWindow = _managed.FirstOrDefault(item => item.SlotIndex == _selectedCardIndex && _windows.IsAlive(item));
                 if (activeWindow is not null)
                 {
+                    _expectedActivationHandle = activeWindow.Handle;
+                    _expectedActivationUntilUtc = DateTime.UtcNow.AddSeconds(6);
+                    _lastSwitchActivityUtc = DateTime.UtcNow;
                     _windows.Activate(activeWindow);
+                    Interlocked.Exchange(ref _lastActivatedHandleRaw, activeWindow.Handle.ToInt64());
                     AppLog.Write($"ApplyConfig: activated slot={_selectedCardIndex} app={_settings.Cards[Math.Clamp(_selectedCardIndex, 0, _settings.Cards.Count - 1)].AppKey} hwnd=0x{activeWindow.Handle.ToInt64():X}");
                 }
             }

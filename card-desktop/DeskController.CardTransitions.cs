@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
@@ -113,6 +114,14 @@ public sealed partial class DeskController
         {
             return false;
         }
+        if (_cardPrismOverlay is not null)
+        {
+            // Never capture the previous topmost overlay or stack two opaque
+            // sheets. Skip the visual for this rapid repeat and let the switch
+            // complete directly.
+            CloseCardPrismOverlay();
+            return false;
+        }
         if (_backdropHandle != IntPtr.Zero && !Native.IsWindowVisible(_backdropHandle))
         {
             Native.ShowWindow(_backdropHandle, Native.SW_SHOWNOACTIVATE);
@@ -122,6 +131,7 @@ public sealed partial class DeskController
         var count = bound.Count;
         var faces = new List<CardPrismFace>();
         var targetOffset = -1;
+        BitmapSource? targetSnapshot = null;
         for (var i = 0; i < count; i++)
         {
             var index = (oldIndex + i) % count;
@@ -134,13 +144,27 @@ public sealed partial class DeskController
                 try { freezable.Freeze(); } catch { }
             }
             var visual = AppVisuals.Describe(target?.ProcessPatterns.FirstOrDefault() ?? key, "");
+            if (index == newIndex && target is not null)
+            {
+                var targetWindow = FindLiveManagedForBoundApp(target);
+                if (targetWindow is not null
+                    && WindowSurfaceSnapshot.TryCapture(targetWindow.Handle, out var captured, out var hasContent)
+                    && captured is not null && hasContent)
+                {
+                    targetSnapshot = captured;
+                }
+            }
             faces.Add(new CardPrismFace
             {
                 Key = key,
                 Label = label,
                 Icon = icon,
                 Accent = visual.Accent,
-                Snapshot = i == 0 ? snapshot : null,
+                // Face 0 is the real on-screen card from this moment. The
+                // destination face also uses the real target surface when it
+                // is available so the flip lands on actual app content, not a
+                // dark icon panel followed by a cut/flash.
+                Snapshot = i == 0 ? snapshot : (index == newIndex ? targetSnapshot : null),
             });
             if (index == newIndex)
             {
@@ -154,10 +178,12 @@ public sealed partial class DeskController
         var rotation = count == 2 ? 180 : (targetOffset == 1 ? -120 : 120);
         try
         {
-            var host = new CardPrismOverlayHost(rect, faces, rotation, slot == _selectedCardIndex, 420);
+            var host = new CardPrismOverlayHost(rect, faces, rotation, slot == _selectedCardIndex, targetOffset, targetSnapshot is not null, 420);
+            _lastSwitchActivityUtc = DateTime.UtcNow;
             _cardPrismOverlay = host;
             host.Closed += () =>
             {
+                _lastSwitchActivityUtc = DateTime.UtcNow;
                 if (ReferenceEquals(_cardPrismOverlay, host))
                 {
                     _cardPrismOverlay = null;
@@ -173,13 +199,19 @@ public sealed partial class DeskController
                         {
                             Native.ShowWindow(_backdropHandle, Native.SW_SHOWNOACTIVATE);
                         }
-                        RestoreBackdropOrder();
+                        // Only re-anchor when the guard actually sees the
+                        // backdrop above an app. An unconditional
+                        // SetWindowPos(HWND_BOTTOM) right as the topmost overlay
+                        // is destroyed made DWM drop the opaque backdrop for
+                        // one frame, exposing the desktop/wallpaper as a flash.
+                        EnsureBackdropBehindApps();
                     }
                     _view.InvalidateVisual();
+                    PlayPendingSelectionAnimation();
                 }));
                 AppLog.Write($"CardPrism: closed slot={slot + 1} old={oldKey} new={newKey}");
             };
-            AppLog.Write($"CardPrism: start slot={slot + 1} old={oldKey} new={newKey} faces={count} targetOffset={targetOffset} rotation={rotation} snapshot={snapshot is not null}");
+            AppLog.Write($"CardPrism: start slot={slot + 1} old={oldKey} new={newKey} faces={count} targetOffset={targetOffset} rotation={rotation} snapshot={snapshot is not null} targetSnapshot={targetSnapshot is not null}");
             return true;
         }
         catch (Exception error)
@@ -207,6 +239,57 @@ public sealed partial class DeskController
         {
             return;
         }
-        _ = applyTask.ContinueWith(_ => host.NotifySwitchCompleted(), TaskScheduler.Default);
+        _ = applyTask.ContinueWith(_ => host.NotifySwitchCompleted(new IntPtr(Interlocked.Read(ref _lastActivatedHandleRaw))), TaskScheduler.Default);
+    }
+
+    private ManagedWindow? FindLiveManagedForBoundApp(ModeTarget target)
+    {
+        foreach (var managed in _managed)
+        {
+            if (_windows.IsAlive(managed) && BoundWindowMatches(target, managed)) return managed;
+        }
+        foreach (var managed in _backgroundParked.Values)
+        {
+            if (_windows.IsAlive(managed) && BoundWindowMatches(target, managed)) return managed;
+        }
+        return null;
+    }
+
+    private static bool BoundWindowMatches(ModeTarget target, ManagedWindow managed)
+    {
+        return ApplicationWindowResolver.IsMatch(target, new WindowCandidate
+        {
+            Handle = managed.Handle,
+            ProcessId = managed.ProcessId,
+            ProcessName = managed.ProcessName,
+            Title = managed.Title,
+            ClassName = managed.ClassName,
+            AppUserModelId = WindowIdentityReader.GetAppUserModelId(managed.Handle),
+            ImagePath = WindowIdentityReader.GetProcessPath(managed.ProcessId),
+        });
+    }
+
+    /// <summary>
+    /// Replays a selection-border transition that started while a topmost
+    /// transition sheet was covering the desktop.
+    /// </summary>
+    private void PlayPendingSelectionAnimation()
+    {
+        if (_pendingSelectionFrom.IsEmpty || _pendingSelectionTo.IsEmpty
+            || _exiting || _viewMode != "desktop"
+            || _cardPrismOverlay is not null || _pageTransitionOverlay is not null)
+        {
+            if (_exiting || _viewMode != "desktop")
+            {
+                _pendingSelectionFrom = Rect.Empty;
+                _pendingSelectionTo = Rect.Empty;
+            }
+            return;
+        }
+        var from = _pendingSelectionFrom;
+        var to = _pendingSelectionTo;
+        _pendingSelectionFrom = Rect.Empty;
+        _pendingSelectionTo = Rect.Empty;
+        _view.AnimateSelectionFrame(from, to);
     }
 }

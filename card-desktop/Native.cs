@@ -165,6 +165,10 @@ public static class Native
     public static extern bool DeleteObject(IntPtr handle);
     [DllImport("user32.dll")]
     public static extern int SetWindowRgn(IntPtr hWnd, IntPtr region, bool redraw);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowRgn(IntPtr hWnd, IntPtr hRgn);
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRectRgnIndirect(ref RECT rect);
 
     public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;

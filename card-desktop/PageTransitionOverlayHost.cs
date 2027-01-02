@@ -31,6 +31,10 @@ public sealed class PageTransitionOverlayHost
                     _dispatcher?.BeginInvokeShutdown(DispatcherPriority.Background);
                 };
                 _window.Show();
+                if (Volatile.Read(ref _closed) != 0)
+                {
+                    try { _window.Close(); } catch { }
+                }
             }
             catch (Exception error)
             {
@@ -56,13 +60,17 @@ public sealed class PageTransitionOverlayHost
         if (Interlocked.Exchange(ref _slideRequested, 1) != 0) return;
         var dispatcher = _dispatcher;
         if (dispatcher is null) return;
-        _ = Task.Run(() =>
+        _ = Task.Run(async () =>
         {
-            Thread.Sleep(Math.Max(0, prewarmMs));
+            if (prewarmMs > 0)
+            {
+                await Task.Delay(prewarmMs);
+            }
             try
             {
-                dispatcher.BeginInvoke(new Action(() =>
+                _ = dispatcher.BeginInvoke(new Action(() =>
                 {
+                    if (Volatile.Read(ref _closed) != 0) return;
                     AppLog.Write("PageOverlay: prewarm complete");
                     _window?.StartSlide();
                 }));

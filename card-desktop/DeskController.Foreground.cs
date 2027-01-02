@@ -19,6 +19,16 @@ public sealed partial class DeskController
         {
             return;
         }
+        if (IsExpectedActivation())
+        {
+            return;
+        }
+        if (DateTime.UtcNow - _lastSwitchActivityUtc < SwitchSettleWindow)
+        {
+            // A card app switch just finished; the window it activated is
+            // already the intended top app for its card.
+            return;
+        }
         if (DateTime.UtcNow < _selectionOverrideUntilUtc)
         {
             return;
@@ -66,7 +76,7 @@ public sealed partial class DeskController
                 _selectedCardIndex = managed.SlotIndex;
                 _state.SelectedCardIndex = _selectedCardIndex;
                 TriggerPetWalkIfChanged();
-                RefreshRecentApps();
+                UpdateRecentIndicators();
                 RefreshPetVisual(force: true);
                 _view.RefreshShell();
                 return;
@@ -108,7 +118,7 @@ public sealed partial class DeskController
         {
             return false;
         }
-        var candidate = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true)
+        var candidate = GetAllCandidatesCached()
             .FirstOrDefault(item => item.Handle == foreground);
         if (candidate is null)
         {
@@ -166,6 +176,73 @@ public sealed partial class DeskController
             TrackCardPrismSwitch(applyTask);
         }
         return true;
+    }
+
+    /// <summary>
+    /// True while a foreground window matches the window this controller just
+    /// activated on purpose (recent dock, card header switch, picker). Alt+Tab
+    /// and the system's own activation notifications report that same window
+    /// back to us; without this both the explicit switch and the foreground
+    /// watch (which also pulls WeChat instances from another process/HWND) fire
+    /// and the flip animation plays twice.
+    /// </summary>
+    private bool IsExpectedActivation()
+    {
+        if (_expectedActivationHandle == IntPtr.Zero || DateTime.UtcNow > _expectedActivationUntilUtc)
+        {
+            _expectedActivationHandle = IntPtr.Zero;
+            return false;
+        }
+        var foreground = Native.GetForegroundWindow();
+        if (foreground == _expectedActivationHandle)
+        {
+            return true;
+        }
+        // Qt (Weixin) and Chromium (Edge/DSH) can report a child/owner handle as
+        // the foreground window right after activation. Root-owning that handle
+        // keeps the suppression scoped to exactly the window we activated.
+        if (foreground != IntPtr.Zero
+            && Native.GetAncestor(foreground, 2) == Native.GetAncestor(_expectedActivationHandle, 2))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Short-lived shared snapshot of all top-level candidates. WindowManager
+    /// has to enumerate and query every top-level window (class, title,
+    /// process name, AUMID, image path); repeating that synchronously for
+    /// foreground watch, recent apps, tray and ApplyConfig in the same second
+    /// was the main input stall after switching applications.
+    /// </summary>
+    private List<WindowCandidate> GetAllCandidatesCached()
+    {
+        var now = DateTime.UtcNow;
+        if (_cachedAllCandidates is null || now - _cachedCandidatesUtc >= CandidateCacheLifetime)
+        {
+            _cachedAllCandidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+            _cachedTrackedCandidates = null;
+            _cachedCandidatesUtc = now;
+        }
+        return _cachedAllCandidates;
+    }
+
+    private List<WindowCandidate> GetTrackedCandidatesCached()
+    {
+        if (_cachedTrackedCandidates is null || DateTime.UtcNow - _cachedCandidatesUtc >= CandidateCacheLifetime)
+        {
+            var all = GetAllCandidatesCached();
+            _cachedTrackedCandidates = FilterTrackedCandidates(all);
+        }
+        return _cachedTrackedCandidates;
+    }
+
+    private void InvalidateCandidateCache()
+    {
+        _cachedAllCandidates = null;
+        _cachedTrackedCandidates = null;
+        _cachedCandidatesUtc = DateTime.MinValue;
     }
 
 }

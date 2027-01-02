@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>CardDesk</AssemblyName>
     <RootNamespace>CardDesk</RootNamespace>
-    <Version>1.4.4</Version>
+    <Version>1.4.7</Version>
     <StartupObject>CardDesk.Program</StartupObject>
     <DebugType>embedded</DebugType>
     <!-- Keep package builds reproducible: only change the binary when source/version changes, not on docs/script commits. -->
@@ -23,6 +23,28 @@
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="System.Management" Version="8.0.0" />
   </ItemGroup>
+  <!-- Lightweight compiled WinRT notification listener (replaces the
+       long-running PowerShell helper that dominated idle CPU/memory).
+       It targets a Windows 10 TFM, so build it as a tool instead of a
+       ProjectReference (which would make the WPF app inherit that TFM). -->
+  <Target Name="BuildNotificationHelper" BeforeTargets="BeforeBuild"
+          Condition="'$(CardDeskSkipNotificationHelper)' != 'true'">
+    <MSBuild Projects="$(MSBuildProjectDirectory)\tools\NotificationHelper\CardDesk.NotificationHelper.csproj"
+             Targets="Restore;Build" Properties="Configuration=$(Configuration)" />
+  </Target>
+  <Target Name="CopyNotificationHelper" AfterTargets="Build;Publish"
+          Condition="'$(CardDeskSkipNotificationHelper)' != 'true'">
+    <ItemGroup>
+      <NotificationHelperOutput Include="$(MSBuildProjectDirectory)\tools\NotificationHelper\bin\$(Configuration)\net8.0-windows10.0.19041.0\CardDesk.NotificationHelper.exe" />
+      <NotificationHelperOutput Include="$(MSBuildProjectDirectory)\tools\NotificationHelper\bin\$(Configuration)\net8.0-windows10.0.19041.0\CardDesk.NotificationHelper.dll" />
+      <NotificationHelperOutput Include="$(MSBuildProjectDirectory)\tools\NotificationHelper\bin\$(Configuration)\net8.0-windows10.0.19041.0\CardDesk.NotificationHelper.deps.json" />
+      <NotificationHelperOutput Include="$(MSBuildProjectDirectory)\tools\NotificationHelper\bin\$(Configuration)\net8.0-windows10.0.19041.0\CardDesk.NotificationHelper.runtimeconfig.json" />
+      <NotificationHelperOutput Include="$(MSBuildProjectDirectory)\tools\NotificationHelper\bin\$(Configuration)\net8.0-windows10.0.19041.0\Microsoft.Windows.SDK.NET.dll" />
+      <NotificationHelperOutput Include="$(MSBuildProjectDirectory)\tools\NotificationHelper\bin\$(Configuration)\net8.0-windows10.0.19041.0\WinRT.Runtime.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NotificationHelperOutput)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(NotificationHelperOutput)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" Condition="'$(PublishDir)' != ''" />
+  </Target>
   <ItemGroup>
     <Compile Remove="tests\**\*.cs" />
     <EmbeddedResource Remove="tests\**\*" />

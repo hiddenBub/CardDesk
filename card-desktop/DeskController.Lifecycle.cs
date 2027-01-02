@@ -95,6 +95,8 @@ public sealed partial class DeskController
             }
         }
         _backgroundParked.Clear();
+        _warmParked.Clear();
+        _warmParkBodies.Clear();
         foreach (var handle in _backgroundMinimized.ToList())
         {
             if (Native.IsWindow(handle) && (Native.IsIconic(handle) || !Native.IsWindowVisible(handle)))

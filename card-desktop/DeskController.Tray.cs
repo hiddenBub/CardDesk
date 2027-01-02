@@ -15,7 +15,10 @@ public sealed partial class DeskController
 {
     private void RefreshTrayItems(bool force = false)
     {
-        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 120)
+        // Reading the shell toolbar cross-process is expensive. The flyout
+        // forces a fresh scan when opened; background ticks only need this
+        // rarely to refresh pinned-icon metadata.
+        if (!force && (DateTime.UtcNow - _lastTrayScanUtc).TotalSeconds < 600)
         {
             return;
         }
@@ -230,7 +233,7 @@ public sealed partial class DeskController
             return;
         }
         TouchRecentApp(appKey);
-        var candidates = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        var candidates = GetAllCandidatesCached();
         var candidate = ApplicationWindowResolver.FindBestCandidate(target, candidates, Array.Empty<IntPtr>());
         if (candidate is not null)
         {

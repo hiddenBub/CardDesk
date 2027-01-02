@@ -513,6 +513,67 @@ var dshIdle = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
 Check("DSH-03 reports idle after turn end and skips lines without type/seq", dshIdle.AgentStatus == "待命" && dshIdle.TotalTokens == 0);
 var dshEmpty = DshMetricsService.ParseJsonl(Array.Empty<byte>());
 Check("DSH-04 empty log is idle with zero usage", dshEmpty.AgentStatus == "待命" && dshEmpty.TotalTokens == 0);
+var dshOrderShuffled = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"data\":{\"usage\":{\"cacheReadTokens\":7,\"outputTokens\":2,\"inputTokens\":3,\"totalTokens\":5}},\"seq\":9,\"type\":\"assistant/message\"}\n"
+    + "{\"id\":\"sess-shuffled\",\"cwd\":\"C:\\\\shuffled\",\"type\":\"session\"}\r\n"
+    + "{\"seq\":1,\"type\":\"turn/start\"}\n"));
+Check("DSH-05 parses fields regardless of order (usage before type, id before cwd, usage keys shuffled)",
+    dshOrderShuffled.AgentStatus == "工作中" && dshOrderShuffled.Workspace == "C:\\shuffled"
+    && dshOrderShuffled.SessionId == "sess-shuffled" && dshOrderShuffled.AssistantMessages == 1
+    && dshOrderShuffled.TotalTokens == 5 && dshOrderShuffled.InputTokens == 3
+    && dshOrderShuffled.OutputTokens == 2 && dshOrderShuffled.CacheReadTokens == 7,
+    $"{dshOrderShuffled.AgentStatus} tokens={dshOrderShuffled.TotalTokens} msgs={dshOrderShuffled.AssistantMessages} ws={dshOrderShuffled.Workspace} id={dshOrderShuffled.SessionId}");
+var dshBadLineRecovered = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"type\":\"turn/start\",\"seq\":1}\n"
+    + "{\"type\":\"assistant/message\",\"data\":{\"usage\":{\"totalTokens\":50,\n"
+    + "{\"type\":\"assistant/message\",\"seq\":2,\"data\":{\"usage\":{\"totalTokens\":10,\"inputTokens\":6,\"outputTokens\":4,\"cacheReadTokens\":8}}}\n"
+    + "{\"type\":\"assistant/message\",\"seq\":3} trailing junk\n"
+    + "{\"type\":\"assistant/message\",\"seq\":4,\"data\":{\"usage\":\"nope\"}}\n"
+    + "{\"type\":\"assistant/message\",\"seq\":5,\"data\":{\"usage\":{\"totalTokens\":5}}}\n"));
+Check("DSH-06 skips truncated and trailing-junk lines and recovers on later lines",
+    dshBadLineRecovered.AgentStatus == "工作中" && dshBadLineRecovered.AssistantMessages == 3
+    && dshBadLineRecovered.TotalTokens == 15 && dshBadLineRecovered.InputTokens == 6
+    && dshBadLineRecovered.OutputTokens == 4 && dshBadLineRecovered.CacheReadTokens == 8,
+    $"{dshBadLineRecovered.AgentStatus} tokens={dshBadLineRecovered.TotalTokens} msgs={dshBadLineRecovered.AssistantMessages}");
+var dshCrlfBomBytes = Encoding.UTF8.GetBytes(
+    "\uFEFF{\"type\":\"session\",\"cwd\":\"C:\\\\crlf\",\"id\":\"sess-crlf\"}\r\n\r\n"
+    + "{\"type\":\"turn/start\",\"seq\":1}\r\n"
+    + "{\"type\":\"assistant/message\",\"data\":{\"usage\":{\"totalTokens\":9}}}\r\n"
+    + "{\"type\":\"turn/end\",\"seq\":2}");
+var dshCrlfBom = DshMetricsService.ParseJsonl(dshCrlfBomBytes.AsSpan());
+Check("DSH-07 span overload handles BOM, CRLF, blank lines and a final line without newline",
+    dshCrlfBom.AgentStatus == "待命" && dshCrlfBom.Workspace == "C:\\crlf" && dshCrlfBom.SessionId == "sess-crlf"
+    && dshCrlfBom.TotalTokens == 9 && dshCrlfBom.AssistantMessages == 1,
+    $"{dshCrlfBom.AgentStatus} tokens={dshCrlfBom.TotalTokens} ws={dshCrlfBom.Workspace} id={dshCrlfBom.SessionId}");
+var dshUsageSums = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"type\":\"assistant/message\",\"data\":{\"usage\":{\"totalTokens\":10,\"inputTokens\":4,\"outputTokens\":6,\"cacheReadTokens\":1}}}\n"
+    + "{\"type\":\"assistant/message\"}\n"
+    + "{\"type\":\"assistant/message\",\"data\":{\"usage\":{\"totalTokens\":20,\"inputTokens\":9}}}\n"
+    + "{\"type\":\"assistant/message\",\"data\":{\"usage\":{\"totalTokens\":\"bad\",\"inputTokens\":3}}}\n"
+    + "{\"type\":\"turn/start\",\"seq\":1,\"data\":{\"usage\":{\"totalTokens\":1000}}}\n"
+    + "{\"type\":\"user/message\",\"data\":{\"usage\":{\"totalTokens\":500}}}\n"));
+Check("DSH-08 sums usage only for assistant messages and treats missing or non-numeric fields as zero",
+    dshUsageSums.AssistantMessages == 4 && dshUsageSums.TotalTokens == 30 && dshUsageSums.InputTokens == 16
+    && dshUsageSums.OutputTokens == 6 && dshUsageSums.CacheReadTokens == 1 && dshUsageSums.AgentStatus == "工作中",
+    $"{dshUsageSums.AgentStatus} tokens={dshUsageSums.TotalTokens} in={dshUsageSums.InputTokens} out={dshUsageSums.OutputTokens} cache={dshUsageSums.CacheReadTokens} msgs={dshUsageSums.AssistantMessages}");
+var dshTurnOnly = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes("{\"type\":\"turn/start\",\"seq\":5}\n"));
+var dshApprovalDecided = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"type\":\"turn/start\",\"seq\":1}\n{\"type\":\"approval/asked\",\"seq\":2}\n{\"type\":\"approval/decided\",\"seq\":3}\n"));
+var dshStaleApproval = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"type\":\"turn/start\",\"seq\":1}\n{\"type\":\"turn/end\",\"seq\":2}\n{\"type\":\"approval/asked\",\"seq\":3}\n"));
+Check("DSH-09 tracks turn and approval seq transitions across asked/decided/end",
+    dshTurnOnly.AgentStatus == "工作中" && dshApproval.AgentStatus == "等待授权"
+    && dshApprovalDecided.AgentStatus == "工作中" && dshStaleApproval.AgentStatus == "待命",
+    $"{dshTurnOnly.AgentStatus}/{dshApproval.AgentStatus}/{dshApprovalDecided.AgentStatus}/{dshStaleApproval.AgentStatus}");
+var dshNested = DshMetricsService.ParseJsonl(Encoding.UTF8.GetBytes(
+    "{\"meta\":{\"type\":\"turn/start\",\"seq\":99,\"inner\":{\"a\":[1,2,{\"b\":\"}\"}]}},\"type\":\"assistant/message\",\"seq\":2,"
+    + "\"data\":{\"meta\":{\"usage\":{\"totalTokens\":999}},\"usage\":{\"totalTokens\":12,\"inputTokens\":7,\"outputTokens\":5,\"cacheReadTokens\":3},\"tail\":[true,null]}}\n"
+    + "{\"type\":\"assistant/message\",\"data\":{\"usage\":{\"totalTokens\":8,\"totalTokens\":9}}}\n"));
+Check("DSH-10 ignores nested lookalike fields and keeps the last duplicate property",
+    dshNested.AgentStatus == "待命" && dshNested.AssistantMessages == 2
+    && dshNested.TotalTokens == 21 && dshNested.InputTokens == 7
+    && dshNested.OutputTokens == 5 && dshNested.CacheReadTokens == 3,
+    $"{dshNested.AgentStatus} tokens={dshNested.TotalTokens} in={dshNested.InputTokens} out={dshNested.OutputTokens} cache={dshNested.CacheReadTokens} msgs={dshNested.AssistantMessages}");
 
 // Milestone 5 audit: CardDesk must never appear in its own app catalog or pickers.
 Check("SELF-01 installed-app filter drops CardDesk/车机桌面 shortcuts and exe-path identities",

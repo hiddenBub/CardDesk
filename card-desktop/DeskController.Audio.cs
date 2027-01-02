@@ -102,7 +102,7 @@ public sealed partial class DeskController
         }
         if (changed)
         {
-            RefreshRecentApps();
+            UpdateRecentIndicators();
             _view.RefreshShell();
         }
     }
@@ -123,11 +123,14 @@ public sealed partial class DeskController
     {
         var now = DateTime.UtcNow;
         if (now < _nextAudioPollUtc) return;
-        _nextAudioPollUtc = now.AddMilliseconds(1600);
+        // Session enumeration is a COM round-trip through every session on
+        // the default endpoint. Three seconds keeps notification-sound alerts
+        // responsive while cutting the idle polling cost substantially.
+        _nextAudioPollUtc = now.AddMilliseconds(3000);
         try
         {
             if (_lastAudioProcessScanUtc == DateTime.MinValue
-                || (now - _lastAudioProcessScanUtc).TotalSeconds >= 5)
+                || (now - _lastAudioProcessScanUtc).TotalSeconds >= 30)
             {
                 _lastAudioProcessScanUtc = now;
                 _cachedWeChatPids.Clear();
@@ -163,7 +166,7 @@ public sealed partial class DeskController
                 _lastAudioPollState = false;
                 _nextAudioPollUtc = now.AddSeconds(3);
                 _wechatAudioDetector.Reset();
-                _wechatAudioCapture.Reset();
+                _wechatAudioCapture.Suspend();
                 EndWeChatVoiceAlert();
                 return;
             }
@@ -312,7 +315,7 @@ public sealed partial class DeskController
         {
             ShowWeChatCornerToast();
         }
-        RefreshRecentApps();
+        UpdateRecentIndicators();
         _view.RefreshShell();
     }
 
@@ -329,7 +332,7 @@ public sealed partial class DeskController
             ShowWeChatVoiceToast();
         }
         AppLog.Write("Audio: WeChat voice alert started");
-        RefreshRecentApps();
+        UpdateRecentIndicators();
         _view.RefreshShell();
     }
 

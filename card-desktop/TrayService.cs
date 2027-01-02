@@ -173,9 +173,19 @@ public sealed class TrayService
                     continue;
                 }
                 var item = Describe(text, promoted, items.Count);
-                if (items.Any(existing => existing.Id == item.Id))
+                // Shell toolbars can retain repeated/ghost buttons (for example
+                // many stale CardDesk icons). Merge them by stable identity so
+                // the overflow list, signatures and logs stay bounded.
+                var existing = items.FirstOrDefault(candidate => candidate.Id == item.Id);
+                if (existing is not null)
                 {
-                    item.Id += "-" + items.Count.ToString();
+                    if (promoted && !existing.Promoted)
+                    {
+                        existing.Promoted = true;
+                        existing.Order = item.Order;
+                        existing.Detail = item.Detail;
+                    }
+                    continue;
                 }
                 items.Add(item);
             }

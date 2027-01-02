@@ -35,6 +35,8 @@ public sealed partial class DeskController : IDisposable
     private readonly List<ManagedWindow> _managed = new();
     private readonly HashSet<IntPtr> _backgroundMinimized = new();
     private readonly Dictionary<IntPtr, ManagedWindow> _backgroundParked = new();
+    private readonly HashSet<IntPtr> _warmParked = new();
+    private readonly Dictionary<IntPtr, Rect> _warmParkBodies = new();
     private readonly HashSet<IntPtr> _viewHidden = new();
     private readonly List<DeskMessage> _messages = new();
     private readonly Queue<DeskMessage> _messageQueue = new();
@@ -104,6 +106,9 @@ public sealed partial class DeskController : IDisposable
     private DateTime _lastTrayScanUtc = DateTime.MinValue;
     private int _selectedCardIndex;
     private int _lastRenderedSelectedCardIndex = -1;
+    private long _lastActivatedHandleRaw;
+    private Rect _pendingSelectionFrom = Rect.Empty;
+    private Rect _pendingSelectionTo = Rect.Empty;
     private string _viewMode = "desktop";
     private MessageToastWindow? _messageToastWindow;
     private MessageCenterWindow? _messageCenterWindow;
@@ -129,6 +134,11 @@ public sealed partial class DeskController : IDisposable
     private IntPtr _selectionOverrideForeground;
     private IntPtr _lastForegroundAppProbe;
     private bool _lastForegroundAppProbeValid;
+    // Set when a switch this app initiated (card header, recent dock, picker)
+    // activates a window. The guard must not treat that activation as a fresh
+    // user action and run the switch a second time (double animation).
+    private IntPtr _expectedActivationHandle;
+    private DateTime _expectedActivationUntilUtc = DateTime.MinValue;
     private IntPtr _startupForeground;
     private int _pageSlidePendingDirection;
     private bool _pageSlideScheduled;
@@ -138,6 +148,22 @@ public sealed partial class DeskController : IDisposable
     private int _pageSlideDirection;
     private const double PageSlideDistanceDip = 30;
     private const double PageSlideDurationMs = 190;
+    // A switch that just ran a card flip / ApplyConfig leaves the freshly
+    // activated app as the foreground window. The foreground watch must treat
+    // that window as "already handled" for a moment: Qt shells (Weixin) publish
+    // another instance handle right after activation, which used to look like a
+    // new user intent and replayed the whole switch + animation a second time.
+    private static readonly TimeSpan SwitchSettleWindow = TimeSpan.FromMilliseconds(1200);
+    private DateTime _lastSwitchActivityUtc = DateTime.MinValue;
+    // One EnumWindows pass (plus per-window class/process/AUMID lookups) costs
+    // tens of milliseconds on this machine and runs on the UI thread. Recent
+    // apps, adopt scans, tray refresh and ApplyConfig repeatedly asked for the
+    // same list back to back, so every switch ended with a burst that made
+    // typing in the just-focused app stutter. Share one short-lived snapshot.
+    private static readonly TimeSpan CandidateCacheLifetime = TimeSpan.FromMilliseconds(900);
+    private List<WindowCandidate>? _cachedAllCandidates;
+    private List<WindowCandidate>? _cachedTrackedCandidates;
+    private DateTime _cachedCandidatesUtc = DateTime.MinValue;
     private DateTime _nextCycleAtUtc = DateTime.MinValue;
     private int _cycleIndex;
     private readonly Dictionary<Guid, int> _launchedRootProcesses = new();
@@ -214,7 +240,7 @@ public sealed partial class DeskController : IDisposable
         };
         _commandTimer.Start();
         UpdateMetrics();
-        RefreshTrayItems(force: true);
+        RefreshTrayItems();
         BuildSlots();
     }
 
@@ -231,6 +257,10 @@ public sealed partial class DeskController : IDisposable
         }
         _backdropHandle = backdropHandle;
         _started = true;
+        // Do not run the periodic maintenance pass immediately after startup:
+        // the initial visual tree is still warming up and a trim at that moment
+        // would compete with first-paint work.
+        _lastMemoryTrimUtc = DateTime.UtcNow;
         // Do not reinterpret whichever window happened to be active before launch
         // as a user-initiated switch. Keep the saved card/page configuration until
         // the foreground actually changes after startup.
@@ -241,7 +271,7 @@ public sealed partial class DeskController : IDisposable
         AppLog.Write("Display: " + DescribeDisplay());
         AppCatalog.RefreshInstalledTargets();
         NormalizeDuplicateIdentityBindings();
-        RefreshTrayItems(force: true);
+        RefreshTrayItems();
         HideTaskbar();
         PersistRecoverySnapshotIfDirty(force: true);
         UpdateMetrics();
@@ -583,7 +613,7 @@ public sealed partial class DeskController : IDisposable
     private void ChangePage(int delta)
     {
         if (_viewMode == "detail") return;
-        var pageCount = Math.Max(1, _settings.Cards.Count / 3);
+        var pageCount = Math.Max(1, (_settings.Cards.Count + 2) / 3);
         var step = delta >= 0 ? 1 : -1;
         var next = ((Math.Clamp(_settings.CurrentPage, 0, pageCount - 1) + step) % pageCount + pageCount) % pageCount;
         GoToPage(next);
@@ -604,7 +634,7 @@ public sealed partial class DeskController : IDisposable
     private void GoToPage(int next)
     {
         if (_viewMode == "detail") return;
-        var pageCount = Math.Max(1, _settings.Cards.Count / 3);
+        var pageCount = Math.Max(1, (_settings.Cards.Count + 2) / 3);
         if (next < 0 || next >= pageCount || next == _settings.CurrentPage && _viewMode == "desktop") return;
         _settings.CurrentPage = next;
         _viewMode = "desktop";
@@ -1202,6 +1232,18 @@ public sealed partial class DeskController : IDisposable
             return;
         }
         if (_settingsWindow is not null || _appPicker is not null || _appCatalogWindow is not null || _messageCenterWindow is not null)
+        {
+            return;
+        }
+        if (DateTime.UtcNow - _lastSwitchActivityUtc < SwitchSettleWindow)
+        {
+            return;
+        }
+        // A freshly activated app window legitimately sits on top while the
+        // controller finishes its switch. Pushing the backdrop down in that
+        // window makes one frame of the whole desktop layout, which the user
+        // perceives as "switch shows the wallpaper". Wait for the switch to end.
+        if (_modeSwitching || _cardPrismOverlay is not null)
         {
             return;
         }

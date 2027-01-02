@@ -15,9 +15,18 @@ public sealed partial class DeskController
 {
     private void UpdateMetrics()
     {
-        _batteryText = SystemMetrics.BatteryText(out _batteryPercent, out _batteryOnline);
-        _cpuText = _cpu.Sample() is int cpu ? $"{cpu}%" : "—";
-        _memoryText = $"{SystemMetrics.MemoryUsagePercent()}%";
+        var nowMetrics = DateTime.UtcNow;
+        // PDH CPU sampling costs several ms. The top bar does not need a new
+        // sample every second; three-second values keep it useful while
+        // avoiding per-tick native queries and unnecessary full redraws.
+        if (_lastMetricsSampleUtc == DateTime.MinValue
+            || (nowMetrics - _lastMetricsSampleUtc).TotalSeconds >= 3)
+        {
+            _lastMetricsSampleUtc = nowMetrics;
+            _batteryText = SystemMetrics.BatteryText(out _batteryPercent, out _batteryOnline);
+            _cpuText = _cpu.Sample() is int cpu ? $"{cpu}%" : "—";
+            _memoryText = $"{SystemMetrics.MemoryUsagePercent()}%";
+        }
         // NetworkInterface.GetIsNetworkAvailable() costs ~20-30ms on this
         // machine; only query it when the network status item is visible and
         // cache the answer instead of probing every second.

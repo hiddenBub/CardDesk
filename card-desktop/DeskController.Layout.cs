@@ -147,13 +147,25 @@ public sealed partial class DeskController
         if (_state.CurrentPage != previousPage || _viewMode != "desktop")
         {
             _view.CancelSelectionAnimation();
+            _pendingSelectionFrom = Rect.Empty;
+            _pendingSelectionTo = Rect.Empty;
         }
         else if (previousViewMode == "desktop" && previousSelected != _state.SelectedCardIndex && !previousRect.IsEmpty)
         {
             var currentRect = FindVisibleCardRect(_state.VisibleCardIndices, _state.ColumnSpans, _state.SelectedCardIndex, _view.ActualWidth, _view.ActualHeight);
             if (!currentRect.IsEmpty)
             {
-                _view.AnimateSelectionFrame(previousRect, currentRect);
+                if (_cardPrismOverlay is not null || _pageTransitionOverlay is not null)
+                {
+                    // The topmost transition sheet would hide the border
+                    // animation. Replay it once the sheet has closed.
+                    _pendingSelectionFrom = previousRect;
+                    _pendingSelectionTo = currentRect;
+                }
+                else
+                {
+                    _view.AnimateSelectionFrame(previousRect, currentRect);
+                }
             }
         }
         if (applyVisibility)

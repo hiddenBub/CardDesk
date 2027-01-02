@@ -56,6 +56,8 @@ public sealed partial class DeskController
                 _windows.Position(detailManaged, backdropRect);
             }
             _cornerMask?.ClearMasks();
+            SynchronizeWarmParkedWindows();
+            ClipWarmParkedToActive();
             return;
         }
 
@@ -67,6 +69,8 @@ public sealed partial class DeskController
                 return;
             }
             PositionManaged(focusManaged, DeskGeometry.BodyRect(columns[0], !focusManaged.CustomChrome), backdropRect, scaleX, scaleY);
+            SynchronizeWarmParkedWindows();
+            ClipWarmParkedToActive();
             UpdateCornerMasks();
             return;
         }
@@ -89,6 +93,83 @@ public sealed partial class DeskController
             PositionManaged(managed, body, backdropRect, scaleX, scaleY);
         }
         UpdateCornerMasks();
+        SynchronizeWarmParkedWindows();
+        ClipWarmParkedToActive();
+    }
+
+    /// <summary>
+    /// Warm-parked apps stay on-screen at the same card rect behind the active
+    /// app so Chromium/WebView2 never suspends and repaints white on return.
+    /// If layout/focus/detail changes the card rect (or the slot disappears),
+    /// cold-park the stale surface so it cannot overlap a neighboring card.
+    /// </summary>
+    private void SynchronizeWarmParkedWindows()
+    {
+        if (_warmParked.Count == 0) return;
+        // Re-applying the peer region every tick would spam SetWindowRgn and
+        // log lines; ClipToPeer itself is idempotent per (parked, active) pair,
+        // so only the cheap re-raise runs repeatedly.
+        foreach (var handle in _warmParked.ToList())
+        {
+            if (!_backgroundParked.TryGetValue(handle, out var warm) || !_windows.IsAlive(warm))
+            {
+                _warmParked.Remove(handle);
+                _warmParkBodies.Remove(handle);
+                continue;
+            }
+            var target = _viewMode == "detail"
+                ? null
+                : _managed.FirstOrDefault(item => item.SlotIndex == warm.SlotIndex && _windows.IsAlive(item));
+            var keep = false;
+            if (target is not null
+                && _warmParkBodies.TryGetValue(handle, out var parkedBody)
+                && TryGetWarmParkBody(warm, out var currentBody))
+            {
+                // Compare the card body the warm window was parked at with the
+                // body for its slot in the current layout. Comparing outer
+                // window rects is wrong: Qt/custom-chrome shells and Chromium
+                // add different invisible insets around the same card, which
+                // previously cold-parked every warm window immediately.
+                keep = Math.Abs(currentBody.Left - parkedBody.Left) <= 0.5
+                    && Math.Abs(currentBody.Top - parkedBody.Top) <= 0.5
+                    && Math.Abs(currentBody.Width - parkedBody.Width) <= 0.5
+                    && Math.Abs(currentBody.Height - parkedBody.Height) <= 0.5;
+            }
+            if (keep) continue;
+            _windows.ParkOffscreen(warm);
+            _warmParked.Remove(handle);
+            _warmParkBodies.Remove(handle);
+            AppLog.Write($"WarmPark: cold-park hwnd=0x{warm.Handle.ToInt64():X} slot={warm.SlotIndex} target={(target is not null)} view={_viewMode}");
+        }
+    }
+
+    /// <summary>
+    /// Card body (DIP rect) where a warm-parked window's slot currently lives.
+    /// Mirrors RepositionAll so focus/detail/page-slide/layout changes are
+    /// detected and stale warm surfaces are cold-parked.
+    /// </summary>
+    private bool TryGetWarmParkBody(ManagedWindow warm, out Rect body)
+    {
+        body = Rect.Empty;
+        if (_view.ActualWidth < 10 || _view.ActualHeight < 10) return false;
+        var columns = DeskGeometry.ColumnRects(_view.ActualWidth, _view.ActualHeight, _state.ColumnSpans);
+        if (columns.Length == 0) return false;
+        if (_viewMode == "focus")
+        {
+            if (warm.SlotIndex != _selectedCardIndex) return false;
+            body = DeskGeometry.BodyRect(columns[0], !warm.CustomChrome);
+            return true;
+        }
+        if (_viewMode != "desktop") return false;
+        var indices = _state.VisibleCardIndices ?? Array.Empty<int>();
+        for (var columnIndex = 0; columnIndex < columns.Length && columnIndex < indices.Length; columnIndex++)
+        {
+            if (indices[columnIndex] != warm.SlotIndex) continue;
+            body = DeskGeometry.BodyRect(columns[columnIndex], !warm.CustomChrome);
+            if (Math.Abs(_pageSlideOffset) > 0.001) body.Offset(_pageSlideOffset, 0);
+            return true;
+        }
+        return false;
     }
 
     private void PositionManaged(ManagedWindow managed, Rect body, Native.RECT backdropRect, double scaleX, double scaleY)
@@ -192,6 +273,48 @@ public sealed partial class DeskController
         {
             _fullscreenExitAttempts.Remove(managed.Handle);
             _fullscreenExitLastAttempt.Remove(managed.Handle);
+        }
+    }
+
+    /// <summary>
+    /// Warm-parked apps stay on-screen so Chromium/WebView2 never suspends, but
+    /// their own window chrome can peek through wherever the active app is
+    /// clipped. Qt Weixin, for example, draws a rounded white top edge above
+    /// its client area; with Weixin behind DSH in the same card that 1px edge
+    /// showed across the C1 header as a stray white line. Clip every
+    /// warm-parked window to the active window's exact region (and raise the
+    /// active window above it) so nothing outside the incoming surface can
+    /// bleed through while the parked app keeps rendering.
+    /// </summary>
+    private void ClipWarmParkedToActive()
+    {
+        if (_warmParked.Count == 0) return;
+        foreach (var handle in _warmParked.ToList())
+        {
+            if (!_backgroundParked.TryGetValue(handle, out var warm) || !_windows.IsAlive(warm))
+            {
+                _warmParked.Remove(handle);
+                _warmParkBodies.Remove(handle);
+                continue;
+            }
+            var active = _managed.FirstOrDefault(item =>
+                item.SlotIndex == warm.SlotIndex && item.Handle != handle && _windows.IsAlive(item));
+            if (active is not null)
+            {
+                var newlyClipped = warm.ClippedToPeer != active.Handle;
+                _windows.ClipToPeer(warm, active);
+                // Re-raise the active window every pass: the parked app is still
+                // repainting and can otherwise surface above it for a frame.
+                Native.BringWindowToTop(active.Handle);
+                if (newlyClipped)
+                {
+                    AppLog.Write($"WarmPark: clip-to-peer parked=0x{warm.Handle.ToInt64():X} active=0x{active.Handle.ToInt64():X} slot={warm.SlotIndex} clipped={warm.ClippedToPeer != IntPtr.Zero}");
+                }
+                continue;
+            }
+            _windows.ParkOffscreen(warm);
+            _warmParked.Remove(handle);
+            _warmParkBodies.Remove(handle);
         }
     }
 

@@ -394,6 +394,13 @@ public sealed partial class DeskController
                 RenderStats.Reset();
                 SetBottomStatus("性能统计已写入日志", 4000);
             }
+            else if (command == "memtrim")
+            {
+                // Verification hook: let the next tick run the same background
+                // maintenance path used every five minutes.
+                _lastMemoryTrimUtc = DateTime.UtcNow.AddSeconds(-301);
+                AppLog.Write("MemoryTrim: requested");
+            }
             else if (command == "hotkeys")
             {
                 AppLog.Write("Hotkeys: configured [" + string.Join(", ", HotkeyCatalog.All.Select(action =>

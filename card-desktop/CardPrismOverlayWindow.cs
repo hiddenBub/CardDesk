@@ -22,19 +22,26 @@ public sealed class CardPrismFace
 public sealed class CardPrismOverlayWindow : Window
 {
     private readonly PrismFaceView _view;
-    private readonly DispatcherTimer _timer;
     private readonly Stopwatch _clock = new();
     private readonly double _durationMs;
     private readonly double _rotationDegrees;
     private bool _started;
-    private DispatcherTimer? _autoStartTimer;
+    private bool _closed;
+    private bool _slideStarted;
+    private double _slideStartLeft;
+    private double _slideDistance;
+    private int _slideDurationMs;
+    private readonly Stopwatch _slideClock = new();
     public event Action? AnimationCompleted;
 
-    public CardPrismOverlayWindow(Rect cardRect, IReadOnlyList<CardPrismFace> faces, double rotationDegrees, bool selected, double durationMs = 420)
+    public CardPrismOverlayWindow(Rect cardRect, IReadOnlyList<CardPrismFace> faces, double rotationDegrees, bool selected, int targetFaceIndex, double durationMs = 420)
     {
         WindowStyle = WindowStyle.None;
+        // Keep the overlay opaque. A layered window here (for the earlier fade
+        // experiment) combined with SetWindowRgn/Topmost left a persistent 1px
+        // white DWM ghost line across the C1 header after the overlay closed.
         AllowsTransparency = false;
-        Background = new SolidColorBrush(Color.FromRgb(10, 17, 24));
+        Background = new SolidColorBrush(Color.FromRgb(17, 26, 35));
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         ShowActivated = false;
@@ -48,37 +55,20 @@ public sealed class CardPrismOverlayWindow : Window
         Height = cardRect.Height;
         _durationMs = durationMs;
         _rotationDegrees = rotationDegrees;
-        _view = new PrismFaceView(faces, cardRect.Width, cardRect.Height, selected);
+        _view = new PrismFaceView(faces, cardRect.Width, cardRect.Height, selected, targetFaceIndex);
         Content = _view;
         AppLog.Write($"CardPrismOverlay: create rect={cardRect.Left:0},{cardRect.Top:0},{cardRect.Width:0}x{cardRect.Height:0} rotation={rotationDegrees:0} faces={faces.Count} selected={selected}");
-        _timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(15) };
-        _timer.Tick += (_, _) =>
-        {
-            var progress = Math.Clamp(_clock.Elapsed.TotalMilliseconds / _durationMs, 0, 1);
-            var eased = progress < 0.5
-                ? 4 * progress * progress * progress
-                : 1 - Math.Pow(-2 * progress + 2, 3) / 2;
-            _view.RotationDegrees = _rotationDegrees * eased;
-            _view.InvalidateVisual();
-            if (progress >= 1)
-            {
-                _timer.Stop();
-                AppLog.Write("CardPrismOverlay: animation complete");
-                AnimationCompleted?.Invoke();
-            }
-        };
         Loaded += (_, _) =>
         {
-            if (_started || _autoStartTimer is not null) return;
-            _autoStartTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
-            _autoStartTimer.Tick += (_, _) => StartAnimation();
-            _autoStartTimer.Start();
-            AppLog.Write("CardPrismOverlay: ready (waiting for switch)");
+            AppLog.Write("CardPrismOverlay: ready");
         };
         Closed += (_, _) =>
         {
-            _autoStartTimer?.Stop();
-            _timer.Stop();
+            _started = false;
+            _closed = true;
+            _slideStarted = false;
+            CompositionTarget.Rendering -= OnRendering;
+            CompositionTarget.Rendering -= OnSlideRendering;
             _view.Clear();
             AppLog.Write("CardPrismOverlay: closed");
         };
@@ -108,10 +98,70 @@ public sealed class CardPrismOverlayWindow : Window
     {
         if (_started) return;
         _started = true;
-        _autoStartTimer?.Stop();
-        _clock.Start();
-        _timer.Start();
+        _clock.Restart();
+        CompositionTarget.Rendering -= OnRendering;
+        CompositionTarget.Rendering += OnRendering;
         AppLog.Write("CardPrismOverlay: animation started");
+    }
+
+    /// <summary>
+    /// Replaces the destination face with a fresh capture of the real target
+    /// window just before the overlay is removed, so removing the final frame
+    /// is visually seamless instead of cutting from an icon card to the app.
+    /// Must be called on this window's dispatcher thread.
+    /// </summary>
+    public void SetFinalSnapshot(ImageSource? snapshot)
+    {
+        _view.SetFinalSnapshot(snapshot);
+    }
+
+    /// <summary>
+    /// Fallback reveal when no live target surface could be captured: slide the
+    /// remaining sheet off the card over a few frames instead of hard-cutting
+    /// from the styled face to the app. Must be called on this window's thread.
+    /// </summary>
+    public void SlideAwayAndClose(int durationMs = 160)
+    {
+        if (_slideStarted || _closed) return;
+        _slideStarted = true;
+        _slideStartLeft = Left;
+        _slideDistance = ActualWidth > 1 ? ActualWidth : Width;
+        _slideDurationMs = Math.Max(1, durationMs);
+        _slideClock.Restart();
+        CompositionTarget.Rendering -= OnSlideRendering;
+        CompositionTarget.Rendering += OnSlideRendering;
+        AppLog.Write("CardPrismOverlay: slide-away reveal");
+    }
+
+    private void OnSlideRendering(object? sender, EventArgs e)
+    {
+        if (!_slideStarted || _closed) return;
+        var progress = Math.Clamp(_slideClock.Elapsed.TotalMilliseconds / _slideDurationMs, 0, 1);
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        Left = _slideStartLeft - _slideDistance * eased;
+        if (progress < 1) return;
+        _slideStarted = false;
+        CompositionTarget.Rendering -= OnSlideRendering;
+        Close();
+    }
+
+    private void OnRendering(object? sender, EventArgs e)
+    {
+        if (!_started) return;
+        var progress = Math.Clamp(_clock.Elapsed.TotalMilliseconds / _durationMs, 0, 1);
+        var eased = progress < 0.5
+            ? 4 * progress * progress * progress
+            : 1 - Math.Pow(-2 * progress + 2, 3) / 2;
+        _view.RotationDegrees = _rotationDegrees * eased;
+        _view.InvalidateVisual();
+        if (progress < 1) return;
+        // Release the vsync callback and fire completion exactly once.
+        _started = false;
+        _view.RotationDegrees = _rotationDegrees;
+        _view.InvalidateVisual();
+        CompositionTarget.Rendering -= OnRendering;
+        AppLog.Write("CardPrismOverlay: animation complete");
+        AnimationCompleted?.Invoke();
     }
 
     private sealed class PrismFaceView : FrameworkElement
@@ -120,17 +170,25 @@ public sealed class CardPrismOverlayWindow : Window
         private readonly double _fallbackWidth;
         private readonly double _fallbackHeight;
         private readonly bool _selected;
+        private readonly int _targetIndex;
+        private ImageSource? _finalSnapshot;
         public double RotationDegrees { get; set; }
 
-        public PrismFaceView(IReadOnlyList<CardPrismFace> faces, double width, double height, bool selected)
+        public PrismFaceView(IReadOnlyList<CardPrismFace> faces, double width, double height, bool selected, int targetIndex)
         {
             _faces = faces;
             _fallbackWidth = width;
             _fallbackHeight = height;
             _selected = selected;
+            _targetIndex = targetIndex;
         }
 
         public void Clear() => _faces = Array.Empty<CardPrismFace>();
+        public void SetFinalSnapshot(ImageSource? snapshot)
+        {
+            _finalSnapshot = snapshot;
+            InvalidateVisual();
+        }
 
         protected override void OnRender(DrawingContext dc)
         {
@@ -148,20 +206,24 @@ public sealed class CardPrismOverlayWindow : Window
                 var angle = i * 360.0 / count + RotationDegrees;
                 var radians = angle * Math.PI / 180.0;
                 var cos = Math.Cos(radians);
-                if (cos > 0.01) visible.Add((faces[i], cos, Math.Sin(radians), i));
+                // Keep an edge-on face for the 2-face flip midpoint instead of
+                // dropping both faces and flashing the whole card background.
+                if (cos >= -0.01) visible.Add((faces[i], cos, Math.Sin(radians), i));
             }
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             foreach (var item in visible.OrderBy(v => v.Cos))
             {
-                var faceWidth = width * item.Cos;
-                if (faceWidth < 1) continue;
+                var faceWidth = Math.Max(1, width * Math.Abs(item.Cos));
                 var centerX = width / 2 + apothem * item.Sin;
                 var rect = new Rect(centerX - faceWidth / 2, 0, faceWidth, height);
                 dc.PushClip(new RectangleGeometry(new Rect(0, 0, width, height)));
                 dc.PushClip(new RectangleGeometry(rect, DeskGeometry.CardRadius, DeskGeometry.CardRadius));
-                if (item.Face.Snapshot is not null)
+                var snapshot = item.Index == _targetIndex && _finalSnapshot is not null
+                    ? _finalSnapshot
+                    : item.Face.Snapshot;
+                if (snapshot is not null)
                 {
-                    dc.DrawImage(item.Face.Snapshot, rect);
+                    dc.DrawImage(snapshot, rect);
                 }
                 else
                 {

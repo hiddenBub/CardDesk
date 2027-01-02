@@ -38,7 +38,9 @@ public sealed class DeskView : FrameworkElement
     private Rect _selectionFrom;
     private Rect _selectionTo;
     private readonly Stopwatch _selectionClock = new();
-    private DispatcherTimer? _selectionTimer;
+    // The moving selection border lives in its own visual so a 60fps border
+    // animation never invalidates/re-renders the full desktop visual tree.
+    private readonly DrawingVisual _selectionLayer = new();
     private const double SelectionAnimDurationMs = 320;
 
     public DeskView()
@@ -78,18 +80,28 @@ public sealed class DeskView : FrameworkElement
             _recentWobblePhase += 0.38;
             InvalidateVisual();
         };
+        AddVisualChild(_selectionLayer);
         Unloaded += (_, _) =>
         {
             HideTooltip();
             _recentPressTimer.Stop();
             _recentWobbleTimer.Stop();
-            _selectionTimer?.Stop();
+            StopSelectionRendering();
             _selectionAnimActive = false;
+            ClearSelectionLayer();
             _recentPressClock.Reset();
             _recentPressKey = null;
             _recentEditMode = false;
             _recentWobbleOffsets.Clear();
         };
+    }
+
+    protected override int VisualChildrenCount => 1;
+
+    protected override Visual GetVisualChild(int index)
+    {
+        if (index != 0) throw new ArgumentOutOfRangeException(nameof(index));
+        return _selectionLayer;
     }
 
     public DeskState State { get; set; } = new();
@@ -168,37 +180,74 @@ public sealed class DeskView : FrameworkElement
         _selectionFrom = from;
         _selectionTo = to;
         AppLog.Write($"SelectionFrame: start from={from.Left:0},{from.Top:0} to={to.Left:0},{to.Top:0}");
-        if (_selectionTimer is null)
-        {
-            _selectionTimer = new DispatcherTimer(DispatcherPriority.Render)
-            {
-                Interval = TimeSpan.FromMilliseconds(15),
-            };
-            _selectionTimer.Tick += (_, _) =>
-            {
-                if (_selectionClock.Elapsed.TotalMilliseconds >= SelectionAnimDurationMs)
-                {
-                    _selectionAnimActive = false;
-                    _selectionTimer?.Stop();
-                    AppLog.Write("SelectionFrame: complete");
-                }
-                InvalidateVisual();
-            };
-        }
+        StopSelectionRendering();
         _selectionClock.Restart();
         _selectionAnimActive = true;
-        if (!_selectionTimer.IsEnabled)
-        {
-            _selectionTimer.Start();
-        }
+        // The moving frame is a separate visual child, so the shell must be
+        // redrawn once here to remove the previous static selected border.
         InvalidateVisual();
+        CompositionTarget.Rendering += OnSelectionFrameRendering;
+        RenderSelectionLayer();
     }
 
     public void CancelSelectionAnimation()
     {
         _selectionAnimActive = false;
-        _selectionTimer?.Stop();
+        StopSelectionRendering();
+        ClearSelectionLayer();
         InvalidateVisual();
+    }
+
+    private void StopSelectionRendering()
+    {
+        CompositionTarget.Rendering -= OnSelectionFrameRendering;
+        _selectionClock.Stop();
+    }
+
+    private void OnSelectionFrameRendering(object? sender, EventArgs e)
+    {
+        if (!_selectionAnimActive)
+        {
+            StopSelectionRendering();
+            ClearSelectionLayer();
+            InvalidateVisual();
+            return;
+        }
+        var progress = Math.Clamp(_selectionClock.Elapsed.TotalMilliseconds / SelectionAnimDurationMs, 0, 1);
+        RenderSelectionLayer(progress);
+        if (progress >= 1)
+        {
+            _selectionAnimActive = false;
+            StopSelectionRendering();
+            ClearSelectionLayer();
+            // Clearing the layer alone does not repaint the shell's static
+            // border. Without this invalidation the selected frame vanishes
+            // after every transition until some unrelated RefreshShell call.
+            InvalidateVisual();
+            AppLog.Write("SelectionFrame: complete");
+        }
+    }
+
+    /// <summary>Draws only the moving border, independent of the full shell.</summary>
+    private void RenderSelectionLayer(double? progressOverride = null)
+    {
+        using var dc = _selectionLayer.RenderOpen();
+        if (!_selectionAnimActive) return;
+        var progress = progressOverride
+            ?? Math.Clamp(_selectionClock.Elapsed.TotalMilliseconds / SelectionAnimDurationMs, 0, 1);
+        var eased = 1 - Math.Pow(1 - progress, 3);
+        double Lerp(double a, double b) => a + (b - a) * eased;
+        var rect = new Rect(
+            Lerp(_selectionFrom.Left, _selectionTo.Left),
+            Lerp(_selectionFrom.Top, _selectionTo.Top),
+            Lerp(_selectionFrom.Width, _selectionTo.Width),
+            Lerp(_selectionFrom.Height, _selectionTo.Height));
+        dc.DrawRoundedRectangle(null, SelectionPen, rect, DeskGeometry.CardRadius, DeskGeometry.CardRadius);
+    }
+
+    private void ClearSelectionLayer()
+    {
+        using var _ = _selectionLayer.RenderOpen();
     }
 
     public string ThemeBrushSummary => $"primary={TextPrimary.Color} pill={PillFill.Color} card={CardFill.Color} root={RootBrush.GradientStops[0].Color}";
@@ -247,6 +296,7 @@ public sealed class DeskView : FrameworkElement
     private static readonly SolidColorBrush WallpaperScrimBrush = UiTheme.Brush(6, 11, 17, 92);
     private static readonly Pen DividerPen = MakePen(DividerBrush, 1);
     private static readonly Pen CardStrokePen = MakePen(CardStroke, 1);
+    private static readonly Pen PillStrokePen = MakePen(PillStroke, 1);
     private static readonly Pen AccentPen = MakePen(Accent, 1.4);
     private static readonly Pen SelectionPen = MakePen(Accent, 2.0);
     private static readonly Pen WhitePen = MakePen(White, 2.2);
@@ -289,6 +339,39 @@ public sealed class DeskView : FrameworkElement
     private static readonly Geometry Wifi3 = Geometry.Parse("M9,17 C10,15.8 14,15.8 15,17");
     private static readonly Geometry ClockHands = Geometry.Parse("M12,7 V12 L15.5,14");
     private static readonly Geometry HomeGeometry = Geometry.Parse("M3,11 L12,3 L21,11 V21 H15 V15 H9 V21 H3 Z");
+    private static readonly Geometry ChatTailGeometry = Geometry.Parse("M7,17 L5.5,21 L11,17");
+    private static readonly Geometry TokenRing1 = Geometry.Parse("M4,11.5 C6,13 18,13 20,11.5");
+    private static readonly Geometry TokenRing2 = Geometry.Parse("M4,17 C6,20 18,20 20,17");
+    private static readonly Geometry PetEarsGeometry = Geometry.Parse("M7.5,13.5 C4.5,11 4,7.5 6.5,7.5 C8,7.5 9,9 9.5,10.5 M16.5,13.5 C19.5,11 20,7.5 17.5,7.5 C16,7.5 15,9 14.5,10.5");
+    private static readonly Geometry VolumeBodyGeometry = Geometry.Parse("M4,10 H8 L13,6 V18 L8,14 H4 Z");
+    private static readonly Geometry VolumeWave1Geometry = Geometry.Parse("M16,9 C18,11 18,13 16,15");
+    private static readonly Geometry VolumeWave2Geometry = Geometry.Parse("M18.5,6.5 C22,10 22,14 18.5,17.5");
+    private static readonly Geometry BluetoothGeometry = Geometry.Parse("M7,7 L17,17 L12,21 V3 L17,7 L7,17");
+
+    private static readonly Dictionary<Brush, Pen> IconPenCache = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<Color, SolidColorBrush> AccentBrushCache = new();
+
+    private static SolidColorBrush GetAccentBrush(Color color)
+    {
+        if (AccentBrushCache.TryGetValue(color, out var brush)) return brush;
+        brush = new SolidColorBrush(color);
+        brush.Freeze();
+        AccentBrushCache[color] = brush;
+        return brush;
+    }
+
+    private static Pen GetIconPen(Brush brush)
+    {
+        if (IconPenCache.TryGetValue(brush, out var pen)) return pen;
+        pen = new Pen(brush, 2.0)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round,
+        };
+        IconPenCache[brush] = pen;
+        return pen;
+    }
 
     private string? _hoverKey;
     private SplitterDrag? _drag;
@@ -879,24 +962,6 @@ public sealed class DeskView : FrameworkElement
                 DrawPlaceholder(dc, card, slot, accentBrush);
             }
         }
-        DrawSelectionFrame(dc);
-    }
-
-    private void DrawSelectionFrame(DrawingContext dc)
-    {
-        if (!_selectionAnimActive)
-        {
-            return;
-        }
-        var progress = Math.Clamp(_selectionClock.Elapsed.TotalMilliseconds / SelectionAnimDurationMs, 0, 1);
-        var eased = 1 - Math.Pow(1 - progress, 3);
-        double Lerp(double a, double b) => a + (b - a) * eased;
-        var rect = new Rect(
-            Lerp(_selectionFrom.Left, _selectionTo.Left),
-            Lerp(_selectionFrom.Top, _selectionTo.Top),
-            Lerp(_selectionFrom.Width, _selectionTo.Width),
-            Lerp(_selectionFrom.Height, _selectionTo.Height));
-        dc.DrawRoundedRectangle(null, SelectionPen, rect, DeskGeometry.CardRadius, DeskGeometry.CardRadius);
     }
 
     private void DrawCardHeader(DrawingContext dc, Rect card, DeskSlot slot, int index, Brush accentBrush)

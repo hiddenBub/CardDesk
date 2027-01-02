@@ -15,9 +15,43 @@ public sealed partial class DeskController
 {
     private void RefreshRecentApps()
     {
-        var visibleOrTracked = _windows.GetCandidates(includeMinimized: true);
-        var allInstances = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        var visibleOrTracked = GetTrackedCandidatesCached();
+        var allInstances = GetAllCandidatesCached();
         RefreshRecentAppsCore(visibleOrTracked, allInstances);
+    }
+
+    /// <summary>
+    /// Lightweight indicator refresh for hot paths (card selection, foreground
+    /// changes, notification badges). Never enumerates top-level windows.
+    /// </summary>
+    private void UpdateRecentIndicators()
+    {
+        var activeKey = _selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
+            ? _settings.Cards[_selectedCardIndex].AppKey : "";
+        var activeTarget = string.IsNullOrWhiteSpace(activeKey) ? null : AppCatalog.Get(activeKey);
+        var activeIdentity = activeTarget is null ? "" : AppCatalog.AppIdentityKey(activeTarget);
+        foreach (var item in _state.RecentApps)
+        {
+            var target = AppCatalog.Get(item.Key);
+            item.IsActive = target is not null && activeIdentity.Length > 0
+                && string.Equals(AppCatalog.AppIdentityKey(target), activeIdentity, StringComparison.OrdinalIgnoreCase);
+            item.NotificationCount = target is null ? 0 : GetNotificationCount(target);
+            item.AudioAlertCount = target is null ? 0 : GetAudioAlertCount(target);
+        }
+    }
+
+    private void UpdateRecentActiveState()
+    {
+        var activeKey = _selectedCardIndex >= 0 && _selectedCardIndex < _settings.Cards.Count
+            ? _settings.Cards[_selectedCardIndex].AppKey : "";
+        var activeTarget = string.IsNullOrWhiteSpace(activeKey) ? null : AppCatalog.Get(activeKey);
+        var activeIdentity = activeTarget is null ? "" : AppCatalog.AppIdentityKey(activeTarget);
+        foreach (var item in _state.RecentApps)
+        {
+            var target = AppCatalog.Get(item.Key);
+            item.IsActive = target is not null && activeIdentity.Length > 0
+                && string.Equals(AppCatalog.AppIdentityKey(target), activeIdentity, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     /// <summary>
@@ -29,11 +63,26 @@ public sealed partial class DeskController
     private void RefreshRecentAppsThrottled()
     {
         var nowPeriodic = DateTime.UtcNow;
-        if ((nowPeriodic - _lastRecentPeriodicUtc).TotalSeconds < 30) return;
+        if ((nowPeriodic - _lastRecentPeriodicUtc).TotalSeconds < 180) return;
+        // Never run the expensive scan in the middle of a transition or modal
+        // dialog; leave the timestamp untouched so it retries next tick.
+        if (_exiting || _modeSwitching || _removingRecentKey is not null
+            || _cardPrismOverlay is not null || _pageTransitionOverlay is not null
+            || _pageSlideTimer?.IsEnabled == true || _pageSlidePendingDirection != 0
+            || _settingsWindow is not null || _appPicker is not null
+            || _appCatalogWindow is not null || _messageCenterWindow is not null
+            || _recentDeleteDialog is not null)
+        {
+            return;
+        }
         _lastRecentPeriodicUtc = nowPeriodic;
         var candidatesStart = Stopwatch.GetTimestamp();
-        var visibleOrTracked = _windows.GetCandidates(includeMinimized: true);
-        var allInstances = _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        // One EnumWindows pass: the untracked-hidden superset is filtered down
+        // to the visible/tracked set instead of enumerating the shell twice.
+        var allInstances = GetAllCandidatesCached();
+        var visibleOrTracked = GetTrackedCandidatesCached();
+        _tickCandidates = visibleOrTracked;
+        _tickCandidatesUtc = nowPeriodic;
         RenderStats.RecentCandidateTicks += Stopwatch.GetTimestamp() - candidatesStart;
         RenderStats.RecentCandidateCount += allInstances.Count;
         var hash = new HashCode();
@@ -267,7 +316,7 @@ public sealed partial class DeskController
         var target = AppCatalog.Get(key);
         var result = new HashSet<IntPtr>();
         if (target is null) return new List<IntPtr>();
-        candidates ??= _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        candidates ??= GetAllCandidatesCached();
         foreach (var candidate in candidates)
         {
             if (ApplicationWindowResolver.IsMatch(target, candidate) && Native.IsWindow(candidate.Handle))
@@ -339,7 +388,7 @@ public sealed partial class DeskController
         var target = AppCatalog.Get(key);
         if (target is null) return new List<IntPtr>();
         var identity = AppCatalog.AppIdentityKey(target);
-        candidates ??= _windows.GetCandidates(includeMinimized: true, includeUntrackedHidden: true);
+        candidates ??= GetAllCandidatesCached();
         var groupTargets = AppCatalog.GetAllTargets()
             .Where(item => string.Equals(AppCatalog.AppIdentityKey(item), identity, StringComparison.OrdinalIgnoreCase))
             .ToList();
