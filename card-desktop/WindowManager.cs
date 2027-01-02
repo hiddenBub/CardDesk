@@ -43,6 +43,8 @@ public sealed class ManagedWindow
     /// </summary>
     public bool FitClientToTarget { get; set; } = true;
     public bool CropTitlebar { get; set; }
+    /// <summary>True once the window's CardDesk chrome styles have been applied.</summary>
+    public bool ChromeApplied { get; set; }
     /// <summary>Height in DIPs of the self-drawn title strip to crop (42 default; measured for UWP hosts).</summary>
     public double CropTitlebarDip { get; set; } = 42.0;
     public bool HasCropRegion { get; set; }
@@ -264,6 +266,15 @@ public sealed class WindowManager
             {
                 return true;
             }
+            // Screenshot/region-picker overlays (for example Weixin's Alt+A
+            // window) are transient topmost windows covering the monitor. They
+            // are not app instances to adopt into a card: doing so resizes and
+            // clips the picker to card bounds and makes full-screen capture
+            // impossible. Keep them outside card management entirely.
+            if (IsTransientTopmostOverlay(hWnd, exStyle))
+            {
+                return true;
+            }
             var className = GetClassName(hWnd);
             if (ExcludedClasses.Contains(className))
             {
@@ -308,6 +319,31 @@ public sealed class WindowManager
         return candidates;
     }
 
+    public static bool IsTransientTopmostOverlay(IntPtr hWnd, long? knownExStyle = null)
+    {
+        if (hWnd == IntPtr.Zero || !Native.IsWindow(hWnd))
+        {
+            return false;
+        }
+        var exStyle = knownExStyle ?? Native.GetWindowLongPtr(hWnd, Native.GWL_EXSTYLE).ToInt64();
+        if ((exStyle & Native.WS_EX_TOPMOST) == 0)
+        {
+            return false;
+        }
+        if (!Native.GetWindowRect(hWnd, out var rect))
+        {
+            return false;
+        }
+        // Check the monitor the window belongs to, not just the primary one:
+        // a full-screen picker on a secondary display must be recognized too.
+        var screen = System.Windows.Forms.Screen.FromHandle(hWnd).Bounds;
+        if (screen.Width <= 0 || screen.Height <= 0)
+        {
+            return false;
+        }
+        return rect.Width >= screen.Width - 4 && rect.Height >= screen.Height - 4;
+    }
+
     /// <summary>
     /// Capture the original placement/style of a visible app window that is not
     /// currently managed, then move it offscreen without changing its chrome or
@@ -344,8 +380,13 @@ public sealed class WindowManager
             OriginalPlacement = original.Placement,
             OriginalStyle = original.Style,
             OriginalExStyle = original.ExStyle,
-            CustomChrome = false,
-            FitClientToTarget = false,
+            // Keep the eventual managed-window classification while the window
+            // is parked. If it is later promoted back into a card, PrepareManaged
+            // applies the custom chrome and the card header/geometry match a
+            // freshly attached window instead of treating it as native chrome.
+            CustomChrome = original.CustomChrome,
+            FitClientToTarget = IsSelfDrawnChromeShell(candidate.ClassName ?? "", original.Style),
+            ChromeApplied = false,
         };
         if (Native.IsWindow(hWnd))
         {
@@ -433,9 +474,41 @@ public sealed class WindowManager
         {
             EnableDarkTitlebar(managed);
         }
+        managed.ChromeApplied = true;
         var afterStyle = Native.GetWindowLongPtr(hWnd, Native.GWL_STYLE).ToInt64();
         AppLog.Write($"Attach: hwnd=0x{hWnd.ToInt64():X} class={candidate.ClassName} custom={managed.CustomChrome} style=0x{managed.OriginalStyle:X}->0x{afterStyle:X}");
         return managed;
+    }
+
+    /// <summary>
+    /// Promote a window that was only parked as background (never attached as a
+    /// managed card window) to a real managed window. Warm-parked managed
+    /// windows already have ChromeApplied=true and are left untouched, avoiding
+    /// a white repaint flash; background windows such as Weixin parked at
+    /// startup still get the same custom chrome and fit mode as Attach.
+    /// </summary>
+    public void PrepareManaged(ManagedWindow managed)
+    {
+        if (managed.ChromeApplied || !Native.IsWindow(managed.Handle))
+        {
+            return;
+        }
+        managed.CustomChrome = !IsNativeFramedWindow(managed.ClassName ?? "", managed.OriginalStyle);
+        managed.FitClientToTarget = IsSelfDrawnChromeShell(managed.ClassName ?? "", managed.OriginalStyle);
+        if (managed.CustomChrome)
+        {
+            if (IsApplicationFrameHostClass(managed.ClassName ?? ""))
+            {
+                managed.CropTitlebarDip = MeasureApplicationFrameTitlebarDip(managed.Handle);
+            }
+            ApplyCustomChrome(managed);
+        }
+        else
+        {
+            EnableDarkTitlebar(managed);
+        }
+        managed.ChromeApplied = true;
+        AppLog.Write($"PrepareManaged: hwnd=0x{managed.Handle.ToInt64():X} class={managed.ClassName} custom={managed.CustomChrome} fitClient={managed.FitClientToTarget}");
     }
 
     /// <summary>
@@ -501,6 +574,14 @@ public sealed class WindowManager
         if (!Native.IsWindow(managed.Handle))
         {
             return false;
+        }
+        if (managed.ClippedToPeer != IntPtr.Zero)
+        {
+            // This window was warm-parked behind a peer and is becoming active
+            // again. Its current region is the peer's clip, not its own crop;
+            // force a rebuild instead of accepting the stale peer region.
+            managed.ClippedToPeer = IntPtr.Zero;
+            managed.HasCropRegion = false;
         }
         if (Native.IsIconic(managed.Handle))
         {
@@ -651,11 +732,13 @@ public sealed class WindowManager
                 }
                 Native.SetWindowRgn(managed.Handle, region, true);
                 managed.HasCropRegion = true;
+                managed.ClippedToPeer = IntPtr.Zero;
             }
             else if (managed.HasCropRegion)
             {
                 Native.SetWindowRgn(managed.Handle, IntPtr.Zero, true);
                 managed.HasCropRegion = false;
+                managed.ClippedToPeer = IntPtr.Zero;
             }
         }
         return moved;
@@ -858,6 +941,23 @@ public sealed class WindowManager
                 // Empty region: hide the warm window visually by moving it off.
                 ParkOffscreen(warm);
                 return;
+            }
+            else
+            {
+                // GetWindowRgn returns the region in the active window's local
+                // coordinates. The warm window can have a different outer rect
+                // (Qt/Chromium crop insets and DPI compensation differ), so the
+                // region must be translated into the warm window's coordinates.
+                if (!Native.GetWindowRect(active.Handle, out var activeRect)
+                    || !Native.GetWindowRect(warm.Handle, out var warmRect))
+                {
+                    Native.DeleteObject(peerRegion);
+                    return;
+                }
+                Native.OffsetRgn(
+                    peerRegion,
+                    activeRect.Left - warmRect.Left,
+                    activeRect.Top - warmRect.Top);
             }
             if (peerRegion != IntPtr.Zero)
             {

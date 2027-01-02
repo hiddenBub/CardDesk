@@ -94,7 +94,6 @@ public static class Native
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
-
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
 
@@ -168,6 +167,8 @@ public static class Native
     [DllImport("user32.dll")]
     public static extern int GetWindowRgn(IntPtr hWnd, IntPtr hRgn);
     [DllImport("gdi32.dll")]
+    public static extern int OffsetRgn(IntPtr hRgn, int x, int y);
+    [DllImport("gdi32.dll")]
     public static extern IntPtr CreateRectRgnIndirect(ref RECT rect);
 
     public const int GWL_STYLE = -16;
@@ -192,6 +193,7 @@ public static class Native
     public const long WS_EX_NOACTIVATE = 0x08000000L;
     public const long WS_EX_TRANSPARENT = 0x00000020L;
     public const long WS_EX_LAYERED = 0x00080000L;
+    public const long WS_EX_TOPMOST = 0x00000008L;
 
     public const uint SWP_NOSIZE = 0x0001;
     public const uint SWP_NOMOVE = 0x0002;

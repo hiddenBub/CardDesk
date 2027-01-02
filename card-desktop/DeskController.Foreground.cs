@@ -114,7 +114,8 @@ public sealed partial class DeskController
     private bool TryActivateBoundAppForForeground(IntPtr foreground)
     {
         if (_exiting || _modeSwitching || !string.IsNullOrEmpty(_removingRecentKey)
-            || _viewMode != "desktop" || Native.IsWindowAboveSelfPrivilege(foreground))
+            || _viewMode != "desktop" || Native.IsWindowAboveSelfPrivilege(foreground)
+            || WindowManager.IsTransientTopmostOverlay(foreground))
         {
             return false;
         }

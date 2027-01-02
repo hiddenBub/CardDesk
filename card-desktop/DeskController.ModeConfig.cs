@@ -353,6 +353,7 @@ public sealed partial class DeskController
                     _warmParkBodies.Remove(handles[i]);
                     reused.SlotIndex = i;
                     reused.IsMinimized = false;
+                    _windows.PrepareManaged(reused);
                     _managed.Add(reused);
                     existing = reused;
                     AppLog.Write($"ApplyConfig: reuse-parked key={targets[i]?.Key} hwnd=0x{reused.Handle.ToInt64():X} slot={i}");
